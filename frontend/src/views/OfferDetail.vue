@@ -1,0 +1,264 @@
+<script setup>
+import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { api } from '../api'
+import { toast } from '../toast'
+import OfferForm from '../components/OfferForm.vue'
+import StatusBadge from '../components/StatusBadge.vue'
+import Stars from '../components/Stars.vue'
+import {
+  EVENT_MAP, EVENT_TYPES, STATUSES, STATUS_MAP,
+  daysUntil, formatDate, formatDateTime, formatSalary, localNow,
+} from '../constants'
+
+const props = defineProps({ id: { type: String, required: true } })
+const router = useRouter()
+
+const offer = ref(null)
+const editing = ref(false)
+const ev = reactive({ type: 'interview', title: '', happened_at: localNow(), note: '' })
+const addingEvent = ref(false)
+
+async function load() {
+  try {
+    offer.value = await api.getOffer(props.id)
+  } catch (e) {
+    toast(e.message, 'err')
+    router.replace('/offers')
+  }
+}
+watch(() => props.id, load, { immediate: true })
+
+const tags = computed(() => (offer.value?.tags || '').split(/[,，、]/).map((t) => t.trim()).filter(Boolean))
+const now = localNow()
+const isFuture = (e) => e.happened_at.slice(0, 16) > now
+
+const info = computed(() => {
+  const o = offer.value
+  return [
+    ['年收', formatSalary(o)],
+    ['地点', o.location || '—'],
+    ['工作方式', o.work_style || '—'],
+    ['联系人', o.contact || '—'],
+    ['收到日期', formatDate(o.received_at)],
+    ['回复截止', o.deadline ? `${formatDate(o.deadline)}（${dueText(o.deadline)}）` : '—'],
+    ['创建', formatDateTime(o.created_at)],
+    ['更新', formatDateTime(o.updated_at)],
+  ]
+})
+
+function dueText(d) {
+  const n = daysUntil(d)
+  return n < 0 ? `已过 ${-n} 天` : n === 0 ? '今天' : `剩 ${n} 天`
+}
+
+async function setStatus(status) {
+  try {
+    offer.value = await api.updateOffer(offer.value.id, { status })
+    toast(`状态已更新为「${STATUS_MAP[status].label}」`)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function setRating(rating) {
+  try {
+    offer.value = await api.updateOffer(offer.value.id, { rating })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function remove() {
+  if (!confirm(`确定删除「${offer.value.company}」？此操作不可撤销。`)) return
+  try {
+    await api.deleteOffer(offer.value.id)
+    toast('已删除')
+    router.push('/offers')
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function addEvent() {
+  if (!ev.title.trim()) return toast('请填写标题', 'err')
+  addingEvent.value = true
+  try {
+    offer.value = await api.addEvent(offer.value.id, { ...ev })
+    Object.assign(ev, { title: '', note: '', happened_at: localNow() })
+    toast('已添加记录')
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    addingEvent.value = false
+  }
+}
+
+async function removeEvent(e) {
+  if (!confirm('删除这条记录？')) return
+  try {
+    await api.deleteEvent(e.id)
+    offer.value.events = offer.value.events.filter((x) => x.id !== e.id)
+  } catch (err) {
+    toast(err.message, 'err')
+  }
+}
+
+function onSaved(o) {
+  offer.value = o
+  editing.value = false
+}
+</script>
+
+<template>
+  <div v-if="offer" class="page">
+    <RouterLink to="/offers" class="back">← 返回列表</RouterLink>
+
+    <div class="page-head">
+      <div class="title">
+        <div class="t1">
+          <h1>{{ offer.company }}</h1>
+          <StatusBadge :status="offer.status" />
+        </div>
+        <p>
+          {{ offer.position || '未填写职位' }} ·
+          <span class="tag">{{ offer.source }}</span>
+          <a v-if="offer.source_url" :href="offer.source_url" target="_blank" rel="noopener" class="link">打开原 Offer ↗</a>
+        </p>
+      </div>
+      <div class="actions">
+        <button class="btn" @click="editing = true">编辑</button>
+        <button class="btn danger" @click="remove">删除</button>
+      </div>
+    </div>
+
+    <div class="card stepper">
+      <button
+        v-for="s in STATUSES" :key="s.key" class="step" :class="{ on: offer.status === s.key }"
+        :style="{ '--c': s.color }" @click="setStatus(s.key)"
+      >{{ s.label }}</button>
+    </div>
+
+    <div class="layout">
+      <div class="left">
+        <div class="card">
+          <div class="card-head"><h2>基本信息</h2><Stars :model-value="offer.rating" editable @update:model-value="setRating" /></div>
+          <dl class="card-body info">
+            <div v-for="[k, v] in info" :key="k"><dt>{{ k }}</dt><dd class="num">{{ v }}</dd></div>
+          </dl>
+          <div v-if="tags.length" class="card-body tags">
+            <span v-for="t in tags" :key="t" class="tag">{{ t }}</span>
+          </div>
+        </div>
+
+        <div class="card next" :class="{ unset: !offer.next_action }">
+          <div class="card-body">
+            <div class="label">下一步行动</div>
+            <div v-if="offer.next_action" class="next-text">
+              {{ offer.next_action }}
+              <span v-if="offer.next_action_at" class="num muted">· {{ formatDate(offer.next_action_at) }}</span>
+            </div>
+            <div v-else class="muted">未设置 — 点击「编辑」添加</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>备注</h2></div>
+          <div class="card-body notes" :class="{ muted: !offer.notes }">{{ offer.notes || '暂无备注' }}</div>
+        </div>
+      </div>
+
+      <div class="card right">
+        <div class="card-head"><h2>进展记录</h2><span class="muted num">{{ offer.events.length }}</span></div>
+        <form class="card-body evform" @submit.prevent="addEvent">
+          <div class="row">
+            <select v-model="ev.type" class="select">
+              <option v-for="t in EVENT_TYPES.filter((t) => t.key !== 'status')" :key="t.key" :value="t.key">{{ t.label }}</option>
+            </select>
+            <input v-model="ev.happened_at" type="datetime-local" class="input" />
+          </div>
+          <input v-model="ev.title" class="input" placeholder="标题，例如：一次面试（技术）" />
+          <textarea v-model="ev.note" class="textarea" rows="2" placeholder="详情（可选）" />
+          <button class="btn primary" :disabled="addingEvent">添加记录</button>
+          <p class="hint muted">提示：填写未来的时间即作为日程，会显示在概览页。</p>
+        </form>
+
+        <ol class="timeline">
+          <li v-for="e in offer.events" :key="e.id" :class="[e.type, { future: isFuture(e) }]">
+            <span class="dot" />
+            <div class="ehead">
+              <span class="etype">{{ EVENT_MAP[e.type]?.label ?? e.type }}</span>
+              <span class="num muted">{{ formatDateTime(e.happened_at) }}</span>
+              <span v-if="isFuture(e)" class="soon">即将到来</span>
+              <button class="btn ghost sm del" title="删除" @click="removeEvent(e)">✕</button>
+            </div>
+            <div class="etitle">{{ e.title }}</div>
+            <div v-if="e.note" class="enote">{{ e.note }}</div>
+          </li>
+        </ol>
+      </div>
+    </div>
+
+    <OfferForm v-if="editing" :offer="offer" @close="editing = false" @saved="onSaved" />
+  </div>
+  <div v-else class="page"><div class="empty">加载中…</div></div>
+</template>
+
+<style scoped>
+.back { display: inline-block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+.back:hover { color: var(--text); }
+.t1 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title p { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 14px; }
+.link { color: var(--accent); font-size: 13px; }
+.link:hover { text-decoration: underline; }
+.actions { display: flex; gap: 8px; }
+
+.stepper { display: flex; gap: 4px; padding: 6px; margin-bottom: 14px; overflow-x: auto; }
+.step {
+  flex: 1; min-width: 72px; height: 32px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted); font: 500 13px var(--font); cursor: pointer;
+}
+.step:hover { background: var(--surface-2); color: var(--text); }
+.step.on { background: color-mix(in srgb, var(--c) 18%, transparent); color: color-mix(in srgb, var(--c) 70%, white); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
+.left { display: flex; flex-direction: column; gap: 14px; }
+
+.info { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; margin: 0; }
+.info dt { font-size: 12px; color: var(--muted); }
+.info dd { margin: 2px 0 0; font-family: var(--font); }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 0; }
+
+.next { border-left: 3px solid var(--accent); }
+.next.unset { border-left-color: var(--border-strong); }
+.next .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.next-text { font-size: 15px; font-weight: 500; }
+
+.notes { white-space: pre-wrap; word-break: break-word; line-height: 1.7; }
+
+.evform { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
+.evform .row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+.evform .btn { align-self: flex-start; }
+.hint { margin: 0; font-size: 12px; }
+
+.timeline { list-style: none; margin: 0; padding: 16px 16px 8px 34px; position: relative; }
+.timeline::before { content: ''; position: absolute; left: 21px; top: 22px; bottom: 22px; width: 1px; background: var(--border-strong); }
+.timeline li { position: relative; padding-bottom: 18px; }
+.dot { position: absolute; left: -18px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px var(--surface); }
+li.interview .dot, li.casual .dot, li.test .dot { background: var(--accent); }
+li.offer .dot { background: var(--ok); }
+li.status .dot { background: var(--surface-3); border: 1px solid var(--border-strong); }
+li.future .dot { background: var(--warn); }
+.ehead { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.etype { color: var(--text-2); font-weight: 500; }
+.soon { color: var(--warn); }
+.del { margin-left: auto; opacity: 0; height: 22px; padding: 0 6px; }
+li:hover .del { opacity: 1; }
+.etitle { margin-top: 2px; }
+li.status .etitle { color: var(--text-2); font-size: 13px; }
+.enote { margin-top: 4px; color: var(--text-2); font-size: 13px; white-space: pre-wrap; }
+
+@media (max-width: 980px) {
+  .layout { grid-template-columns: 1fr; }
+}
+</style>

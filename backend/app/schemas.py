@@ -1,0 +1,73 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+Status = Literal["new", "reviewing", "casual", "interviewing", "offered", "accepted", "declined", "closed"]
+EventType = Literal["message", "casual", "interview", "test", "offer", "note", "status"]
+
+STATUS_LABELS = {
+    "new": "新收到",
+    "reviewing": "考虑中",
+    "casual": "面谈",
+    "interviewing": "选考中",
+    "offered": "内定",
+    "accepted": "已接受",
+    "declined": "已拒绝",
+    "closed": "已结束",
+}
+ACTIVE_STATUSES = ("new", "reviewing", "casual", "interviewing", "offered")
+
+
+class OfferIn(BaseModel):
+    company: str = Field(min_length=1, max_length=200)
+    position: str = ""
+    source: str = "其他"
+    source_url: str = ""
+    status: Status = "new"
+    salary_min: int | None = Field(None, ge=0)
+    salary_max: int | None = Field(None, ge=0)
+    location: str = ""
+    work_style: str = ""
+    contact: str = ""
+    received_at: date | None = None
+    deadline: date | None = None
+    next_action: str = ""
+    next_action_at: date | None = None
+    rating: int = Field(0, ge=0, le=5)
+    tags: str = ""
+    notes: str = ""
+
+    @model_validator(mode="after")
+    def check_salary(self):
+        if self.salary_min is not None and self.salary_max is not None and self.salary_min > self.salary_max:
+            raise ValueError("最低年收不能高于最高年收")
+        return self
+
+
+class OfferPatch(BaseModel):
+    """Partial update; only fields that are sent get written."""
+    company: str | None = Field(None, min_length=1, max_length=200)
+    position: str | None = None
+    source: str | None = None
+    source_url: str | None = None
+    status: Status | None = None
+    salary_min: int | None = Field(None, ge=0)
+    salary_max: int | None = Field(None, ge=0)
+    location: str | None = None
+    work_style: str | None = None
+    contact: str | None = None
+    received_at: date | None = None
+    deadline: date | None = None
+    next_action: str | None = None
+    next_action_at: date | None = None
+    rating: int | None = Field(None, ge=0, le=5)
+    tags: str | None = None
+    notes: str | None = None
+
+
+class EventIn(BaseModel):
+    type: EventType = "note"
+    title: str = Field(min_length=1, max_length=300)
+    happened_at: datetime
+    note: str = ""

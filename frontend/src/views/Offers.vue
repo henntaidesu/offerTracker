@@ -1,0 +1,256 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { api } from '../api'
+import { toast } from '../toast'
+import StatusBadge from '../components/StatusBadge.vue'
+import Stars from '../components/Stars.vue'
+import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary } from '../constants'
+
+const route = useRoute()
+const router = useRouter()
+
+const SORT_OPTIONS = [
+  { key: 'updated', label: '最近更新' },
+  { key: 'received', label: '收到日期' },
+  { key: 'deadline', label: '截止日期' },
+  { key: 'salary', label: '年收' },
+  { key: 'rating', label: '意向度' },
+]
+
+const filters = ref({
+  q: route.query.q ?? '',
+  status: route.query.status ?? '',
+  source: route.query.source ?? '',
+  sort: route.query.sort ?? 'updated',
+})
+const view = ref(readView())
+const offers = ref([])
+const loading = ref(true)
+
+function readView() {
+  try { return localStorage.getItem('offers.view') || 'table' } catch { return 'table' }
+}
+function setView(v) {
+  view.value = v
+  try { localStorage.setItem('offers.view', v) } catch {}
+}
+
+const statusOptions = computed(() => {
+  const opts = STATUSES.map((s) => ({ value: s.key, label: s.label }))
+  const cur = filters.value.status
+  if (cur.includes(',')) opts.unshift({ value: cur, label: cur.split(',').map((k) => STATUS_MAP[k]?.label).join(' / ') })
+  return opts
+})
+
+let timer
+async function load() {
+  loading.value = true
+  try {
+    const params = { ...filters.value }
+    if (view.value === 'board') delete params.status
+    offers.value = await api.listOffers(params)
+  } catch (e) {
+    toast('加载失败：' + e.message, 'err')
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  [filters, view],
+  () => {
+    const query = Object.fromEntries(Object.entries(filters.value).filter(([k, v]) => v && !(k === 'sort' && v === 'updated')))
+    router.replace({ query })
+    clearTimeout(timer)
+    timer = setTimeout(load, 200)
+  },
+  { deep: true, immediate: true },
+)
+
+function resetFilters() {
+  filters.value = { q: '', status: '', source: '', sort: 'updated' }
+}
+
+async function changeStatus(offer, status) {
+  if (offer.status === status) return
+  const prev = offer.status
+  offer.status = status
+  try {
+    await api.updateOffer(offer.id, { status })
+    toast(`${offer.company} → ${STATUS_MAP[status].label}`)
+  } catch (e) {
+    offer.status = prev
+    toast(e.message, 'err')
+  }
+}
+
+// ---- board drag & drop ----
+const columns = computed(() =>
+  STATUSES.map((s) => ({ ...s, items: offers.value.filter((o) => o.status === s.key) })),
+)
+const dragId = ref(null)
+const overCol = ref(null)
+
+function onDrop(statusKey) {
+  const offer = offers.value.find((o) => o.id === dragId.value)
+  overCol.value = dragId.value = null
+  if (offer) changeStatus(offer, statusKey)
+}
+
+function deadlineClass(o) {
+  const n = daysUntil(o.deadline)
+  if (n == null || !['new', 'reviewing', 'casual', 'interviewing', 'offered'].includes(o.status)) return ''
+  return n < 0 ? 'overdue' : n <= 3 ? 'soon' : ''
+}
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h1>Offer 列表</h1>
+        <p>{{ loading ? '加载中…' : `共 ${offers.length} 条` }}</p>
+      </div>
+      <div class="seg">
+        <button :class="{ on: view === 'table' }" @click="setView('table')">表格</button>
+        <button :class="{ on: view === 'board' }" @click="setView('board')">看板</button>
+      </div>
+    </div>
+
+    <div class="filters">
+      <input v-model="filters.q" class="input search" placeholder="搜索公司、职位、标签、备注…" />
+      <select v-if="view === 'table'" v-model="filters.status" class="select">
+        <option value="">全部状态</option>
+        <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+      </select>
+      <select v-model="filters.source" class="select">
+        <option value="">全部来源</option>
+        <option v-for="s in SOURCES" :key="s" :value="s">{{ s }}</option>
+        <option v-if="filters.source && !SOURCES.includes(filters.source)" :value="filters.source">{{ filters.source }}</option>
+      </select>
+      <select v-model="filters.sort" class="select">
+        <option v-for="s in SORT_OPTIONS" :key="s.key" :value="s.key">排序：{{ s.label }}</option>
+      </select>
+      <button v-if="filters.q || filters.status || filters.source" class="btn ghost" @click="resetFilters">清除筛选</button>
+    </div>
+
+    <!-- table -->
+    <div v-if="view === 'table'" class="card table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>公司 / 职位</th>
+            <th>来源</th>
+            <th>状态</th>
+            <th class="r">年收</th>
+            <th>地点</th>
+            <th>收到</th>
+            <th>截止</th>
+            <th>意向</th>
+            <th>下一步</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
+            <td class="co">
+              <div class="company">{{ o.company }}</div>
+              <div class="pos muted">{{ o.position || '—' }}</div>
+            </td>
+            <td><span class="tag">{{ o.source }}</span></td>
+            <td @click.stop>
+              <label class="status-pick">
+                <StatusBadge :status="o.status" />
+                <select :value="o.status" aria-label="修改状态" @change="changeStatus(o, $event.target.value)">
+                  <option v-for="s in STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
+                </select>
+              </label>
+            </td>
+            <td class="r num">{{ formatSalary(o) }}</td>
+            <td class="text-2">{{ [o.location, o.work_style].filter(Boolean).join(' · ') || '—' }}</td>
+            <td class="num text-2">{{ formatDate(o.received_at) }}</td>
+            <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
+            <td><Stars :model-value="o.rating" /></td>
+            <td class="next text-2">{{ o.next_action || '—' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-if="!loading && !offers.length" class="empty">没有符合条件的 Offer</div>
+    </div>
+
+    <!-- board -->
+    <div v-else class="board">
+      <div
+        v-for="col in columns" :key="col.key" class="col" :class="{ over: overCol === col.key }"
+        @dragover.prevent="overCol = col.key" @dragleave.self="overCol = null" @drop.prevent="onDrop(col.key)"
+      >
+        <div class="col-head">
+          <StatusBadge :status="col.key" />
+          <span class="num muted">{{ col.items.length }}</span>
+        </div>
+        <RouterLink
+          v-for="o in col.items" :key="o.id" :to="`/offers/${o.id}`" class="kcard"
+          draggable="true" @dragstart="dragId = o.id" @dragend="dragId = overCol = null"
+        >
+          <div class="company">{{ o.company }}</div>
+          <div class="pos muted">{{ o.position || '—' }}</div>
+          <div class="kmeta">
+            <span class="tag">{{ o.source }}</span>
+            <span class="num text-2">{{ formatSalary(o) }}</span>
+          </div>
+          <div v-if="o.deadline || o.rating" class="kmeta">
+            <span class="num" :class="deadlineClass(o)">{{ o.deadline ? '截止 ' + formatDate(o.deadline) : '' }}</span>
+            <Stars v-if="o.rating" :model-value="o.rating" />
+          </div>
+        </RouterLink>
+        <div v-if="!col.items.length" class="col-empty">拖到这里</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.filters { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.filters .search { flex: 1 1 260px; }
+.filters .select { width: auto; min-width: 130px; }
+
+.table-wrap { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 980px; }
+.tbl th {
+  text-align: left; font-weight: 500; font-size: 12px; color: var(--muted);
+  padding: 11px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.tbl td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.tbl tbody tr { cursor: pointer; transition: background .1s; }
+.tbl tbody tr:hover { background: var(--surface-2); }
+.tbl tbody tr:last-child td { border-bottom: 0; }
+.r { text-align: right !important; }
+.co { max-width: 260px; }
+.company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pos { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.overdue { color: var(--danger); }
+.soon { color: var(--warn); }
+
+.status-pick { position: relative; display: inline-flex; cursor: pointer; }
+.status-pick select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.status-pick:hover .badge { outline: 1px solid var(--border-strong); }
+
+.board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.col {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 420px;
+  transition: border-color .15s, background .15s;
+}
+.col.over { border-color: var(--accent); background: var(--accent-soft); }
+.col-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 6px; }
+.kcard {
+  display: block; padding: 10px 12px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; cursor: grab;
+  transition: border-color .15s, transform .1s;
+}
+.kcard:hover { border-color: var(--border-strong); }
+.kcard:active { cursor: grabbing; }
+.kmeta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; }
+.col-empty { color: var(--muted); font-size: 12px; text-align: center; padding: 18px 0; border: 1px dashed var(--border); border-radius: 8px; }
+</style>
