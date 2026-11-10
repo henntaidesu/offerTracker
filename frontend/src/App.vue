@@ -27,6 +27,9 @@ function onCreated(offer) {
         <RouterLink to="/offers" class="nav" active-class="on">
           <span class="ico">☰</span><span>Offer 列表</span>
         </RouterLink>
+        <RouterLink to="/settings" class="nav" active-class="on">
+          <span class="ico">⚙</span><span>设置</span>
+        </RouterLink>
       </nav>
       <button class="btn primary new" @click="showNew = true">＋ 新增 Offer</button>
     </aside>

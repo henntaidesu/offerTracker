@@ -1,7 +1,10 @@
+import json
 import os
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = Path(os.environ.get("OFFER_DB", Path(__file__).resolve().parent.parent / "data" / "offers.db"))
 
 SCHEMA = """
@@ -38,9 +41,62 @@ CREATE TABLE IF NOT EXISTS events (
     created_at  TEXT    NOT NULL
 );
 
+-- latest DeepSeek background check per company (report is JSON)
+CREATE TABLE IF NOT EXISTS company_reports (
+    company    TEXT    PRIMARY KEY,
+    offer_id   INTEGER,
+    score      INTEGER,
+    report     TEXT    NOT NULL,
+    model      TEXT    NOT NULL,
+    created_at TEXT    NOT NULL
+);
+
+-- user preferences (key -> JSON value)
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_events_offer ON events(offer_id, happened_at);
 """
+
+
+# columns added after the first release: (name, definition)
+MIGRATIONS = [
+    ("external_source", "TEXT"),
+    ("external_id", "TEXT"),
+    ("external_status", "TEXT NOT NULL DEFAULT ''"),
+]
+
+
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def add_event(db: sqlite3.Connection, offer_id: int, type_: str, title: str, happened_at: str, note: str = "") -> None:
+    db.execute(
+        "INSERT INTO events (offer_id, type, title, happened_at, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (offer_id, type_, title, happened_at, note, now_iso()),
+    )
+
+
+DEFAULT_SETTINGS = {
+    "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
+}
+
+
+def get_settings(db: sqlite3.Connection) -> dict:
+    stored = {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT key, value FROM settings")}
+    return {**DEFAULT_SETTINGS, **{k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}}
+
+
+def save_settings(db: sqlite3.Connection, values: dict) -> None:
+    for key, value in values.items():
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value, ensure_ascii=False)),
+        )
 
 
 def connect() -> sqlite3.Connection:
@@ -54,6 +110,14 @@ def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         conn.executescript(SCHEMA)
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(offers)")}
+        for name, definition in MIGRATIONS:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE offers ADD COLUMN {name} {definition}")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
+            "WHERE external_id IS NOT NULL"
+        )
 
 
 def get_db():

@@ -20,7 +20,7 @@ if errorlevel 1 (
 )
 for /f "delims=" %%P in ('where python') do echo Using python: %%P& goto :py_shown
 :py_shown
-python -c "import fastapi, uvicorn" >nul 2>&1
+python -c "import fastapi, uvicorn, playwright" >nul 2>&1
 if errorlevel 1 (
     echo [*] Installing backend deps ...
     python -m pip install -r "%BACKEND%\requirements.txt"

@@ -66,6 +66,13 @@ class OfferPatch(BaseModel):
     notes: str | None = None
 
 
+Degree = Literal["bachelor", "master", "doctor"]
+
+
+class SettingsPatch(BaseModel):
+    degree: Degree | None = None
+
+
 class EventIn(BaseModel):
     type: EventType = "note"
     title: str = Field(min_length=1, max_length=300)

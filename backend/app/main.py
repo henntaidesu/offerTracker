@@ -8,8 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .database import get_db, init_db
-from .schemas import ACTIVE_STATUSES, STATUS_LABELS, EventIn, OfferIn, OfferPatch
+from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
+from .research import ResearchError, batch_research, load_report, research_offer
+from .research import meta as research_meta
+from .schemas import ACTIVE_STATUSES, STATUS_LABELS, EventIn, OfferIn, OfferPatch, SettingsPatch
+from .sync import JOBS
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "tags", "notes"}
@@ -19,6 +22,7 @@ SORTS = {
     "deadline": "o.deadline IS NULL, o.deadline ASC",
     "salary": "COALESCE(o.salary_max, o.salary_min) IS NULL, COALESCE(o.salary_max, o.salary_min) DESC",
     "rating": "o.rating DESC, o.updated_at DESC",
+    "research": "research_score IS NULL, research_score DESC",
 }
 
 
@@ -35,10 +39,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-def now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
 
 
 def fetch_offer(db: sqlite3.Connection, offer_id: int) -> dict:
@@ -59,13 +59,6 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
     return offer
 
 
-def add_event(db: sqlite3.Connection, offer_id: int, type_: str, title: str, happened_at: str, note: str = "") -> None:
-    db.execute(
-        "INSERT INTO events (offer_id, type, title, happened_at, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (offer_id, type_, title, happened_at, note, now_iso()),
-    )
-
-
 # ---------- offers ----------
 
 @app.get("/api/offers")
@@ -76,7 +69,11 @@ def list_offers(
     sort: str = "updated",
     db: sqlite3.Connection = Depends(get_db),
 ):
-    sql = "SELECT o.*, (SELECT COUNT(*) FROM events e WHERE e.offer_id = o.id) AS event_count FROM offers o WHERE 1=1"
+    sql = (
+        "SELECT o.*, (SELECT COUNT(*) FROM events e WHERE e.offer_id = o.id) AS event_count,"
+        " (SELECT r.score FROM company_reports r WHERE r.company = o.company) AS research_score"
+        " FROM offers o WHERE 1=1"
+    )
     params: list = []
     if status:
         statuses = [s for s in status.split(",") if s]
@@ -168,6 +165,92 @@ def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
         raise HTTPException(404, "记录不存在")
     db.commit()
     return Response(status_code=204)
+
+
+# ---------- settings ----------
+
+@app.get("/api/settings")
+def read_settings(db: sqlite3.Connection = Depends(get_db)):
+    return get_settings(db)
+
+
+@app.put("/api/settings")
+def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get_db)):
+    save_settings(db, payload.model_dump(exclude_none=True))
+    db.commit()
+    return get_settings(db)
+
+
+# ---------- site sync (OfferBox, …) ----------
+
+def sync_job(source: str):
+    if source not in JOBS:
+        raise HTTPException(404, f"未知的同步来源：{source}")
+    return JOBS[source]
+
+
+@app.get("/api/sync")
+def sync_sources():
+    return [job.snapshot() for job in JOBS.values()]
+
+
+@app.get("/api/sync/{source}")
+def sync_status(source: str):
+    return sync_job(source).snapshot()
+
+
+@app.post("/api/sync/{source}", status_code=202)
+def sync_start(source: str):
+    job = sync_job(source)
+    if not job.start():
+        raise HTTPException(409, "同步正在进行中")
+    return job.snapshot()
+
+
+@app.delete("/api/sync/{source}")
+def sync_cancel(source: str):
+    job = sync_job(source)
+    job.cancel()
+    return job.snapshot()
+
+
+# ---------- company research (DeepSeek) ----------
+
+@app.get("/api/research/meta")
+def research_info():
+    return research_meta()
+
+
+@app.get("/api/offers/{offer_id}/research")
+def get_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    return load_report(db, fetch_offer(db, offer_id)["company"])
+
+
+@app.post("/api/offers/{offer_id}/research")
+def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    offer = fetch_offer(db, offer_id)
+    try:
+        return research_offer(db, offer)
+    except ResearchError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.get("/api/research/batch")
+def research_batch_status():
+    return batch_research.snapshot()
+
+
+@app.post("/api/research/batch", status_code=202)
+def research_batch_start(refresh: bool = False):
+    if not batch_research.start(refresh):
+        raise HTTPException(409, "批量背调正在进行中")
+    return batch_research.snapshot()
+
+
+@app.delete("/api/research/batch")
+def research_batch_cancel():
+    batch_research.cancel()
+    return batch_research.snapshot()
 
 
 # ---------- dashboard ----------

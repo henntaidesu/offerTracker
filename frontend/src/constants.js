@@ -55,3 +55,9 @@ export function localNow() {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
   return d.toISOString().slice(0, 16)
 }
+
+// DeepSeek background-check total (0-100) → color; thresholds match the backend grades
+export function scoreColor(score) {
+  if (score == null) return 'var(--muted)'
+  return score >= 80 ? 'var(--ok)' : score >= 65 ? 'var(--accent)' : score >= 50 ? 'var(--warn)' : 'var(--danger)'
+}

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
 import OfferForm from '../components/OfferForm.vue'
+import ResearchCard from '../components/ResearchCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import {
@@ -117,13 +118,15 @@ function onSaved(o) {
     <div class="page-head">
       <div class="title">
         <div class="t1">
-          <h1>{{ offer.company }}</h1>
+          <h1>
+            <a v-if="offer.source_url" :href="offer.source_url" target="_blank" rel="noopener" class="co-link" title="打开原 Offer">{{ offer.company }}</a>
+            <template v-else>{{ offer.company }}</template>
+          </h1>
           <StatusBadge :status="offer.status" />
         </div>
         <p>
           {{ offer.position || '未填写职位' }} ·
           <span class="tag">{{ offer.source }}</span>
-          <a v-if="offer.source_url" :href="offer.source_url" target="_blank" rel="noopener" class="link">打开原 Offer ↗</a>
         </p>
       </div>
       <div class="actions">
@@ -161,6 +164,8 @@ function onSaved(o) {
             <div v-else class="muted">未设置 — 点击「编辑」添加</div>
           </div>
         </div>
+
+        <ResearchCard :offer="offer" />
 
         <div class="card">
           <div class="card-head"><h2>备注</h2></div>
@@ -209,8 +214,8 @@ function onSaved(o) {
 .back:hover { color: var(--text); }
 .t1 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .title p { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 14px; }
-.link { color: var(--accent); font-size: 13px; }
-.link:hover { text-decoration: underline; }
+.co-link { color: inherit; }
+.co-link:hover { color: var(--accent); text-decoration: underline; }
 .actions { display: flex; gap: 8px; }
 
 .stepper { display: flex; gap: 4px; padding: 6px; margin-bottom: 14px; overflow-x: auto; }

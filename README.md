@@ -12,7 +12,26 @@
 - **Offer 列表**：表格视图（搜索、按状态 / 来源筛选、排序、行内改状态）和看板视图（拖拽卡片切换状态）
 - **Offer 详情**：基本信息、意向度评分、一键切换状态、进展时间线（消息、面谈、面试、笔试、内定通知、备注）；状态变更会自动写入时间线；未来时间的记录作为日程显示在概览页
 
+- **公司背调（DeepSeek）**：详情页「公司背调」卡片一键生成报告；列表页「批量背调」会对进行中、尚未背调的公司逐个调查，表格中显示背调评分并可按其排序
+  - 就职信息：平均年收、职位年收、月薪 / 初任给、奖金、月均加班、有休取得率、离职率 / 勤续年数、平均年龄、远程制度、福利
+  - 量化评分：6 个维度各 0–10 分，按权重加权为 0–100 总分（A ≥ 80，B ≥ 65，C ≥ 50，其余 D）——薪资待遇 25%、工作生活平衡 20%、经营稳定性 20%、前景与个人成长 15%、口碑与企业文化 10%、外国人友好度 10%（权重在 `backend/app/research.py` 的 `DIMENSIONS` 中调整）；模型给不出分的维度不计入加权
+  - 另含公司概况、财务、口碑、优点 / 风险、面谈时建议确认的问题；报告按公司名保存，同名公司的多条 Offer 共用一份
+  - 注意：DeepSeek API 不联网，内容来自模型训练数据，可能过时或不准，重要数字请自行核实
+
 状态流：新收到 → 考虑中 → 面谈 → 选考中 → 内定 → 已接受 / 已拒绝 / 已结束
+
+## 从 OfferBox / TechOffer 同步
+
+在「Offer 列表」页点击「从 OfferBox 同步」或「从 TechOffer 同步」：
+
+1. 系统弹出一个真实的 Chrome 窗口（独立的浏览器配置，保存在 `backend/data/*_profile`）
+2. 在窗口中手动登录（每次同步都由你登录，系统不保存密码或登录会话文件）
+3. 登录后自动读取 Offer 列表，写入数据库后关闭窗口
+
+- 只读取 Offer 列表页，不打开消息 / Offer 详情页（不会标记已读），不点击任何按钮
+- 按网站上的企业 / Offer ID 去重：新的 Offer 自动新增并记入时间线；已有的 Offer 更新回复截止日期和网站状态
+- 网站状态变化时，只有在你没手动改过状态的情况下才自动更新本地状态；备注等你编辑过的内容不会被覆盖
+- 出错时查看 `backend/data/<来源>_sync.log`
 
 ## 启动
 
@@ -23,6 +42,15 @@
 - 关闭窗口或按 Ctrl+C 即同时停止前后端
 
 API 文档：http://localhost:10011/docs
+
+### DeepSeek 配置
+
+在 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建 API Key，然后任选一种方式配置，重启后端生效：
+
+- 写入文件 `backend/data/deepseek_api_key.txt`（该目录已被 git 忽略）
+- 或设置环境变量 `DEEPSEEK_API_KEY`
+
+可选：`DEEPSEEK_MODEL`（默认 `deepseek-chat`，也可用 `deepseek-reasoner`，更慢但推理更细）、`DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）。
 
 ## API
 
@@ -36,3 +64,6 @@ API 文档：http://localhost:10011/docs
 | POST | `/api/offers/{id}/events` | 添加进展记录 |
 | DELETE | `/api/events/{id}` | 删除进展记录 |
 | GET | `/api/stats` | 概览统计 |
+| GET | `/api/research/meta` | 背调配置状态、评分维度与权重 |
+| GET / POST | `/api/offers/{id}/research` | 读取 / 生成该 Offer 公司的背调报告 |
+| GET / POST / DELETE | `/api/research/batch?refresh=` | 批量背调：进度 / 开始（refresh=true 重做已有报告）/ 停止 |

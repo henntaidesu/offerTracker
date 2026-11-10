@@ -1,0 +1,232 @@
+"""OfferBox offer-list reader. Run as ``python -m app.sync.offerbox``.
+
+Read-only: reads the offer list tabs and each company's 募集要項 (hiring conditions, for the
+starting salary). It never opens offer detail or message pages (which would mark them as read)
+and never clicks anything.
+"""
+import re
+from datetime import date, timedelta
+from urllib.parse import urljoin
+
+from .browser import emit, main, settings
+
+BASE = "https://app.offerbox.jp"
+LIST_TABS = ("waiting", "approved", "all")  # waiting first: it carries the reply-deadline labels
+LOGIN_MARKERS = ("slogin", "sadduser", "sgooglelogin", "ssocial", "accounts.google")
+MAX_PAGES = 30
+MAX_POSTINGS = 5  # 募集要項 per company
+# settings.degree -> substrings of OfferBox's salary.items[].school_type
+SCHOOL_TYPES = {"bachelor": ("大卒", "学部", "大学"), "master": ("修士",), "doctor": ("博士",)}
+SKIP_SALARY_LABELS = ("辞退", "期限切れ", "終了", "見送")  # don't bother with dead offers
+# OfferBox mixes its own notices (【OfferBox LIVE】イベント情報 …) into the offer list; real offers link here
+OFFER_HREF = re.compile(r"/v2/(?:soffer/offerapprove|smessage/index)/\d+")
+NOTICE_MARKERS = ("OfferBox", "イベント情報")
+
+PARSE_JS = r"""
+() => [...document.querySelectorAll('ul.offer-list > li')].map(li => {
+  const text = (sel) => (li.querySelector(sel)?.textContent || '').replace(/\s+/g, ' ').trim();
+  return {
+    href: li.querySelector('a[href]')?.href || '',
+    labels: [...li.querySelectorAll('.labels .label')].map(e => ({
+      cls: e.className, text: e.textContent.replace(/\s+/g, ' ').trim(),
+    })),
+    company: text('.link-list__tit'),
+    business: text('.company-detail-business'),
+    hq: text('.company-detail-prefecture dd'),
+    listing: text('.company-detail-listing dd'),
+    work_location: text('.company-detail-work-location .matched') || text('.company-detail-work-location dd'),
+    work_location_more: text('.company-detail-work-location .work-location-count'),
+    title: text('.link-list__title'),
+    body: text('.link-list__body'),
+    date: text('.link-list__date-inline'),
+    logo: li.querySelector('.offer-list__logo img')?.src || '',
+  };
+})
+"""
+
+NEXT_PAGE_JS = r"""
+() => {
+  const a = document.querySelector('.pagination a[rel="next"], .pagination li.next a, a[rel="next"]');
+  return a && a.href && !a.closest('.disabled') ? a.href : null;
+}
+"""
+
+
+def parse_deadline(label: str) -> str | None:
+    """'返信期限 あと4日' / '返信期限 本日' / '返信期限 2026/11/14' -> ISO date."""
+    if not label:
+        return None
+    if m := re.search(r"(\d{4})[/年-](\d{1,2})[/月-](\d{1,2})", label):
+        return date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+    if m := re.search(r"あと\s*(\d+)\s*日", label):
+        return (date.today() + timedelta(days=int(m[1]))).isoformat()
+    if "本日" in label or "今日" in label:
+        return date.today().isoformat()
+    if "明日" in label:
+        return (date.today() + timedelta(days=1)).isoformat()
+    return None
+
+
+def parse_received(text: str) -> str | None:
+    """'2026/11/10 12:09' -> '2026-11-10T12:09:00'."""
+    m = re.search(r"(\d{4})/(\d{1,2})/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?", text or "")
+    if not m:
+        return None
+    hh, mm = (int(m[4]), int(m[5])) if m[4] else (0, 0)
+    return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}T{hh:02d}:{mm:02d}:00"
+
+
+def is_notice(raw: dict) -> bool:
+    head = f"{raw['company']} {raw['title']}"
+    return not OFFER_HREF.search(raw["href"]) or any(k in head for k in NOTICE_MARKERS)
+
+
+def normalize(raw: dict) -> dict | None:
+    if is_notice(raw):
+        return None
+    # company id: the logo path is /upload/c/<yyyymm>/<company_id>_..., the link ends with an id too
+    m = re.search(r"/upload/c/\d+/(\d+)_", raw["logo"]) or re.search(r"/(\d+)/?(?:[?#].*)?$", raw["href"])
+    if not m or not raw["company"]:
+        return None
+    status_label = deadline_label = meeting = ""
+    for label in raw["labels"]:
+        if "label-deadline" in label["cls"]:
+            deadline_label = label["text"]
+        elif "offerMeetingWay" in label["cls"]:
+            meeting = label["text"]
+        elif not status_label:
+            status_label = label["text"]
+    location = raw["work_location"]
+    if raw["work_location_more"] and raw["work_location_more"] not in location:
+        location = f"{location} {raw['work_location_more']}"
+    notes = "\n".join(x for x in (
+        raw["title"],
+        raw["body"],
+        f"业种：{raw['business']}" if raw["business"] else "",
+        f"总部：{raw['hq']}" if raw["hq"] else "",
+        f"上市区分：{raw['listing']}" if raw["listing"] else "",
+    ) if x)
+    return {
+        "external_id": m[1],
+        "company": raw["company"],
+        "url": raw["href"],
+        "status_label": status_label,
+        "position": raw["title"],
+        "location": location.strip(),
+        "deadline": parse_deadline(deadline_label),
+        "received_at": parse_received(raw["date"]),
+        "tags": ", ".join(x for x in (meeting, raw["business"], raw["listing"]) if x),
+        "notes": notes,
+    }
+
+
+def yen(n) -> str:
+    return f"{int(n):,}円" if n else "—"
+
+
+def salary_for(cond: dict, degree: str) -> dict | None:
+    """Pick the salary row for the user's degree out of a hiring-conditions JSON."""
+    needles = SCHOOL_TYPES.get(degree, ())
+    for row in (cond.get("salary") or {}).get("items") or []:
+        if any(n in (row.get("school_type") or "") for n in needles):
+            return row
+    return None
+
+
+def annual_man(row: dict) -> int | None:
+    """Monthly / yearly salary row -> annual 万円 (bonus excluded: OfferBox only gives it as text)."""
+    total = row.get("total_salary") or row.get("base_salary")
+    if not total:
+        return None
+    months = 1 if "年" in (row.get("salary_type") or "") else 12
+    return round(total * months / 10000)
+
+
+def describe_condition(cond: dict, row: dict | None) -> str:
+    sal = cond.get("salary") or {}
+    hours = cond.get("work_hours") or {}
+    lines = [f"■ {cond.get('title') or '募集要項'}"]
+    if row:
+        parts = [f"基本給 {yen(row.get('base_salary'))}"]
+        if row.get("fixed_allowance"):
+            parts.append(f"固定手当 {yen(row['fixed_allowance'])}")
+        if row.get("fixed_overtime_pay"):
+            parts.append(f"固定残業代 {yen(row['fixed_overtime_pay'])}（{row.get('fixed_overtime_hours') or '?'}h）")
+        lines.append(f"{row.get('school_type')}：{row.get('salary_type') or ''} {yen(row.get('total_salary'))}"
+                     f"（{' + '.join(parts)}）")
+    else:
+        lines.append("初任給：未找到对应学历的薪资")
+    if sal.get("bonus"):
+        lines.append(f"賞与：{sal['bonus']} {sal.get('bonus_details') or ''}".strip())
+    if sal.get("salary_raise"):
+        lines.append(f"昇給：{sal['salary_raise']} {sal.get('salary_raise_details') or ''}".strip())
+    holiday = cond.get("holiday") or {}
+    if holiday.get("annual_holiday"):
+        lines.append(f"年間休日：{holiday['annual_holiday']}日（{holiday.get('holiday_type') or ''}）")
+    if hours.get("working_time"):
+        lines.append(f"勤務時間：{hours['working_time']}，月平均残業 {hours.get('monthly_average_overtime_hours') or '?'}h")
+    return "\n".join(lines)
+
+
+def read_salary(page, company_id: str, degree: str) -> dict:
+    """Open the company's 募集要項 list and each posting; return salary fields for the item."""
+    page.goto(f"{BASE}/sworkingcondition/list/{company_id}", wait_until="load", timeout=45000)
+    links = page.eval_on_selector_all(
+        "a[href*='/hiring-condition/']", "els => [...new Set(els.map(e => e.href))]"
+    )[:MAX_POSTINGS]
+    links = [urljoin(BASE, l) for l in links]
+    annuals, blocks = [], []
+    for link in links:
+        # the posting page fetches its own JSON; capture that response instead of calling the API ourselves
+        with page.expect_response(lambda r: "/hiring-conditions/" in r.url and r.status == 200, timeout=20000) as info:
+            page.goto(link, wait_until="load", timeout=45000)
+        cond = info.value.json()
+        row = salary_for(cond, degree)
+        if row and (a := annual_man(row)):
+            annuals.append(a)
+        blocks.append(describe_condition(cond, row))
+    if not blocks:
+        return {}
+    return {
+        "salary_min": min(annuals) if annuals else None,
+        "salary_max": max(annuals) if annuals else None,
+        "salary_note": "【初任給・待遇】（年收按月给×12估算，不含奖金）\n" + "\n\n".join(blocks),
+    }
+
+
+def read_offers(page) -> list[dict]:
+    offers: dict[str, dict] = {}
+    for tab in LIST_TABS:
+        url = f"{BASE}/v2/soffer?type={tab}"
+        for _ in range(MAX_PAGES):
+            page.goto(url, wait_until="load", timeout=45000)
+            page.wait_for_timeout(800)
+            for raw in page.evaluate(PARSE_JS):
+                item = normalize(raw)
+                if not item:
+                    continue
+                known = offers.get(item["external_id"])
+                if known is None:
+                    offers[item["external_id"]] = item
+                else:  # keep the first copy, fill gaps from later tabs
+                    for k, v in item.items():
+                        if v and not known.get(k):
+                            known[k] = v
+            emit("fetching", message=f"正在读取 Offer 列表（{tab}）… 已读取 {len(offers)} 条")
+            url = page.evaluate(NEXT_PAGE_JS)
+            if not url:
+                break
+
+    degree = settings().get("degree", "master")
+    todo = [o for o in offers.values() if not any(k in o["status_label"] for k in SKIP_SALARY_LABELS)]
+    for i, item in enumerate(todo, 1):
+        emit("fetching", message=f"正在读取募集要項（薪资）… {i}/{len(todo)} {item['company']}")
+        try:
+            item.update(read_salary(page, item["external_id"], degree))
+        except Exception as e:  # one company's page failing shouldn't lose the whole sync
+            item["salary_note"] = f"【初任給・待遇】读取失败：{e}"
+    return list(offers.values())
+
+
+if __name__ == "__main__":
+    main("offerbox_profile", f"{BASE}/v2/sindex", BASE, LOGIN_MARKERS, read_offers, "OfferBox")

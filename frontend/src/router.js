@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import Dashboard from './views/Dashboard.vue'
 import Offers from './views/Offers.vue'
 import OfferDetail from './views/OfferDetail.vue'
+import Settings from './views/Settings.vue'
 
 export default createRouter({
   history: createWebHistory(),
@@ -9,6 +10,7 @@ export default createRouter({
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/offers', name: 'offers', component: Offers },
     { path: '/offers/:id', name: 'offer', component: OfferDetail, props: true },
+    { path: '/settings', name: 'settings', component: Settings },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
