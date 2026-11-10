@@ -1,7 +1,8 @@
-"""Company background checks via the DeepSeek chat API (OpenAI-compatible).
+"""Company background checks: web search + the DeepSeek chat API (OpenAI-compatible).
 
-The model fills a fixed JSON report; the overall score is computed here from
-per-dimension scores and fixed weights, so it stays comparable across companies.
+Pipeline: search the web and crawl the official site (webresearch.gather) -> DeepSeek extracts the facts
+of each page -> DeepSeek writes a fixed JSON report citing the pages as [n] -> the overall score is
+computed here from per-dimension scores and fixed weights, so it stays comparable across companies.
 """
 import json
 import os
@@ -10,24 +11,29 @@ import sqlite3
 import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from .database import connect, get_settings, now_iso, save_settings
 from .schemas import ACTIVE_STATUSES
+from .webresearch import SearchUnavailable, gather
 
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-TIMEOUT = 180
+TIMEOUT = 300
+EXTRACT_WORKERS = 6
 
-# (key, label, weight, what the model should judge)
+# (key, label, weight, rubric for the model)
+# salary is always computed (apply_salary); wlb / stability / culture are computed from METRICS when any
+# metric is known and fall back to the model's score otherwise; growth / foreigner are the model's judgement.
 DIMENSIONS = [
-    # the salary score is recomputed by apply_salary() from the new-graduate statistic; the model's is a fallback
-    ("salary", "薪资待遇", 25, "年薪/月薪/奖金水平，与日本新卒初任给及同行业相比；若提供了本 Offer 月收，一并比较"),
-    ("wlb", "工作生活平衡", 20, "月平均加班时长、有休取得率、远程/弹性制度"),
-    ("stability", "经营稳定性", 20, "规模、营收与利润趋势、融资/上市情况、离职率与平均勤续年数"),
-    ("growth", "前景与个人成长", 15, "业务增长性、行业地位、技术栈与培训晋升机会"),
-    ("culture", "口碑与企业文化", 10, "OpenWork、転職会議、Glassdoor 等员工评价的总体倾向，是否有劳务纠纷/黑企业传闻"),
-    ("foreigner", "外国人友好度", 10, "外籍员工比例、英语/中文环境、签证支持"),
+    ("salary", "薪资待遇", 25, "与日本新卒初任给相比：平均水平 7，高出 10% 以上 10，低 20% 以上 2 以下"),
+    ("wlb", "工作生活平衡", 20, "月均加班 ≤15h 且年休 ≥125 天、有休取得率 ≥70% 为 9-10；加班 30h、年休 120 天左右为 7；加班 45h 以上为 3 以下"),
+    ("stability", "经营稳定性", 20, "大型上市企业或大集团子公司、长期盈利、离职率低为 9-10；稳定盈利的中坚企业 7；一般 5；亏损/初创 3 以下"),
+    ("growth", "前景与个人成长", 15, "行业头部且研修与晋升体系完善为 8-10；稳定成长、有体系化研修 7；一般 5；衰退行业或缺乏培训 3 以下"),
+    ("culture", "口碑与企业文化", 15, "口碑评分 4.0 以上、无劳务纠纷为 9-10；3.5 左右 7-8；3.0 左右 5；有黑企业传闻 3 以下"),
+    ("foreigner", "外国人友好度", 5, "外籍员工多、有英文/中文环境、签证支持完善为 9-10；有外籍录用实绩的一般日企 5；"
+                                     "资料明确写了不录用外籍或无实绩 2；资料里根本没提到外籍员工时写 null"),
 ]
 DIMENSION_LABELS = {k: label for k, label, _, _ in DIMENSIONS}
 WEIGHTS = {k: w for k, _, w, _ in DIMENSIONS}
@@ -41,11 +47,6 @@ EMPLOYMENT_GROUPS = [
         ("raise", "昇给", "年几次、几月、平均幅度"),
         ("allowances", "各种手当", "通勤、家族、资格、地域等津贴及金额"),
         ("avg_annual_salary", "全公司平均年收", "平均年收及出处年份"),
-    ]),
-    ("住房", [
-        ("company_housing", "社宅 / 寮", "有无、自付额、入住条件与年限"),
-        ("housing_allowance", "住宅补贴 / 家赁补助", "金额、支付条件（单身/有家属/转勤者）、期限"),
-        ("relocation", "转勤 / 调动", "勤务地范围、转勤频率、新人配属方式"),
     ]),
     ("工作时间与休假", [
         ("work_hours", "工作时间 / 弹性 / 远程", "上下班时间、休息时间、フレックス、远程制度"),
@@ -78,9 +79,18 @@ PAY_FIELDS = {
     "fixed_overtime_hours": "固定残業代对应小时数",
     "bonus_times": "赏与每年次数",
     "bonus_months": "赏与每年合计月数（以基本给计；只写有依据的数字）",
-    "housing_allowance": "住宅补贴每月金额（新人单身可领取的）",
-    "company_housing_rent": "社宅/寮每月自付额",
 }
+# housing support: filled only from the web pages found by search, each item must cite them
+HOUSING_FIELDS = [
+    ("company_housing", "社宅 / 寮 / 借上社宅", "有无、自付额、入住条件（单身/转勤者/新人）、可住年限"),
+    ("housing_allowance", "住宅手当 / 家赁补助", "每月金额、支付条件（单身/有家属/转勤者/距离）、支付年限"),
+    ("relocation", "转勤 / 调动", "勤务地范围、转勤频率、新人配属方式"),
+]
+HOUSING_NUMBERS = {
+    "allowance_amount": "新人单身可领取的住宅手当每月金额（日元数字或 null）",
+    "company_housing_rent": "社宅/寮每月自付额（日元数字或 null）",
+}
+DISPATCH_TYPES = ["自社业务", "受托开发", "SES（客先常驻）", "人才派遣", "混合", "未知"]
 
 # MHLW 令和7年賃金構造基本統計調査 新規学卒者の所定内給与額 (男女計; excludes overtime pay and bonus)
 GRAD_BENCHMARK_SOURCE = "厚生労働省 令和7年賃金構造基本統計調査"
@@ -98,8 +108,40 @@ DEGREE_SCHOOL_TYPES = {
 # The statistic has no bonus, so packages are compared with this many bonus months on the benchmark side
 # and assumed for the offer when its bonus is unknown. A working assumption, not a statistic.
 TYPICAL_BONUS_MONTHS = 4.0
-# salary score = 5 + (package ratio - 1) * this; ±25% of the benchmark package spans the 0-10 range
-SALARY_SCORE_SLOPE = 20
+# salary score = SALARY_BASELINE + (package ratio - 1) * SALARY_SCORE_SLOPE:
+# the national average scores 7, +12% reaches 10, -28% reaches 0
+SALARY_BASELINE = 7
+SALARY_SCORE_SLOPE = 25
+
+# Objective metrics -> 0-10 sub-scores by linear interpolation between (value, score) anchors; a dimension's
+# score is the mean of its known sub-scores. Calibrated so a company at 横河レンタ・リース's level
+# (年間休日 127, 残業 15.9h, 有休取得率 72%, 離職率 2%, 平均勤続 17.4年, 870人, 口コミ 3.7-4.0) totals about 90.
+# key: (label, unit, dimension, anchors)
+METRICS = {
+    "overtime_hours": ("月均加班", "h", "wlb", [(10, 10), (20, 9), (30, 7), (45, 3), (60, 0)]),
+    "annual_holidays": ("年间休日", "天", "wlb", [(100, 0), (105, 1), (110, 3), (115, 5), (120, 7), (125, 9.5), (128, 10)]),
+    "paid_leave_rate": ("有休取得率", "%", "wlb", [(20, 1), (40, 4), (55, 6), (70, 9), (85, 10)]),
+    "paid_leave_days": ("有休取得天数", "天", "wlb", [(5, 2), (8, 5), (10, 7), (13, 9), (16, 10)]),
+    "turnover_3y": ("3年内离职率", "%", "stability", [(5, 10), (10, 9), (20, 7), (32, 5), (45, 2), (60, 0)]),
+    "turnover_rate": ("年离职率", "%", "stability", [(1, 10), (3, 9.5), (5, 8), (10, 5), (15, 3), (25, 0)]),
+    "avg_tenure_years": ("平均勤续", "年", "stability", [(2, 0), (5, 4), (8, 6), (12, 8), (15, 9.5), (18, 10)]),
+    "employees": ("员工数", "人", "stability", [(10, 1), (50, 3), (100, 4.5), (300, 6.5), (500, 7.5), (1000, 9), (3000, 10)]),
+    "review_rating": ("口碑评分", "/5", "culture", [(2.5, 2), (3.0, 5), (3.3, 6.5), (3.5, 7.5), (3.8, 9), (4.0, 9.5), (4.3, 10)]),
+}
+# when the first metric of a pair is known, the second is skipped so the same thing is not counted twice
+METRIC_PREFERRED = {"paid_leave_days": "paid_leave_rate", "turnover_rate": "turnover_3y"}
+METRIC_HINTS = {
+    "overtime_hours": "实际月平均加班小时数",
+    "annual_holidays": "年间休日天数",
+    "paid_leave_rate": "有给休假取得率（百分比数字）",
+    "paid_leave_days": "有给休假平均取得天数",
+    "turnover_3y": "新卒 3 年内离职率（百分比数字）",
+    "turnover_rate": "年离职率（百分比数字）",
+    "avg_tenure_years": "平均勤续年数",
+    "employees": "员工数（单体优先）",
+    "review_rating": "员工口碑评分（5 分制，OpenWork / 就活会議 / ONE CAREER 等，写出处到 reputation）",
+}
+GRADES = [(90, "S"), (80, "A"), (65, "B"), (50, "C"), (0, "D")]
 BASIC_FIELDS = [
     ("founded", "成立"),
     ("headquarters", "总部"),
@@ -112,13 +154,28 @@ BASIC_FIELDS = [
 
 SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分析师，帮助求职者对发来 Offer 的公司做背景调查。
 要求：
-- 如果提供了「募集要项」或「企业消息」，它们是企业本次直接给出的一手资料，就职信息与 pay 优先据此逐项填写，并标注「（募集要项）」或「（消息）」。
-- 其余内容只陈述你有把握的事实；不确定就写「未知」（pay 里写 null），绝对不要编造数字、新闻或评价。
-- 数字要具体、带单位、年份与出处，例如「年 2 回（6 月、12 月），合计 4.5 个月分（2024 年采用页面）」「约 620 万日元（2024 年有价证券报告书）」「月均 20 小时（OpenWork 口碑）」；推算得出的写「（推算）」并给出算式。
+- 资料来源有三类：「募集要项」「企业消息」（企业本次直接给出的一手资料）和「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号）。
+- 就职信息、pay、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
+- 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
+- housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「未找到」，绝对不要凭印象或募集要项以外的推测填写。
+- 资料里没有的内容只陈述你有把握的事实；不确定就写「未知」（pay 里写 null），绝对不要编造数字、新闻或评价。
+- 数字要具体、带单位与年份，例如「年 2 回（6 月、12 月），合计 4.5 个月分 [2]」「约 620 万日元（2024 年有价证券报告书）」；推算得出的写「（推算）」并给出算式。
+- dispatch：判断这家公司对新人的实际工作形态。人才派遣 = 以劳动者派遣为主业、新人被派往客户公司；SES = 客先常驻的准委任技术服务；受托开发 = 在自社承接客户项目；自社业务 = 自社产品/服务/制造/销售。持有派遣许可（派xx-xxxxxx）但主业不是派遣的不算派遣，要写清楚。依据要带 [n]。
 - 就职信息每一项都尽量写满细节（金额、次数、条件、期限），不要只写「有」。
 - 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。
-- 评分为 0-10 的整数，依据不足时给 5 并在理由中说明；理由一句话，具体。
+- metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），不知道就写 null，不要估算；口碑评分取各口碑网站的综合评分（5 分制）。
+- 评分为 0-10 的数字，严格按每个维度给出的评分标准打分；完全没有依据时 score 写 null（不计入总分），不要默认给 5；理由一句话，具体。
 - 全部用简体中文回答，只输出一个 JSON 对象，不要输出其它内容。"""
+
+
+EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面是一个网页的正文摘录（{kind}）。
+只提取这个网页上明确写出的、关于「{company}」本身的事实；同集团其他公司、网页上其他公司的广告与推荐一律忽略。重点：
+初任给（按学历）、基本给 / 固定残業代、赏与（次数、月数）、昇给、各种手当、
+住宅手当 / 家赁补助 / 社宅 / 寮 / 借上社宅（金额、自付额、条件、年限）、转勤与勤务地、
+工作时间、加班时长、年间休日、有休取得、离职率、平均勤续、平均年龄、员工数、营收与利润、事业内容与主要客户、
+是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金。
+每条事实一行，保留原文数字与关键日文用语，写明年份或年度；口碑内容行首写「口碑：」。
+只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "官网 / 新卒招聘 / 中途招聘 / 口碑 / 新闻 / 数据库 / 其他", "facts": ["…"]}}"""
 
 
 def _schema_text() -> str:
@@ -129,6 +186,9 @@ def _schema_text() -> str:
     basics = ", ".join(f'"{k}": "{label}"' for k, label in BASIC_FIELDS)
     dims = "\n".join(f'  - {k}（{label}）：{hint}' for k, label, _, hint in DIMENSIONS)
     scores = ", ".join(f'"{k}": {{"score": 0, "reason": ""}}' for k, *_ in DIMENSIONS)
+    metrics = ", ".join(f'"{k}": "{METRIC_HINTS[k]}，数字或 null"' for k in METRICS)
+    housing = ", ".join(f'"{k}": "{label}：{hint}，带 [n]"' for k, label, hint in HOUSING_FIELDS)
+    housing += ", " + ", ".join(f'"{k}": "{hint}"' for k, hint in HOUSING_NUMBERS.items())
     return f"""输出 JSON 结构（键名保持英文，值为字符串说明里的内容）：
 {{
   "official_name": "正式公司名（日文）",
@@ -136,6 +196,9 @@ def _schema_text() -> str:
   "basics": {{{basics}}},
   "employment": {{{emp}}},
   "pay": {{{pay}}},
+  "housing": {{{housing}}},
+  "metrics": {{{metrics}}},
+  "dispatch": {{"type": "{' / '.join(DISPATCH_TYPES)} 之一", "is_dispatch": "true（新人以派遣或 SES 客先常驻为主）/ false / null", "license": "派遣事业许可番号，没有写空字符串", "evidence": "判断依据，带 [n]"}},
   "business": "主营业务、主要产品/客户",
   "financials": "营收、利润、融资情况及趋势",
   "reputation": "员工口碑倾向与主要正负评价",
@@ -143,10 +206,10 @@ def _schema_text() -> str:
   "positives": ["优点"],
   "risks": ["风险点 / 需要警惕的地方"],
   "questions_to_ask": ["面谈或面试时建议向公司确认的问题"],
-  "verify_at": ["建议去核实的信息来源，如 OpenWork、有价证券报告书、厚生劳动省 しょくばらぼ"],
+  "verify_at": ["网络资料里仍缺失、建议去核实的信息及来源"],
   "confidence": "high / medium / low —— 你对这家公司信息掌握的可信度"
 }}
-评分维度：
+评分维度与标准：
 {dims}"""
 
 
@@ -280,9 +343,12 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
         pay["base_salary"] = pay["monthly_total"] - (pay["fixed_overtime_pay"] or 0) - (pay["allowances"] or 0)
     if pay["monthly_total"] is None and pay["base_salary"] is not None:
         pay["monthly_total"] = pay["base_salary"] + (pay["fixed_overtime_pay"] or 0) + (pay["allowances"] or 0)
+    housing_info = report.get("housing") or {}
+    pay["housing_allowance"] = housing_info.get("allowance_amount")
+    pay["company_housing_rent"] = housing_info.get("company_housing_rent")
     report["pay"] = pay
     report["pay_source"] = (
-        f"募集要项「{posting_pay['posting']}」{posting_pay['school_type']}一档" if posting_pay else "DeepSeek 整理"
+        f"募集要项「{posting_pay['posting']}」{posting_pay['school_type']}一档" if posting_pay else "网络资料（DeepSeek 整理）"
     )
 
     base = pay["base_salary"]
@@ -293,11 +359,11 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     regular = base + (pay["allowances"] or 0)
     bonus_known = pay["bonus_months"] is not None
     bonus = pay["bonus_months"] if bonus_known else TYPICAL_BONUS_MONTHS
-    housing = pay["housing_allowance"] or 0
+    housing = (report.get("housing") or {}).get("allowance_amount") or 0
     package = (regular + housing) * 12 + base * bonus
     bench_package = bench * (12 + TYPICAL_BONUS_MONTHS)
     ratio = package / bench_package
-    score = max(0, min(10, round(5 + (ratio - 1) * SALARY_SCORE_SLOPE)))
+    score = max(0, min(10, round(SALARY_BASELINE + (ratio - 1) * SALARY_SCORE_SLOPE, 1)))
     report["salary_analysis"] = {
         "benchmark_label": bench_label,
         "benchmark": bench,
@@ -320,7 +386,54 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     report.setdefault("scores", {})
     if not isinstance(report["scores"], dict):
         report["scores"] = {}
-    report["scores"]["salary"] = {"score": score, "reason": reason}
+    report["scores"]["salary"] = {"score": score, "reason": reason, "basis": "data"}
+    return report
+
+
+def _interp(x: float, anchors: list[tuple[float, float]]) -> float:
+    if x <= anchors[0][0]:
+        return anchors[0][1]
+    for (x0, y0), (x1, y1) in zip(anchors, anchors[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return anchors[-1][1]
+
+
+def _posting_metrics(postings: list[dict]) -> dict:
+    """年間休日 / 月平均残業 from the postings' structured fields (OfferBox format)."""
+    found = {}
+    for p in postings:
+        holidays = _num((p["data"].get("holiday") or {}).get("annual_holiday"))
+        overtime = _num((p["data"].get("work_hours") or {}).get("monthly_average_overtime_hours"))
+        if holidays and "annual_holidays" not in found:
+            found["annual_holidays"] = holidays
+        if overtime is not None and "overtime_hours" not in found:
+            found["overtime_hours"] = overtime
+    return found
+
+
+def apply_metrics(report: dict, posting_metrics: dict) -> dict:
+    """Score wlb / stability / culture from known metrics; the model's score stays only where none is known."""
+    raw = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    metrics = {k: _num(raw.get(k)) for k in METRICS}
+    metrics.update(posting_metrics)
+    report["metrics"] = metrics
+    if not isinstance(report.get("scores"), dict):
+        report["scores"] = {}
+
+    by_dim: dict[str, list[tuple[str, float]]] = {}
+    for key, (label, unit, dim, anchors) in METRICS.items():
+        value = metrics[key]
+        if value is None or (key in METRIC_PREFERRED and metrics[METRIC_PREFERRED[key]] is not None):
+            continue
+        sub = _interp(value, anchors)
+        by_dim.setdefault(dim, []).append((f"{label} {value:g}{unit} → {sub:.1f}", sub))
+    for dim, parts in by_dim.items():
+        report["scores"][dim] = {
+            "score": round(sum(s for _, s in parts) / len(parts), 1),
+            "reason": " · ".join(text for text, _ in parts),
+            "basis": "data",
+        }
     return report
 
 
@@ -353,19 +466,17 @@ def _parse_json(text: str) -> dict:
         raise
 
 
-def call_deepseek(offer: dict, first_hand: str = "") -> dict:
+def _chat(messages: list[dict], max_tokens: int = 8192, temperature: float = 0.3) -> dict:
+    """One DeepSeek chat call in JSON mode -> the parsed JSON object."""
     key = api_key()
     if not key:
         raise ResearchError("未配置 DeepSeek API Key：请在「设置」页填写，或设置环境变量 DEEPSEEK_API_KEY")
     body = {
         "model": MODEL,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, _schema_text()]))},
-        ],
-        "max_tokens": 8192,
+        "messages": messages,
+        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
-        "temperature": 0.3,
+        "temperature": temperature,
     }
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions",
@@ -386,6 +497,85 @@ def call_deepseek(offer: dict, first_hand: str = "") -> dict:
         raise ResearchError("DeepSeek 返回的内容不是有效的 JSON，请重试") from e
 
 
+def extract_page(company: str, page: dict) -> dict:
+    """Facts of one fetched page; a failed call just yields no facts."""
+    kind = "公司官网" if page["official"] else page["url"]
+    try:
+        out = _chat([
+            {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind)},
+            {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
+        ], max_tokens=3000, temperature=0.1)
+    except ResearchError as e:
+        if "API Key" in str(e):
+            raise
+        return {"same_company": False, "page_type": "", "facts": []}
+    facts = [str(f).strip() for f in out.get("facts") or [] if str(f).strip()] if isinstance(out, dict) else []
+    same = bool(out.get("same_company", True)) or page["official"]
+    return {"same_company": same, "page_type": str(out.get("page_type") or ""), "facts": facts if same else []}
+
+
+def _web_text(pages: list[dict]) -> str:
+    lines = ["【网络资料】（[n] 是来源编号；官网与新卒招聘数据优先，口碑仅供参考）"]
+    for p in pages:
+        if not p["facts"]:
+            continue
+        tag = "官网" if p["official"] else p["page_type"] or "网页"
+        lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
+        lines += [f"- {f}" for f in p["facts"]]
+        if p["dispatch_licenses"]:
+            lines.append(f"- 页面中出现派遣事业许可番号：{'、'.join(p['dispatch_licenses'])}")
+    return "\n".join(lines) if len(lines) > 1 else "【网络资料】没有找到这家公司的相关网页。"
+
+
+def call_deepseek(offer: dict, first_hand: str = "", web: str = "") -> dict:
+    return _chat([
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text()]))},
+    ])
+
+
+CITE = re.compile(r"\[(\d+)\]")
+HOUSING_MISSING = "各网站未找到相关信息"
+
+
+def apply_housing(report: dict, cited_ok: set[int]) -> dict:
+    """Housing support counts only when it cites a fetched page; everything else is dropped."""
+    raw = report.get("housing") if isinstance(report.get("housing"), dict) else {}
+    housing, cited = {}, {}
+    for key, *_ in HOUSING_FIELDS:
+        text = str(raw.get(key) or "").strip()
+        refs = {int(n) for n in CITE.findall(text)} & cited_ok
+        cited[key] = bool(refs)
+        housing[key] = text if refs and not re.fullmatch(r"(未找到|未知|不明)\W*(\[\d+\])*", text) else HOUSING_MISSING
+    housing["allowance_amount"] = _num(raw.get("allowance_amount")) if cited["housing_allowance"] else None
+    housing["company_housing_rent"] = _num(raw.get("company_housing_rent")) if cited["company_housing"] else None
+    report["housing"] = housing
+    return report
+
+
+def apply_dispatch(report: dict, pages: list[dict]) -> dict:
+    raw = report.get("dispatch") if isinstance(report.get("dispatch"), dict) else {}
+    kind = str(raw.get("type") or "").strip()
+    kind = next((t for t in DISPATCH_TYPES if t.split("（")[0] in kind), "未知")
+    is_dispatch = raw.get("is_dispatch")
+    if isinstance(is_dispatch, str):
+        is_dispatch = {"true": True, "false": False}.get(is_dispatch.strip().lower())
+    if kind in ("SES（客先常驻）", "人才派遣"):
+        is_dispatch = True
+    elif kind in ("自社业务", "受托开发") and is_dispatch is None:
+        is_dispatch = False
+    report["dispatch"] = {
+        "type": kind,
+        "is_dispatch": is_dispatch if isinstance(is_dispatch, bool) else None,
+        "license": str(raw.get("license") or "").strip(),
+        "evidence": str(raw.get("evidence") or "").strip(),
+        "licenses_found": [
+            {"n": p["n"], "license": lic} for p in pages if p["facts"] for lic in p["dispatch_licenses"]
+        ],
+    }
+    return report
+
+
 def score_report(report: dict) -> dict:
     """Clamp the per-dimension scores and add the weighted 0-100 total and a grade."""
     raw = report.get("scores") if isinstance(report.get("scores"), dict) else {}
@@ -397,15 +587,19 @@ def score_report(report: dict) -> dict:
         if not isinstance(item, dict):
             continue
         try:
-            value = max(0, min(10, round(float(item.get("score")))))
+            value = max(0, min(10, round(float(item.get("score")), 1)))
         except (TypeError, ValueError):
-            continue
-        scores[key] = {"score": value, "reason": str(item.get("reason") or "")}
+            continue  # null = no basis; the dimension is left out of the total
+        basis = "data" if item.get("basis") == "data" else "model"
+        scores[key] = {"score": value, "reason": str(item.get("reason") or ""), "basis": basis}
     report["scores"] = scores
     weight_sum = sum(WEIGHTS[k] for k in scores)
     total = round(sum(s["score"] * WEIGHTS[k] for k, s in scores.items()) * 10 / weight_sum) if weight_sum else None
     report["total"] = total
-    report["grade"] = None if total is None else "A" if total >= 80 else "B" if total >= 65 else "C" if total >= 50 else "D"
+    report["grade"] = None if total is None else next(g for floor, g in GRADES if total >= floor)
+    # share of the total weight that is scored at all, and scored from data rather than the model's judgement
+    report["coverage"] = weight_sum / sum(WEIGHTS.values())
+    report["data_coverage"] = sum(WEIGHTS[k] for k, s in scores.items() if s["basis"] == "data") / sum(WEIGHTS.values())
     return report
 
 
@@ -428,11 +622,39 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
     return {"company": row["company"], "model": row["model"], "created_at": row["created_at"], **json.loads(row["report"])}
 
 
-def research_offer(db: sqlite3.Connection, offer: dict) -> dict:
+def research_offer(db: sqlite3.Connection, offer: dict, progress=None) -> dict:
+    say = progress or (lambda *_: None)
+    if not api_key():
+        raise ResearchError("未配置 DeepSeek API Key：请在「设置」页填写，或设置环境变量 DEEPSEEK_API_KEY")
+    try:
+        pages = gather(offer["company"], say)
+    except SearchUnavailable as e:
+        raise ResearchError(str(e)) from e
+
+    say("提取网页信息", 0, len(pages))
+    with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
+        for i, (page, got) in enumerate(zip(pages, pool.map(lambda p: extract_page(offer["company"], p), pages)), 1):
+            page.update(got)
+            say("提取网页信息", i, len(pages))
+
+    say("汇总分析", 0, 1)
     postings = _postings(db, offer["id"])
     degree = get_settings(db)["degree"]
-    report = call_deepseek(offer, _first_hand(db, offer["id"], postings))
+    report = call_deepseek(offer, _first_hand(db, offer["id"], postings), _web_text(pages))
+    used = {p["n"] for p in pages if p["facts"]}
+    report["sources"] = [
+        {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
+         "page_type": p["page_type"], "facts": len(p["facts"]), "used": p["n"] in used}
+        for p in pages
+    ]
+    report["official_site"] = next((p["url"] for p in pages if p["official"]), None)
+    report = apply_housing(report, used)
+    report = apply_dispatch(report, pages)
+    for item in (report.get("scores") or {}).values() if isinstance(report.get("scores"), dict) else ():
+        if isinstance(item, dict):
+            item.pop("basis", None)  # only the computed scores may claim a data basis
     report = apply_salary(report, degree, _posting_pay(postings, degree))
+    report = apply_metrics(report, _posting_metrics(postings))
     return save_report(db, offer, score_report(report))
 
 
@@ -445,7 +667,48 @@ def meta() -> dict:
             {"label": g, "fields": [{"key": k, "label": label} for k, label, _ in fields]} for g, fields in EMPLOYMENT_GROUPS
         ],
         "basic_fields": [{"key": k, "label": label} for k, label in BASIC_FIELDS],
+        "housing_fields": [{"key": k, "label": label} for k, label, _ in HOUSING_FIELDS],
     }
+
+
+class ResearchJobs:
+    """Single-offer research runs in the background (it takes a few minutes); the page polls the stage."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._jobs: dict[int, dict] = {}
+
+    def snapshot(self, offer_id: int) -> dict:
+        with self._lock:
+            return dict(self._jobs.get(offer_id) or {"running": False})
+
+    def _set(self, offer_id: int, **kw):
+        with self._lock:
+            self._jobs[offer_id].update(kw)
+
+    def start(self, offer: dict) -> bool:
+        with self._lock:
+            if (self._jobs.get(offer["id"]) or {}).get("running"):
+                return False
+            self._jobs[offer["id"]] = {"running": True, "stage": "准备中", "done": 0, "total": 0,
+                                       "error": None, "started_at": now_iso(), "finished_at": None}
+        threading.Thread(target=self._run, args=(offer,), daemon=True).start()
+        return True
+
+    def _run(self, offer: dict):
+        db = connect()
+        try:
+            research_offer(db, offer, lambda stage, done, total: self._set(offer["id"], stage=stage, done=done, total=total))
+        except ResearchError as e:
+            self._set(offer["id"], error=str(e))
+        except Exception as e:  # keep the job state consistent on unexpected failures
+            self._set(offer["id"], error=f"背调失败：{e}")
+        finally:
+            db.close()
+            self._set(offer["id"], running=False, finished_at=now_iso())
+
+
+research_jobs = ResearchJobs()
 
 
 class BatchResearch:
@@ -491,9 +754,9 @@ class BatchResearch:
             for i, offer in enumerate(targets):
                 if self._cancel.is_set():
                     break
-                self._update(current=offer["company"])
+                self._update(current=offer["company"], stage="")
                 try:
-                    research_offer(db, offer)
+                    research_offer(db, offer, lambda stage, done, total: self._update(stage=f"{stage} {done}/{total}"))
                 except ResearchError as e:
                     with self._lock:
                         self._state["errors"].append(f"{offer['company']}：{e}")

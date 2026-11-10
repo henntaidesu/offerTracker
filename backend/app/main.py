@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
-from .research import ResearchError, batch_research, key_status, load_report, research_offer, save_api_key
+from .research import batch_research, key_status, load_report, research_jobs, save_api_key
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .sync import JOBS
@@ -85,7 +85,9 @@ def list_offers(
 ):
     sql = (
         "SELECT o.*, (SELECT COUNT(*) FROM events e WHERE e.offer_id = o.id) AS event_count,"
-        " (SELECT r.score FROM company_reports r WHERE r.company = o.company) AS research_score"
+        " (SELECT r.score FROM company_reports r WHERE r.company = o.company) AS research_score,"
+        " (SELECT json_extract(r.report, '$.dispatch.is_dispatch') FROM company_reports r"
+        "  WHERE r.company = o.company) AS research_dispatch"
         " FROM offers o WHERE 1=1"
     )
     params: list = []
@@ -243,13 +245,18 @@ def get_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     return load_report(db, fetch_offer(db, offer_id)["company"])
 
 
-@app.post("/api/offers/{offer_id}/research")
+@app.post("/api/offers/{offer_id}/research", status_code=202)
 def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Starts a background run (web search + DeepSeek, a few minutes); poll .../research/status."""
     offer = fetch_offer(db, offer_id)
-    try:
-        return research_offer(db, offer)
-    except ResearchError as e:
-        raise HTTPException(502, str(e))
+    if not research_jobs.start(offer):
+        raise HTTPException(409, "这家公司的背调正在进行中")
+    return research_jobs.snapshot(offer_id)
+
+
+@app.get("/api/offers/{offer_id}/research/status")
+def research_status(offer_id: int):
+    return research_jobs.snapshot(offer_id)
 
 
 @app.get("/api/research/batch")

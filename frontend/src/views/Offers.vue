@@ -6,6 +6,7 @@ import { toast } from '../toast'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, scoreColor } from '../constants'
 
 const route = useRoute()
@@ -159,7 +160,7 @@ function deadlineClass(o) {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page wide">
     <div class="page-head">
       <div>
         <h1>Offer 列表</h1>
@@ -167,7 +168,7 @@ function deadlineClass(o) {
       </div>
       <div class="head-actions">
         <button v-if="batch.running" class="btn" @click="cancelBatch">
-          背调中 {{ batch.done }}/{{ batch.total }}{{ batch.current ? `：${batch.current}` : '' }} · 停止
+          背调中 {{ batch.done }}/{{ batch.total }}{{ batch.current ? `：${batch.current}` : '' }}{{ batch.stage ? `（${batch.stage}）` : '' }} · 停止
         </button>
         <button v-else class="btn" title="用 DeepSeek 对进行中、尚未背调的公司逐个背调" @click="startBatch">批量背调</button>
         <button class="btn" @click="syncing = { source: 'offerbox', label: 'OfferBox' }">⟳ 从 OfferBox 同步</button>
@@ -221,7 +222,7 @@ function deadlineClass(o) {
             <td class="co">
               <div class="company">{{ o.company }}</div>
             </td>
-            <td><span class="tag">{{ o.source }}</span></td>
+            <td><SourceIcon :source="o.source" /></td>
             <td @click.stop>
               <label class="status-pick">
                 <StatusBadge :status="o.status" />
@@ -235,7 +236,10 @@ function deadlineClass(o) {
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
             <td><Stars :model-value="o.rating" /></td>
-            <td class="r num score" :style="{ color: scoreColor(o.research_score) }">{{ o.research_score ?? '—' }}</td>
+            <td class="r num score" :style="{ color: scoreColor(o.research_score) }">
+              <span v-if="o.research_dispatch === 1" class="dispatch-tag" title="背调判定为派遣 / SES 客先常驻">派遣</span>
+              {{ o.research_score ?? '—' }}
+            </td>
             <td class="next text-2">{{ o.next_action || '—' }}</td>
           </tr>
         </tbody>
@@ -259,7 +263,7 @@ function deadlineClass(o) {
         >
           <div class="company">{{ o.company }}</div>
           <div class="kmeta">
-            <span class="tag">{{ o.source }}</span>
+            <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
           </div>
           <div v-if="o.deadline || o.rating" class="kmeta">
@@ -279,6 +283,7 @@ function deadlineClass(o) {
 <style scoped>
 .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .score { font-weight: 600; }
+.dispatch-tag { font: 600 11px var(--font); padding: 0 6px; margin-right: 4px; border-radius: 4px; background: var(--danger-soft); color: var(--danger); }
 .filters { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .filters .search { flex: 1 1 260px; }
 .filters .select { width: auto; min-width: 130px; }

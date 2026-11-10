@@ -9,6 +9,7 @@ import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 import {
   EVENT_MAP, EVENT_TYPES, STATUSES, STATUS_MAP,
   daysUntil, formatDate, formatDateTime, formatSalary, localNow,
@@ -154,7 +155,7 @@ function onSaved(o) {
         </div>
         <p>
           {{ offer.position || '未填写职位' }} ·
-          <span class="tag">{{ offer.source }}</span>
+          <SourceIcon :source="offer.source" />
         </p>
       </div>
       <div class="actions">
@@ -298,7 +299,6 @@ function onSaved(o) {
 .next .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .next-text { font-size: 15px; font-weight: 500; }
 
-.page.wide { max-width: none; }
 .small { font-size: 12px; }
 
 .tabs { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }

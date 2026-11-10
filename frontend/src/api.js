@@ -34,6 +34,7 @@ export const api = {
   researchMeta: () => request('GET', '/research/meta'),
   getResearch: (id) => request('GET', `/offers/${id}/research`),
   runResearch: (id) => request('POST', `/offers/${id}/research`),
+  researchStatus: (id) => request('GET', `/offers/${id}/research/status`),
   batchResearchStatus: () => request('GET', '/research/batch'),
   startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
   cancelBatchResearch: () => request('DELETE', '/research/batch'),
