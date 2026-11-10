@@ -51,6 +51,37 @@ CREATE TABLE IF NOT EXISTS company_reports (
     created_at TEXT    NOT NULL
 );
 
+-- job postings (募集要項) fetched from a site; data is the site's raw JSON
+CREATE TABLE IF NOT EXISTS job_postings (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id       INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    source         TEXT    NOT NULL,
+    external_id    TEXT    NOT NULL,
+    title          TEXT    NOT NULL DEFAULT '',
+    url            TEXT    NOT NULL DEFAULT '',
+    salary_monthly INTEGER,
+    summary        TEXT    NOT NULL DEFAULT '',
+    data           TEXT    NOT NULL DEFAULT '{}',
+    published_at   TEXT,
+    fetched_at     TEXT    NOT NULL,
+    UNIQUE (source, external_id)
+);
+
+-- message threads with companies; direction is 'in' (from company) or 'out' (from me)
+CREATE TABLE IF NOT EXISTS messages (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id    INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    source      TEXT    NOT NULL,
+    external_id TEXT    NOT NULL,
+    direction   TEXT    NOT NULL DEFAULT 'in',
+    sender      TEXT    NOT NULL DEFAULT '',
+    category    TEXT    NOT NULL DEFAULT '',
+    body        TEXT    NOT NULL DEFAULT '',
+    sent_at     TEXT,
+    fetched_at  TEXT    NOT NULL,
+    UNIQUE (source, external_id)
+);
+
 -- user preferences (key -> JSON value)
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -59,6 +90,8 @@ CREATE TABLE IF NOT EXISTS settings (
 
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_events_offer ON events(offer_id, happened_at);
+CREATE INDEX IF NOT EXISTS idx_postings_offer ON job_postings(offer_id);
+CREATE INDEX IF NOT EXISTS idx_messages_offer ON messages(offer_id, sent_at);
 """
 
 
@@ -67,6 +100,8 @@ MIGRATIONS = [
     ("external_source", "TEXT"),
     ("external_id", "TEXT"),
     ("external_status", "TEXT NOT NULL DEFAULT ''"),
+    ("postings_checked_at", "TEXT"),  # when the site's 募集要項 list was last read; set -> skipped on sync
+    ("messages_synced_at", "TEXT"),   # when the message thread was last read
 ]
 
 

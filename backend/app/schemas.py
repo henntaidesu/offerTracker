@@ -41,7 +41,7 @@ class OfferIn(BaseModel):
     @model_validator(mode="after")
     def check_salary(self):
         if self.salary_min is not None and self.salary_max is not None and self.salary_min > self.salary_max:
-            raise ValueError("最低年收不能高于最高年收")
+            raise ValueError("最低月收不能高于最高月收")
         return self
 
 

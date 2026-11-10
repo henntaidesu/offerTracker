@@ -11,7 +11,7 @@ export const STATUSES = [
 export const STATUS_MAP = Object.fromEntries(STATUSES.map((s) => [s.key, s]))
 export const ACTIVE_STATUSES = ['new', 'reviewing', 'casual', 'interviewing', 'offered']
 
-export const SOURCES = ['TechOffer', 'OfferBox', 'LinkedIn', 'Wantedly', 'BizReach', 'Findy', 'Green', '其他']
+export const SOURCES = ['TechOffer', 'OfferBox']
 export const WORK_STYLES = ['远程', '混合', '现场']
 
 export const EVENT_TYPES = [
@@ -25,11 +25,14 @@ export const EVENT_TYPES = [
 ]
 export const EVENT_MAP = Object.fromEntries(EVENT_TYPES.map((e) => [e.key, e]))
 
+/** Monthly salary in 円 -> "29.0万" (one decimal 万円). */
+const man = (yen) => `${(yen / 10000).toFixed(1)}万`
+
 export function formatSalary(o) {
   const { salary_min: lo, salary_max: hi } = o
   if (lo == null && hi == null) return '—'
-  if (lo != null && hi != null) return lo === hi ? `${lo}万` : `${lo}–${hi}万`
-  return lo != null ? `${lo}万〜` : `〜${hi}万`
+  if (lo != null && hi != null) return lo === hi ? man(lo) : `${man(lo)}–${man(hi)}`
+  return lo != null ? `${man(lo)}〜` : `〜${man(hi)}`
 }
 
 export function formatDate(s) {

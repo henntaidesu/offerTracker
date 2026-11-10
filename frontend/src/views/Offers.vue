@@ -12,10 +12,10 @@ const route = useRoute()
 const router = useRouter()
 
 const SORT_OPTIONS = [
-  { key: 'updated', label: '最近更新' },
   { key: 'received', label: '收到日期' },
+  { key: 'updated', label: '最近更新' },
   { key: 'deadline', label: '截止日期' },
-  { key: 'salary', label: '年收' },
+  { key: 'salary', label: '月收' },
   { key: 'rating', label: '意向度' },
   { key: 'research', label: '背调评分' },
 ]
@@ -28,7 +28,7 @@ const filters = ref({
   q: route.query.q ?? '',
   status: route.query.status ?? '',
   source: route.query.source ?? '',
-  sort: route.query.sort ?? 'updated',
+  sort: route.query.sort ?? 'received',
 })
 const view = ref(readView())
 const offers = ref([])
@@ -69,7 +69,7 @@ async function load() {
 watch(
   [filters, view],
   () => {
-    const query = Object.fromEntries(Object.entries(filters.value).filter(([k, v]) => v && !(k === 'sort' && v === 'updated')))
+    const query = Object.fromEntries(Object.entries(filters.value).filter(([k, v]) => v && !(k === 'sort' && v === 'received')))
     router.replace({ query })
     clearTimeout(timer)
     timer = setTimeout(load, 200)
@@ -78,7 +78,7 @@ watch(
 )
 
 function resetFilters() {
-  filters.value = { q: '', status: '', source: '', sort: 'updated' }
+  filters.value = { q: '', status: '', source: '', sort: 'received' }
 }
 
 async function changeStatus(offer, status) {
@@ -207,7 +207,7 @@ function deadlineClass(o) {
             <th>公司</th>
             <th>来源</th>
             <th>状态</th>
-            <th class="r">年收</th>
+            <th class="r">月收</th>
             <th>地点</th>
             <th>收到</th>
             <th>截止</th>

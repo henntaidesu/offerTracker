@@ -1,21 +1,38 @@
-"""TechOffer unanswered-offer reader. Run as ``python -m app.sync.techoffer``.
+"""TechOffer offer reader. Run as ``python -m app.sync.techoffer``.
 
-Read-only: opens the unanswered list page and captures the JSON that page loads itself
-(api.techoffer.jp/offer/nuser/unanswered/fetch). It never opens offer detail pages (which would
-mark them as read) and never clicks anything.
+Read-only (never clicks or sends anything). The offer list page loads every category itself
+(api.techoffer.jp/offer/nuser/{unanswered,hold,inProgress,screening,ended}/fetch); those responses
+are captured. An offer page (/offer/{id}, which marks the offer as read) is opened only when its
+job conditions have not been stored yet or the list shows a message newer than the stored ones;
+its own fetch (offer/nuser/fetch?offer_id=) carries the messages and the 初任給 / 待遇 text.
 """
 import re
 import sys
 import time
+import unicodedata
 from datetime import date, timedelta
 
-from .browser import LOGIN_TIMEOUT, emit, main
+from .browser import LOGIN_TIMEOUT, emit, known, main, settings
 
 BASE = "https://app.techoffer.jp"
 OFFER_URL = f"{BASE}/offer?type=unanswered"
-FETCH_PATH = "/offer/nuser/unanswered/fetch"
+LIST_PATH = "/offer/nuser/{}/fetch"
+DETAIL_PATH = "/offer/nuser/fetch?offer_id="
 LOGIN_MARKERS = ("/login", "/auth/callback", "/simple-regist", "/studyField", "accounts.google")
-STATUS_LABEL = "未回答"
+
+# list category -> status label (later categories override earlier ones for the same offer)
+CATEGORIES = [("unanswered", "未回答"), ("hold", "保留"), ("screening", "受諾済み"),
+              ("inProgress", "受諾済み"), ("ended", "終了")]
+FINISHED_LABELS = ("終了", "辞退")
+EXTRA_WAIT = 4  # seconds to keep collecting list responses after the first one arrives
+
+# settings.degree -> words that introduce that degree's 初任給 in the free-text 待遇 field
+DEGREE_WORDS = {
+    "master": ("大学院修了", "大学院卒", "院了", "院卒", "修士了", "修士卒", "修士", "大学院"),
+    "bachelor": ("大学卒", "大卒", "学部卒", "学士", "大学"),
+    "doctor": ("博士了", "博士卒", "博士"),
+}
+AMOUNT = re.compile(r"(\d{1,3}(?:,\d{3})+|\d{5,7})円|(\d{2,3}(?:\.\d+)?)万")
 
 
 def parse_received(text) -> str | None:
@@ -38,7 +55,7 @@ def tag_names(tags) -> list[str]:
     return names
 
 
-def normalize(raw: dict) -> dict | None:
+def normalize(raw: dict, status_label: str) -> dict | None:
     if not raw.get("id") or not raw.get("cuserName"):
         return None
     deadline = None
@@ -54,60 +71,176 @@ def normalize(raw: dict) -> dict | None:
     notes = "\n".join(x for x in (
         raw.get("title") or "",
         raw.get("cuserCatchphrase") or "",
+        raw.get("specialSelectionRoute") or "",
         f"AI推薦文：{reason}" if reason else "",
     ) if x)
     return {
         "external_id": str(raw["id"]),
         "company": raw["cuserName"],
         "url": f"{BASE}/offer/{raw['id']}",
-        "status_label": STATUS_LABEL,
+        "status_label": status_label,
         "position": raw.get("title") or "",
         "location": "",
         "deadline": deadline,
         "received_at": parse_received(raw.get("maxMessageRegist")),
         "tags": ", ".join(tags),
         "notes": notes,
+        "_latest_message": parse_received(raw.get("maxMessageRegist")),
     }
 
 
-def read_offers(page) -> list[dict]:
-    captured: dict = {}
+def salary_from_text(text: str, degree: str) -> int | None:
+    """Monthly 円 for the degree out of free text like '大学院修了：251,500円' / '修士了 月給25万円'."""
+    t = unicodedata.normalize("NFKC", re.sub(r"[ 　]", "", text or ""))
+    for word in DEGREE_WORDS.get(degree, ()):
+        for m in re.finditer(re.escape(word), t):
+            if degree == "bachelor" and t[m.end():m.end() + 1] == "院":  # 大学 inside 大学院
+                continue
+            if degree == "master" and "博士" in t[max(0, m.start() - 4):m.end() + 4]:
+                continue
+            a = AMOUNT.search(t[m.end():m.end() + 40])
+            if not a:
+                continue
+            yen = int(a[1].replace(",", "")) if a[1] else round(float(a[2]) * 10000)
+            if 100_000 <= yen <= 2_000_000:  # a monthly figure, not an annual one / noise
+                return yen
+    return None
+
+
+def posting_from_detail(offer_id: str, d: dict, degree: str) -> dict:
+    sections = [("待遇・福利厚生", d.get("welfare")), ("勤務環境", d.get("workEnvironment")),
+                ("募集対象", d.get("recruitmentTarget")), ("選考フロー", d.get("recruitmentFlow")),
+                ("主な仕事", d.get("mainWork"))]
+    summary = "\n\n".join(f"■ {name}\n{text.strip()}" for name, text in sections if text and text.strip())
+    return {
+        "external_id": offer_id,
+        "title": d.get("offerTitle") or d.get("cuserName") or "",
+        "url": f"{BASE}/offer/{offer_id}",
+        "salary_monthly": salary_from_text(d.get("welfare") or "", degree),
+        "summary": summary,
+        "data": d,  # only `result`; the response's app-auth block (tokens) is never kept
+        "published_at": None,
+    }
+
+
+def messages_from_detail(offer_id: str, d: dict) -> list[dict]:
+    out = []
+    for m in d.get("messages") or []:
+        incoming = m.get("ownerType") != "nUser"
+        events = [e.get("eventTitle") for e in m.get("event") or [] if e.get("eventTitle")]
+        body = "\n\n".join(x for x in (m.get("messageTitle"), m.get("message"),
+                                       *(f"［活动］{e}" for e in events)) if x)
+        out.append({
+            "external_id": f"{offer_id}-{m.get('messageId')}",
+            "direction": "in" if incoming else "out",
+            "sender": (d.get("cuserName") or "") if incoming else "我",
+            "category": "活动邀请" if events else "",
+            "body": body,
+            "sent_at": parse_received(m.get("messageRegist")),
+        })
+    return out
+
+
+def read_detail(page, offer_id: str) -> dict:
+    with page.expect_response(lambda r: DETAIL_PATH + offer_id in r.url and r.ok, timeout=30000) as info:
+        page.goto(f"{BASE}/offer/{offer_id}", wait_until="load", timeout=45000)
+    return info.value.json().get("result") or {}
+
+
+def capture_lists(page) -> dict[str, list]:
+    captured: dict[str, list] = {}
+    paths = {LIST_PATH.format(name): name for name, _ in CATEGORIES}
 
     def on_response(resp):
-        if FETCH_PATH in resp.url and resp.request.method == "GET" and resp.ok:
-            try:
-                body = resp.json()
-            except Exception:
-                return
-            if isinstance(body.get("result"), list):
-                captured["body"] = body
+        if resp.request.method != "GET" or not resp.ok:
+            return
+        name = next((n for p, n in paths.items() if p in resp.url), None)
+        if not name:
+            return
+        try:
+            body = resp.json()
+        except Exception:
+            return
+        # some categories answer {"result": [...]}, others (inProgress, ended) a bare list
+        result = body if isinstance(body, list) else body.get("result") if isinstance(body, dict) else None
+        if isinstance(result, list):
+            captured[name] = result
 
     page.context.on("response", on_response)
     # The SPA may redirect to /login only after the first paint, so keep (re)opening the list page
-    # until its fetch succeeds; while a login page is showing, just wait for the user.
+    # until its fetches succeed; while a login page is showing, just wait for the user.
     deadline = time.time() + LOGIN_TIMEOUT
     last_goto = 0.0
-    while "body" not in captured:
+    first_at = None
+    while True:
+        if "unanswered" in captured and first_at is None:
+            first_at = time.time()
+        if len(captured) == len(paths) or (first_at and time.time() - first_at > EXTRA_WAIT):
+            break
         if time.time() > deadline:
-            raise RuntimeError("超时：未能读取到 TechOffer 未回答列表")
+            raise RuntimeError("超时：未能读取到 TechOffer Offer 列表")
         if page.is_closed():
             raise RuntimeError("Chrome 窗口已关闭")
         url = page.url
         now = time.time()
         if any(k in url for k in LOGIN_MARKERS):
             emit("waiting_login", message="请在弹出的 Chrome 窗口中登录 TechOffer")
-        elif now - last_goto > 3 and (not url.startswith(OFFER_URL) or now - last_goto > 20):
-            emit("fetching", message="已登录，正在读取未回答 Offer…")
+        elif first_at is None and now - last_goto > 3 and (not url.startswith(OFFER_URL) or now - last_goto > 20):
+            emit("fetching", message="已登录，正在读取 Offer 列表…")
             page.goto(OFFER_URL, wait_until="load", timeout=45000)
             last_goto = time.time()
         page.wait_for_timeout(1000)
+    return captured
 
-    raws = captured["body"]["result"]
-    if raws:  # field names are reverse-engineered from the site bundle; log them for future fixes
-        print(f"techoffer item keys: {sorted(raws[0])}", file=sys.stderr, flush=True)
-    offers = [o for o in (normalize(r) for r in raws) if o]
-    emit("fetching", message=f"已读取 {len(offers)} 条未回答 Offer")
-    return offers
+
+def read_offers(page) -> list[dict]:
+    lists = capture_lists(page)
+    offers: dict[str, dict] = {}
+    for name, label in CATEGORIES:
+        for raw in lists.get(name) or []:
+            unofficial = raw.get("isAcceptedUnofficialOffer") or raw.get("isUnofficialOffer")
+            item = normalize(raw, "内定" if unofficial else label)
+            if not item:
+                continue
+            prev = offers.get(item["external_id"])
+            if prev:  # later categories win for the label; keep earlier non-empty fields (deadline …)
+                for k, v in item.items():
+                    if v and (k == "status_label" or not prev.get(k)):
+                        prev[k] = v
+            else:
+                offers[item["external_id"]] = item
+    if lists.get("unanswered"):  # field names are reverse-engineered; log them for future fixes
+        print(f"techoffer item keys: {sorted(lists['unanswered'][0])}", file=sys.stderr, flush=True)
+    emit("fetching", message=f"已读取 {len(offers)} 条 Offer（{', '.join(f'{k} {len(v)}' for k, v in lists.items())}）")
+
+    degree = settings().get("degree", "master")
+    seen = known()
+    todo = []
+    for o in offers.values():
+        state = seen.get(o["external_id"], {})
+        stored = (state.get("last_message_at") or "")[:16]
+        newer = bool(o["_latest_message"]) and o["_latest_message"][:16] > stored
+        finished = any(k in o["status_label"] for k in FINISHED_LABELS)
+        if not state.get("postings_checked") or (newer and not (finished and state.get("messages_synced"))):
+            todo.append(o)
+    for i, item in enumerate(todo, 1):
+        emit("fetching", message=f"正在读取 Offer 详情（待遇・消息）… {i}/{len(todo)} {item['company']}")
+        try:
+            detail = read_detail(page, item["external_id"])
+        except Exception as e:  # one offer failing shouldn't lose the whole sync
+            emit("fetching", message=f"{item['company']} 详情读取失败：{e}")
+            continue
+        posting = posting_from_detail(item["external_id"], detail, degree)
+        item.update(
+            postings=[posting], postings_checked=True,
+            salary_min=posting["salary_monthly"], salary_max=posting["salary_monthly"],
+            messages=messages_from_detail(item["external_id"], detail), messages_checked=True,
+        )
+        if not item["location"]:
+            item["location"] = " ".join(x for x in (detail.get("cuserAdds"), detail.get("cuserAddSub")) if x)
+    for o in offers.values():
+        o.pop("_latest_message", None)
+    return list(offers.values())
 
 
 if __name__ == "__main__":

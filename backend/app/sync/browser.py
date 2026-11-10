@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Callable
 
 from playwright.sync_api import BrowserContext, Page, sync_playwright
@@ -20,6 +21,17 @@ LOGIN_TIMEOUT = 15 * 60
 def settings() -> dict:
     """User settings handed over by SyncJob (see database.DEFAULT_SETTINGS)."""
     return json.loads(os.environ.get("OFFER_SETTINGS") or "{}")
+
+
+def known() -> dict:
+    """What the DB already holds per external_id (written by SyncJob), so scrapers can skip it:
+    {ext_id: {"postings_checked": bool, "messages_synced": bool, "message_ids": [str, ...],
+              "last_message_at": ISO str | None}}"""
+    path = os.environ.get("OFFER_KNOWN")
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def emit(state: str, **data) -> None:

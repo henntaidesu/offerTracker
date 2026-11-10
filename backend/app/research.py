@@ -21,7 +21,7 @@ TIMEOUT = 180
 
 # (key, label, weight, what the model should judge)
 DIMENSIONS = [
-    ("salary", "薪资待遇", 25, "年薪/月薪/奖金水平，与同行业同职位市场价相比；若提供了本 Offer 年收，一并比较"),
+    ("salary", "薪资待遇", 25, "年薪/月薪/奖金水平，与同行业同职位市场价相比；若提供了本 Offer 月收，一并比较"),
     ("wlb", "工作生活平衡", 20, "月平均加班时长、有休取得率、远程/弹性制度"),
     ("stability", "经营稳定性", 20, "规模、营收与利润趋势、融资/上市情况、离职率与平均勤续年数"),
     ("growth", "前景与个人成长", 15, "业务增长性、行业地位、技术栈与培训晋升机会"),
@@ -106,7 +106,7 @@ def _offer_context(offer: dict) -> str:
             lines.append(f"{label}：{offer[key]}")
     lo, hi = offer.get("salary_min"), offer.get("salary_max")
     if lo is not None or hi is not None:
-        lines.append(f"本 Offer 提示年收：{lo if lo is not None else '?'}〜{hi if hi is not None else '?'} 万日元")
+        lines.append(f"本 Offer 提示月收：{lo if lo is not None else '?'}〜{hi if hi is not None else '?'} 日元")
     if offer.get("notes"):
         lines.append(f"求职者备注：{offer['notes'][:800]}")
     return "\n".join(lines)

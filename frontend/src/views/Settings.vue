@@ -42,7 +42,7 @@ async function save(patch) {
       <div class="card-head"><h2>学历</h2></div>
       <div class="card-body">
         <p class="desc">
-          同步 OfferBox 时，会从企业「募集要項」的初任給中选取与你学历对应的薪资，写入 Offer 的「年收」字段。
+          同步 OfferBox 时，会从企业「募集要項」的初任給中选取与你学历对应的薪资，写入 Offer 的「月收」字段。
         </p>
         <div class="options">
           <label v-for="d in DEGREES" :key="d.key" class="opt" :class="{ on: settings.degree === d.key }">

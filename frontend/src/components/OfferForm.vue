@@ -67,11 +67,11 @@ async function submit() {
         <input v-model="form.source_url" class="input" placeholder="https://" />
       </label>
 
-      <label class="field"><span>最低年收（万円）</span>
-        <input v-model="form.salary_min" class="input" type="number" min="0" />
+      <label class="field"><span>最低月收（円）</span>
+        <input v-model="form.salary_min" class="input" type="number" min="0" step="1000" placeholder="例：250000" />
       </label>
-      <label class="field"><span>最高年收（万円）</span>
-        <input v-model="form.salary_max" class="input" type="number" min="0" />
+      <label class="field"><span>最高月收（円）</span>
+        <input v-model="form.salary_max" class="input" type="number" min="0" step="1000" />
       </label>
       <label class="field"><span>工作地点</span>
         <input v-model="form.location" class="input" placeholder="例：东京" />

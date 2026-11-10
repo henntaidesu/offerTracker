@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
 import OfferForm from '../components/OfferForm.vue'
+import MessagesCard from '../components/MessagesCard.vue'
+import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
@@ -37,7 +39,7 @@ const isFuture = (e) => e.happened_at.slice(0, 16) > now
 const info = computed(() => {
   const o = offer.value
   return [
-    ['年收', formatSalary(o)],
+    ['月收', formatSalary(o)],
     ['地点', o.location || '—'],
     ['工作方式', o.work_style || '—'],
     ['联系人', o.contact || '—'],
@@ -165,12 +167,16 @@ function onSaved(o) {
           </div>
         </div>
 
+        <PostingsCard v-if="offer.postings?.length" :postings="offer.postings" />
+
         <ResearchCard :offer="offer" />
 
         <div class="card">
           <div class="card-head"><h2>备注</h2></div>
           <div class="card-body notes" :class="{ muted: !offer.notes }">{{ offer.notes || '暂无备注' }}</div>
         </div>
+
+        <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />
       </div>
 
       <div class="card right">

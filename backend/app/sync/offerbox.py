@@ -1,23 +1,25 @@
 """OfferBox offer-list reader. Run as ``python -m app.sync.offerbox``.
 
-Read-only: reads the offer list tabs and each company's 募集要項 (hiring conditions, for the
-starting salary). It never opens offer detail or message pages (which would mark them as read)
-and never clicks anything.
+Read-only (never clicks or sends anything). Reads the offer list tabs, each company's 募集要項
+(hiring conditions, incl. starting salary) once, and the message threads. Opening a thread marks
+it as read on OfferBox; threads of finished offers are opened only once. Offer detail pages are
+never opened.
 """
 import re
 from datetime import date, timedelta
 from urllib.parse import urljoin
 
-from .browser import emit, main, settings
+from .browser import emit, known, main, settings
 
 BASE = "https://app.offerbox.jp"
 LIST_TABS = ("waiting", "approved", "all")  # waiting first: it carries the reply-deadline labels
 LOGIN_MARKERS = ("slogin", "sadduser", "sgooglelogin", "ssocial", "accounts.google")
 MAX_PAGES = 30
 MAX_POSTINGS = 5  # 募集要項 per company
+MAX_MESSAGE_PAGES = 10  # 20 messages per page
 # settings.degree -> substrings of OfferBox's salary.items[].school_type
 SCHOOL_TYPES = {"bachelor": ("大卒", "学部", "大学"), "master": ("修士",), "doctor": ("博士",)}
-SKIP_SALARY_LABELS = ("辞退", "期限切れ", "終了", "見送")  # don't bother with dead offers
+SKIP_SALARY_LABELS = ("辞退", "取り消し", "取消", "期限切れ", "終了", "見送")  # don't bother with dead offers
 # OfferBox mixes its own notices (【OfferBox LIVE】イベント情報 …) into the offer list; real offers link here
 OFFER_HREF = re.compile(r"/v2/(?:soffer/offerapprove|smessage/index)/\d+")
 NOTICE_MARKERS = ("OfferBox", "イベント情報")
@@ -133,13 +135,12 @@ def salary_for(cond: dict, degree: str) -> dict | None:
     return None
 
 
-def annual_man(row: dict) -> int | None:
-    """Monthly / yearly salary row -> annual 万円 (bonus excluded: OfferBox only gives it as text)."""
+def monthly_yen(row: dict) -> int | None:
+    """Salary row -> monthly 円 (月給 total incl. fixed allowances/overtime; 年俸 is divided by 12)."""
     total = row.get("total_salary") or row.get("base_salary")
     if not total:
         return None
-    months = 1 if "年" in (row.get("salary_type") or "") else 12
-    return round(total * months / 10000)
+    return round(total / 12) if "年" in (row.get("salary_type") or "") else int(total)
 
 
 def describe_condition(cond: dict, row: dict | None) -> str:
@@ -168,30 +169,76 @@ def describe_condition(cond: dict, row: dict | None) -> str:
     return "\n".join(lines)
 
 
-def read_salary(page, company_id: str, degree: str) -> dict:
-    """Open the company's 募集要項 list and each posting; return salary fields for the item."""
+def read_postings(page, company_id: str, degree: str) -> dict:
+    """Open the company's 募集要項 list and each posting; return postings + salary fields for the item."""
     page.goto(f"{BASE}/sworkingcondition/list/{company_id}", wait_until="load", timeout=45000)
     links = page.eval_on_selector_all(
         "a[href*='/hiring-condition/']", "els => [...new Set(els.map(e => e.href))]"
     )[:MAX_POSTINGS]
-    links = [urljoin(BASE, l) for l in links]
-    annuals, blocks = [], []
-    for link in links:
+    postings = []
+    for link in (urljoin(BASE, l) for l in links):
         # the posting page fetches its own JSON; capture that response instead of calling the API ourselves
         with page.expect_response(lambda r: "/hiring-conditions/" in r.url and r.status == 200, timeout=20000) as info:
             page.goto(link, wait_until="load", timeout=45000)
         cond = info.value.json()
         row = salary_for(cond, degree)
-        if row and (a := annual_man(row)):
-            annuals.append(a)
-        blocks.append(describe_condition(cond, row))
-    if not blocks:
-        return {}
+        posting_id = re.search(r"/hiring-condition/(\d+)", link)
+        postings.append({
+            "external_id": posting_id[1] if posting_id else link,
+            "title": cond.get("title") or "",
+            "url": link,
+            "salary_monthly": monthly_yen(row) if row else None,
+            "summary": describe_condition(cond, row),
+            "data": cond,
+            "published_at": parse_received(cond.get("published_at_datetime") or ""),
+        })
+    monthlies = [p["salary_monthly"] for p in postings if p["salary_monthly"]]
     return {
-        "salary_min": min(annuals) if annuals else None,
-        "salary_max": max(annuals) if annuals else None,
-        "salary_note": "【初任給・待遇】（年收按月给×12估算，不含奖金）\n" + "\n\n".join(blocks),
+        "postings": postings,
+        "postings_checked": True,
+        "salary_min": min(monthlies) if monthlies else None,
+        "salary_max": max(monthlies) if monthlies else None,
     }
+
+
+def read_messages(page, company_id: str, known_ids: set[str]) -> dict:
+    """Open the company's message thread and collect messages newer than the ones already stored.
+
+    The thread page loads page 1 (newest first) itself; older pages are requested only while no
+    already-stored message has been reached.
+    """
+    with page.expect_response(
+        lambda r: "/api/messages" in r.url and f"companyId={company_id}" in r.url and r.status == 200, timeout=20000
+    ) as info:
+        page.goto(f"{BASE}/v2/smessage/index/{company_id}", wait_until="load", timeout=45000)
+    payload = info.value.json()
+    company = (payload.get("conversation") or {}).get("companyName") or ""
+    messages, page_no = [], 1
+    while True:
+        reached_known = False
+        for m in payload.get("data") or []:
+            mid = str(m.get("id"))
+            if mid in known_ids:
+                reached_known = True
+                break
+            incoming = m.get("sender") != "S"
+            messages.append({
+                "external_id": mid,
+                "direction": "in" if incoming else "out",
+                "sender": company if incoming else "我",
+                "category": m.get("disp") or "",
+                "body": m.get("message") or "",
+                "sent_at": parse_received(m.get("posttime") or "") or (m.get("posttime") or "").replace("/", "-"),
+            })
+        last_page = (payload.get("meta") or {}).get("lastPage") or 1
+        if reached_known or page_no >= min(last_page, MAX_MESSAGE_PAGES):
+            break
+        page_no += 1
+        resp = page.request.get(f"{BASE}/v3/student/api/messages?companyId={company_id}&page={page_no}")
+        if not resp.ok:
+            break
+        payload = resp.json()
+    return {"messages": messages, "messages_checked": True}
 
 
 def read_offers(page) -> list[dict]:
@@ -205,26 +252,40 @@ def read_offers(page) -> list[dict]:
                 item = normalize(raw)
                 if not item:
                     continue
-                known = offers.get(item["external_id"])
-                if known is None:
+                prev = offers.get(item["external_id"])
+                if prev is None:
                     offers[item["external_id"]] = item
                 else:  # keep the first copy, fill gaps from later tabs
                     for k, v in item.items():
-                        if v and not known.get(k):
-                            known[k] = v
+                        if v and not prev.get(k):
+                            prev[k] = v
             emit("fetching", message=f"正在读取 Offer 列表（{tab}）… 已读取 {len(offers)} 条")
             url = page.evaluate(NEXT_PAGE_JS)
             if not url:
                 break
 
     degree = settings().get("degree", "master")
-    todo = [o for o in offers.values() if not any(k in o["status_label"] for k in SKIP_SALARY_LABELS)]
+    seen = known()
+    finished = lambda o: any(k in o["status_label"] for k in SKIP_SALARY_LABELS)  # noqa: E731
+    state = lambda o: seen.get(o["external_id"], {})  # noqa: E731
+
+    # 募集要項: once per company — companies already read are skipped
+    todo = [o for o in offers.values() if not finished(o) and not state(o).get("postings_checked")]
     for i, item in enumerate(todo, 1):
-        emit("fetching", message=f"正在读取募集要項（薪资）… {i}/{len(todo)} {item['company']}")
+        emit("fetching", message=f"正在读取募集要項… {i}/{len(todo)} {item['company']}")
         try:
-            item.update(read_salary(page, item["external_id"], degree))
+            item.update(read_postings(page, item["external_id"], degree))
         except Exception as e:  # one company's page failing shouldn't lose the whole sync
-            item["salary_note"] = f"【初任給・待遇】读取失败：{e}"
+            emit("fetching", message=f"{item['company']} 募集要項读取失败：{e}")
+
+    # messages: active threads every sync (only new messages are kept); finished threads only once
+    todo = [o for o in offers.values() if not finished(o) or not state(o).get("messages_synced")]
+    for i, item in enumerate(todo, 1):
+        emit("fetching", message=f"正在读取消息… {i}/{len(todo)} {item['company']}")
+        try:
+            item.update(read_messages(page, item["external_id"], set(state(item).get("message_ids") or [])))
+        except Exception as e:
+            emit("fetching", message=f"{item['company']} 消息读取失败：{e}")
     return list(offers.values())
 
 

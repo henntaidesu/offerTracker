@@ -63,13 +63,15 @@ class SyncJob:
 
     def _run(self) -> None:
         log_path = DATA_DIR / f"{self.source}_sync.log"
+        known_path = DATA_DIR / f"{self.source}_known.json"
         db = connect()
         try:
             settings = get_settings(db)
+            known_path.write_text(json.dumps(self._known(db)), encoding="utf-8")
         finally:
             db.close()
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-               "OFFER_SETTINGS": json.dumps(settings, ensure_ascii=False)}
+               "OFFER_SETTINGS": json.dumps(settings, ensure_ascii=False), "OFFER_KNOWN": str(known_path)}
         got_result = False
         try:
             with open(log_path, "w", encoding="utf-8") as log:
@@ -90,7 +92,8 @@ class SyncJob:
                         result = self._upsert(ev.get("offers") or [])
                         self._set(state="done", result=result, finished_at=now_iso(),
                                   message=f"完成：新增 {result['created']} 条，更新 {result['updated']} 条，"
-                                          f"共读取 {result['total']} 条")
+                                          f"共读取 {result['total']} 条；新募集要項 {result['postings']} 个，"
+                                          f"新消息 {result['messages']} 条")
                     else:
                         self._set(state=ev.get("state", "fetching"), message=ev.get("message", ""))
                 self._proc.wait()
@@ -103,24 +106,85 @@ class SyncJob:
             self._set(state="error", finished_at=now_iso(),
                       message=f"同步进程异常退出，详见 {log_path.name}")
 
+    def _known(self, db) -> dict:
+        """Per external_id: what is already stored, so the scraper can skip it (see browser.known)."""
+        known = {
+            r["external_id"]: {"postings_checked": bool(r["postings_checked_at"]),
+                               "messages_synced": bool(r["messages_synced_at"]), "message_ids": [],
+                               "last_message_at": r["last_message_at"]}
+            for r in db.execute(
+                "SELECT o.external_id, o.postings_checked_at, o.messages_synced_at, "
+                "(SELECT MAX(sent_at) FROM messages m WHERE m.offer_id = o.id) AS last_message_at "
+                "FROM offers o WHERE o.external_source = ?", (self.source,))
+        }
+        for r in db.execute(
+            "SELECT o.external_id, m.external_id AS mid FROM messages m JOIN offers o ON o.id = m.offer_id "
+            "WHERE o.external_source = ?", (self.source,)
+        ):
+            if r["external_id"] in known:
+                known[r["external_id"]]["message_ids"].append(r["mid"])
+        return known
+
     def _upsert(self, items: list[dict]) -> dict:
-        created = updated = 0
+        created = updated = postings = messages = 0
         db = connect()
         try:
             for it in items:
                 if not it.get("external_id") or not it.get("company"):
                     continue
-                if self._upsert_one(db, it):
+                was_created, offer_id = self._upsert_one(db, it)
+                if was_created:
                     created += 1
                 elif it.get("_changed"):
                     updated += 1
+                postings += self._save_postings(db, offer_id, it)
+                messages += self._save_messages(db, offer_id, it)
             db.commit()
         finally:
             db.close()
-        return {"created": created, "updated": updated, "total": len(items)}
+        return {"created": created, "updated": updated, "total": len(items),
+                "postings": postings, "messages": messages}
 
-    def _upsert_one(self, db, it: dict) -> bool:
-        """Insert or update one offer. Returns True when created; sets it['_changed'] on update."""
+    def _save_postings(self, db, offer_id: int, it: dict) -> int:
+        now = now_iso()
+        added = 0
+        for p in it.get("postings") or []:
+            added += db.execute(
+                """INSERT OR IGNORE INTO job_postings (offer_id, source, external_id, title, url, salary_monthly,
+                                                      summary, data, published_at, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (offer_id, self.source, str(p["external_id"]), p.get("title") or "", p.get("url") or "",
+                 p.get("salary_monthly"), p.get("summary") or "", json.dumps(p.get("data") or {}, ensure_ascii=False),
+                 p.get("published_at"), now),
+            ).rowcount
+        if it.get("postings_checked"):
+            db.execute("UPDATE offers SET postings_checked_at = ? WHERE id = ?", (now, offer_id))
+        return added
+
+    def _save_messages(self, db, offer_id: int, it: dict) -> int:
+        now = now_iso()
+        new_in, added = [], 0
+        for m in it.get("messages") or []:
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO messages (offer_id, source, external_id, direction, sender, category,
+                                                  body, sent_at, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (offer_id, self.source, str(m["external_id"]), m.get("direction") or "in", m.get("sender") or "",
+                 m.get("category") or "", m.get("body") or "", m.get("sent_at"), now),
+            ).rowcount
+            added += inserted
+            if inserted and m.get("direction") != "out":
+                new_in.append(m)
+        if new_in:  # one timeline entry per sync, not one per message
+            latest = max(new_in, key=lambda m: m.get("sent_at") or "")
+            add_event(db, offer_id, "message", f"{self.label} 新消息 {len(new_in)} 条",
+                      latest.get("sent_at") or now, (latest.get("body") or "")[:300])
+        if it.get("messages_checked"):
+            db.execute("UPDATE offers SET messages_synced_at = ? WHERE id = ?", (now, offer_id))
+        return added
+
+    def _upsert_one(self, db, it: dict) -> tuple[bool, int]:
+        """Insert or update one offer -> (created, offer_id); sets it['_changed'] on update."""
         ext_id = str(it["external_id"])
         label = it.get("status_label") or ""
         now = now_iso()
@@ -145,7 +209,7 @@ class SyncJob:
             ).lastrowid
             add_event(db, offer_id, "message", f"收到 {self.label} Offer" + (f"（{label}）" if label else ""),
                       received or now, it.get("position") or "")
-            return True
+            return True, offer_id
 
         changes: dict = {}
         if it.get("deadline") and it["deadline"] != row["deadline"]:
@@ -174,4 +238,4 @@ class SyncJob:
             db.execute(f"UPDATE offers SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
                        [*changes.values(), row["id"]])
             it["_changed"] = True
-        return False
+        return False, row["id"]

@@ -56,6 +56,20 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             "SELECT * FROM events WHERE offer_id = ? ORDER BY happened_at DESC, id DESC", (offer_id,)
         )
     ]
+    offer["postings"] = [  # raw site JSON (data) stays in the DB
+        dict(r)
+        for r in db.execute(
+            "SELECT id, external_id, title, url, salary_monthly, summary, published_at, fetched_at "
+            "FROM job_postings WHERE offer_id = ? ORDER BY salary_monthly DESC, id", (offer_id,)
+        )
+    ]
+    offer["messages"] = [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, direction, sender, category, body, sent_at FROM messages WHERE offer_id = ? "
+            "ORDER BY sent_at, id", (offer_id,)
+        )
+    ]
     return offer
 
 
@@ -66,7 +80,7 @@ def list_offers(
     status: str | None = None,
     source: str | None = None,
     q: str | None = None,
-    sort: str = "updated",
+    sort: str = "received",
     db: sqlite3.Connection = Depends(get_db),
 ):
     sql = (
@@ -85,7 +99,7 @@ def list_offers(
     if q:
         sql += " AND (o.company LIKE ? OR o.position LIKE ? OR o.tags LIKE ? OR o.notes LIKE ? OR o.location LIKE ?)"
         params += [f"%{q}%"] * 5
-    sql += f" ORDER BY {SORTS.get(sort, SORTS['updated'])}"
+    sql += f" ORDER BY {SORTS.get(sort, SORTS['received'])}"
     return [dict(r) for r in db.execute(sql, params)]
 
 
@@ -122,7 +136,7 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
             changes[key] = ""
     merged = {**current, **changes}
     if merged["salary_min"] is not None and merged["salary_max"] is not None and merged["salary_min"] > merged["salary_max"]:
-        raise HTTPException(422, "最低年收不能高于最高年收")
+        raise HTTPException(422, "最低月收不能高于最高月收")
     if not changes:
         return offer_detail(db, offer_id)
 
