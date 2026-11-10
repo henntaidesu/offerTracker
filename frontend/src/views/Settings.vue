@@ -10,6 +10,7 @@ const DEGREES = [
 ]
 
 const settings = ref(null)
+const keyInput = ref('')
 
 onMounted(async () => {
   try {
@@ -23,9 +24,15 @@ async function save(patch) {
   try {
     settings.value = await api.saveSettings(patch)
     toast('已保存')
+    return true
   } catch (e) {
     toast(e.message, 'err')
+    return false
   }
+}
+
+async function saveKey(key) {
+  if (await save({ deepseek_api_key: key })) keyInput.value = ''
 }
 </script>
 
@@ -34,7 +41,7 @@ async function save(patch) {
     <div class="page-head">
       <div>
         <h1>设置</h1>
-        <p>影响同步时读取的数据</p>
+        <p>同步与背调相关的配置</p>
       </div>
     </div>
 
@@ -53,12 +60,34 @@ async function save(patch) {
         </div>
       </div>
     </div>
+
+    <div v-if="settings" class="card">
+      <div class="card-head"><h2>DeepSeek API Key</h2></div>
+      <div class="card-body">
+        <p class="desc">
+          公司背调使用 DeepSeek 接口。Key 保存在本机数据库中，页面不会回显完整 Key。
+        </p>
+        <p class="desc">
+          当前：<span v-if="settings.deepseek_key" class="num">{{ settings.deepseek_key }}</span>
+          <span v-else class="muted">未设置</span>
+          <template v-if="settings.deepseek_key_from_env">（来自环境变量 DEEPSEEK_API_KEY，优先于此处设置）</template>
+        </p>
+        <form class="key-row" @submit.prevent="keyInput.trim() && saveKey(keyInput)">
+          <input v-model="keyInput" type="password" class="input" placeholder="sk-..." autocomplete="off" />
+          <button class="btn primary" :disabled="!keyInput.trim()">保存</button>
+          <button v-if="settings.deepseek_key && !settings.deepseek_key_from_env" type="button" class="btn ghost"
+            @click="saveKey('')">清除</button>
+        </form>
+      </div>
+    </div>
     <div v-else class="empty">加载中…</div>
   </div>
 </template>
 
 <style scoped>
-.card { max-width: 640px; }
+.card { max-width: 640px; margin-bottom: 16px; }
+.key-row { display: flex; gap: 8px; }
+.key-row .input { flex: 1; }
 .desc { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
 .options { display: flex; flex-direction: column; gap: 8px; }
 .opt {

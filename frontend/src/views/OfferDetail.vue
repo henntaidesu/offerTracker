@@ -14,7 +14,7 @@ import {
   daysUntil, formatDate, formatDateTime, formatSalary, localNow,
 } from '../constants'
 
-const props = defineProps({ id: { type: String, required: true } })
+const props = defineProps({ id: { type: String, required: true }, tab: { type: String, default: '' } })
 const router = useRouter()
 
 const offer = ref(null)
@@ -22,15 +22,40 @@ const editing = ref(false)
 const ev = reactive({ type: 'interview', title: '', happened_at: localNow(), note: '' })
 const addingEvent = ref(false)
 
+const notesDraft = ref('')
+const savingNotes = ref(false)
+
 async function load() {
   try {
     offer.value = await api.getOffer(props.id)
+    notesDraft.value = offer.value.notes
   } catch (e) {
     toast(e.message, 'err')
     router.replace('/offers')
   }
 }
 watch(() => props.id, load, { immediate: true })
+
+const tabs = computed(() => [
+  { key: '', label: '概览', count: offer.value.events.length },
+  { key: 'research', label: '公司背调' },
+  { key: 'notes', label: '备注', dot: !!offer.value.notes },
+  { key: 'messages', label: '消息', count: offer.value.messages?.length ?? 0 },
+])
+const tabTo = (key) => `/offers/${props.id}${key ? '/' + key : ''}`
+
+async function saveNotes() {
+  savingNotes.value = true
+  try {
+    offer.value = await api.updateOffer(offer.value.id, { notes: notesDraft.value })
+    notesDraft.value = offer.value.notes
+    toast('备注已保存')
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    savingNotes.value = false
+  }
+}
 
 const tags = computed(() => (offer.value?.tags || '').split(/[,，、]/).map((t) => t.trim()).filter(Boolean))
 const now = localNow()
@@ -109,12 +134,13 @@ async function removeEvent(e) {
 
 function onSaved(o) {
   offer.value = o
+  notesDraft.value = o.notes
   editing.value = false
 }
 </script>
 
 <template>
-  <div v-if="offer" class="page">
+  <div v-if="offer" class="page wide">
     <RouterLink to="/offers" class="back">← 返回列表</RouterLink>
 
     <div class="page-head">
@@ -144,7 +170,42 @@ function onSaved(o) {
       >{{ s.label }}</button>
     </div>
 
-    <div class="layout">
+    <nav class="tabs">
+      <RouterLink
+        v-for="t in tabs" :key="t.key" :to="tabTo(t.key)" replace class="tab" :class="{ on: (tab || '') === t.key }"
+      >
+        {{ t.label }}
+        <span v-if="t.count" class="num cnt">{{ t.count }}</span>
+        <span v-else-if="t.dot" class="tdot" />
+      </RouterLink>
+    </nav>
+
+    <ResearchCard v-if="tab === 'research'" :offer="offer" />
+
+    <div v-else-if="tab === 'notes'" class="card">
+      <div class="card-head">
+        <h2>备注</h2>
+        <span v-if="notesDraft !== offer.notes" class="muted small">未保存</span>
+      </div>
+      <form class="card-body notes-form" @submit.prevent="saveNotes">
+        <textarea
+          v-model="notesDraft" class="textarea notes-input" placeholder="记录对这家公司的想法、面试准备、待确认事项…"
+          @keydown.ctrl.enter="saveNotes"
+        />
+        <div class="notes-actions">
+          <span class="muted small">Ctrl + Enter 保存</span>
+          <button class="btn ghost" type="button" :disabled="notesDraft === offer.notes" @click="notesDraft = offer.notes">撤销修改</button>
+          <button class="btn primary" :disabled="savingNotes || notesDraft === offer.notes">保存</button>
+        </div>
+      </form>
+    </div>
+
+    <template v-else-if="tab === 'messages'">
+      <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />
+      <div v-else class="card"><div class="empty">暂无消息 — 从 OfferBox / TechOffer 同步后会显示在这里</div></div>
+    </template>
+
+    <div v-else class="layout">
       <div class="left">
         <div class="card">
           <div class="card-head"><h2>基本信息</h2><Stars :model-value="offer.rating" editable @update:model-value="setRating" /></div>
@@ -169,14 +230,6 @@ function onSaved(o) {
 
         <PostingsCard v-if="offer.postings?.length" :postings="offer.postings" />
 
-        <ResearchCard :offer="offer" />
-
-        <div class="card">
-          <div class="card-head"><h2>备注</h2></div>
-          <div class="card-body notes" :class="{ muted: !offer.notes }">{{ offer.notes || '暂无备注' }}</div>
-        </div>
-
-        <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />
       </div>
 
       <div class="card right">
@@ -245,7 +298,23 @@ function onSaved(o) {
 .next .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 .next-text { font-size: 15px; font-weight: 500; }
 
-.notes { white-space: pre-wrap; word-break: break-word; line-height: 1.7; }
+.page.wide { max-width: none; }
+.small { font-size: 12px; }
+
+.tabs { display: flex; gap: 2px; margin-bottom: 14px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.tab {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 16px; margin-bottom: -1px;
+  color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; border-bottom: 2px solid transparent;
+}
+.tab:hover { color: var(--text); }
+.tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.cnt { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); }
+.tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+.notes-form { display: flex; flex-direction: column; gap: 10px; }
+.notes-input { min-height: calc(100vh - 420px); font-size: 14px; line-height: 1.8; }
+.notes-actions { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.notes-actions .muted { margin-right: auto; }
 
 .evform { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
 .evform .row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }

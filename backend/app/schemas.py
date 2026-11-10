@@ -71,6 +71,7 @@ Degree = Literal["bachelor", "master", "doctor"]
 
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
+    deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
 
 
 class EventIn(BaseModel):

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
-from .research import ResearchError, batch_research, load_report, research_offer
+from .research import ResearchError, batch_research, key_status, load_report, research_offer, save_api_key
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .sync import JOBS
@@ -185,14 +185,17 @@ def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return get_settings(db)
+    return {**get_settings(db), **key_status()}
 
 
 @app.put("/api/settings")
 def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get_db)):
-    save_settings(db, payload.model_dump(exclude_none=True))
+    values = payload.model_dump(exclude_none=True)
+    if (key := values.pop("deepseek_api_key", None)) is not None:
+        save_api_key(db, key)
+    save_settings(db, values)
     db.commit()
-    return get_settings(db)
+    return read_settings(db)
 
 
 # ---------- site sync (OfferBox, …) ----------

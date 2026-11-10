@@ -9,7 +9,7 @@ export default createRouter({
   routes: [
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/offers', name: 'offers', component: Offers },
-    { path: '/offers/:id', name: 'offer', component: OfferDetail, props: true },
+    { path: '/offers/:id/:tab(research|notes|messages)?', name: 'offer', component: OfferDetail, props: true },
     { path: '/settings', name: 'settings', component: Settings },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

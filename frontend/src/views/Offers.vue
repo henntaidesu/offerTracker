@@ -20,8 +20,8 @@ const SORT_OPTIONS = [
   { key: 'research', label: '背调评分' },
 ]
 
-// declined offers are hidden unless the status filter is "all" or explicitly "declined"
-const HIDDEN_BY_DEFAULT = ['declined']
+// declined / closed offers are hidden unless the status filter is "all" or explicitly one of them
+const HIDDEN_BY_DEFAULT = ['declined', 'closed']
 const DEFAULT_STATUSES = STATUSES.map((s) => s.key).filter((k) => !HIDDEN_BY_DEFAULT.includes(k)).join(',')
 
 const filters = ref({
@@ -182,8 +182,8 @@ function deadlineClass(o) {
     <div class="filters">
       <input v-model="filters.q" class="input search" placeholder="搜索公司、职位、标签、备注…" />
       <select v-model="filters.status" class="select">
-        <option value="">全部（不含已拒绝）</option>
-        <option value="all">全部（含已拒绝）</option>
+        <option value="">进行中（不含已拒绝 / 已结束）</option>
+        <option value="all">全部（含已拒绝 / 已结束）</option>
         <template v-if="view === 'table'">
           <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
         </template>
