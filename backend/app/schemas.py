@@ -82,12 +82,9 @@ class OfferPatch(BaseModel):
 
 
 Degree = Literal["bachelor", "master", "doctor"]
-DeepSeekModel = Literal["deepseek-chat", "deepseek-reasoner"]
-
-
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
-    deepseek_model: DeepSeekModel | None = None
+    deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /models
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
 
 

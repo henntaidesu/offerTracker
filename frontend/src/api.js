@@ -32,6 +32,7 @@ export const api = {
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   stats: () => request('GET', '/stats'),
   researchMeta: () => request('GET', '/research/meta'),
+  researchModels: () => request('GET', '/research/models'),
   getResearch: (id) => request('GET', `/offers/${id}/research`),
   runResearch: (id) => request('POST', `/offers/${id}/research`),
   researchStatus: (id) => request('GET', `/offers/${id}/research/status`),

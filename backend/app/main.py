@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
-from .research import batch_research, key_status, load_report, research_jobs, save_api_key
+from .research import ResearchError, batch_research, key_status, list_models, load_report, research_jobs, save_api_key
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .sync import JOBS
@@ -247,6 +247,14 @@ def sync_cancel(source: str):
 @app.get("/api/research/meta")
 def research_info():
     return research_meta()
+
+
+@app.get("/api/research/models")
+def research_models():
+    try:
+        return {"models": list_models()}
+    except ResearchError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.get("/api/offers/{offer_id}/research")

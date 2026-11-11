@@ -224,6 +224,23 @@ def api_key() -> str | None:
     return key or None
 
 
+def list_models() -> list[str]:
+    """Every model id the DeepSeek account can call (GET /models, OpenAI-compatible)."""
+    key = api_key()
+    if not key:
+        raise ResearchError("未配置 DeepSeek API Key：请先在「设置」页填写 Key，再获取模型列表")
+    req = urllib.request.Request(f"{BASE_URL}/models", headers={"Authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            data = json.load(res)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:300]
+        raise ResearchError(f"DeepSeek 返回 {e.code}：{detail}") from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ResearchError(f"无法连接 DeepSeek：{getattr(e, 'reason', e)}") from e
+    return sorted({m["id"] for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")})
+
+
 def model_name() -> str:
     """The model chosen on the settings page (env DEEPSEEK_MODEL only sets the default)."""
     db = connect()

@@ -9,20 +9,30 @@ const DEGREES = [
   { key: 'doctor', label: '博士（大学院 博士了）' },
 ]
 
-const MODELS = [
-  { key: 'deepseek-chat', label: 'deepseek-chat（DeepSeek-V3，速度快）' },
-  { key: 'deepseek-reasoner', label: 'deepseek-reasoner（DeepSeek-R1，推理更细，耗时更长）' },
-]
-
 const settings = ref(null)
 const keyInput = ref('')
+const models = ref([])
+const modelsError = ref('')
+
+// the model list comes from DeepSeek itself (GET /models), so it follows whatever the account offers
+async function loadModels() {
+  try {
+    models.value = (await api.researchModels()).models
+    modelsError.value = ''
+  } catch (e) {
+    models.value = []
+    modelsError.value = e.message
+  }
+}
 
 onMounted(async () => {
   try {
     settings.value = await api.getSettings()
   } catch (e) {
     toast('加载失败：' + e.message, 'err')
+    return
   }
+  loadModels()
 })
 
 async function save(patch) {
@@ -72,13 +82,16 @@ async function saveKey(key) {
         <p class="desc">
           公司背调使用的模型。切换后，之后新做的背调使用所选模型；已有报告保留生成时的模型记录。
         </p>
-        <div class="options">
-          <label v-for="m in MODELS" :key="m.key" class="opt" :class="{ on: settings.deepseek_model === m.key }">
-            <input type="radio" name="deepseek_model" :value="m.key" :checked="settings.deepseek_model === m.key"
-              @change="save({ deepseek_model: m.key })" />
-            {{ m.label }}
-          </label>
+        <div class="model-row">
+          <select class="input" :value="settings.deepseek_model" @change="save({ deepseek_model: $event.target.value })">
+            <option v-if="!models.includes(settings.deepseek_model)" :value="settings.deepseek_model">
+              {{ settings.deepseek_model }}
+            </option>
+            <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
+          </select>
+          <button type="button" class="btn ghost" @click="loadModels">刷新列表</button>
         </div>
+        <p v-if="modelsError" class="desc err">{{ modelsError }}</p>
       </div>
     </div>
 
@@ -118,4 +131,7 @@ async function saveKey(key) {
 .opt:hover { border-color: var(--border-strong); }
 .opt.on { border-color: var(--accent); background: var(--accent-soft); }
 .opt input { accent-color: var(--accent); margin: 0; }
+.model-row { display: flex; gap: 8px; }
+.model-row .input { flex: 1; }
+.err { color: var(--danger, #c0392b); }
 </style>
