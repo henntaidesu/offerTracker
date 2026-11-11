@@ -9,6 +9,11 @@ const DEGREES = [
   { key: 'doctor', label: '博士（大学院 博士了）' },
 ]
 
+const MODELS = [
+  { key: 'deepseek-chat', label: 'deepseek-chat（DeepSeek-V3，速度快）' },
+  { key: 'deepseek-reasoner', label: 'deepseek-reasoner（DeepSeek-R1，推理更细，耗时更长）' },
+]
+
 const settings = ref(null)
 const keyInput = ref('')
 
@@ -56,6 +61,22 @@ async function saveKey(key) {
             <input type="radio" name="degree" :value="d.key" :checked="settings.degree === d.key"
               @change="save({ degree: d.key })" />
             {{ d.label }}
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="settings" class="card">
+      <div class="card-head"><h2>DeepSeek 模型</h2></div>
+      <div class="card-body">
+        <p class="desc">
+          公司背调使用的模型。切换后，之后新做的背调使用所选模型；已有报告保留生成时的模型记录。
+        </p>
+        <div class="options">
+          <label v-for="m in MODELS" :key="m.key" class="opt" :class="{ on: settings.deepseek_model === m.key }">
+            <input type="radio" name="deepseek_model" :value="m.key" :checked="settings.deepseek_model === m.key"
+              @change="save({ deepseek_model: m.key })" />
+            {{ m.label }}
           </label>
         </div>
       </div>

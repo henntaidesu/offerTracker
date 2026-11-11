@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -11,10 +12,10 @@ from fastapi.staticfiles import StaticFiles
 from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
 from .research import batch_research, key_status, load_report, research_jobs, save_api_key
 from .research import meta as research_meta
-from .schemas import ACTIVE_STATUSES, STATUS_LABELS, EventIn, OfferIn, OfferPatch, SettingsPatch
+from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .sync import JOBS
 
-FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "tags", "notes"}
 SORTS = {
     "updated": "o.updated_at DESC",
@@ -80,6 +81,7 @@ def list_offers(
     status: str | None = None,
     source: str | None = None,
     q: str | None = None,
+    favorite: bool = False,
     sort: str = "received",
     db: sqlite3.Connection = Depends(get_db),
 ):
@@ -98,6 +100,8 @@ def list_offers(
     if source:
         sql += " AND o.source = ?"
         params.append(source)
+    if favorite:
+        sql += " AND o.favorite = 1"
     if q:
         sql += " AND (o.company LIKE ? OR o.position LIKE ? OR o.tags LIKE ? OR o.notes LIKE ? OR o.location LIKE ?)"
         params += [f"%{q}%"] * 5
@@ -131,8 +135,13 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
         raise HTTPException(422, "公司名不能为空")
     if "status" in changes and changes["status"] is None:
         del changes["status"]
-    if changes.get("rating") is None:
-        changes.pop("rating", None)
+    for key in ("rating", "favorite"):
+        if changes.get(key) is None:
+            changes.pop(key, None)
+    if "status" in changes and not can_move(current["status"], changes["status"]):
+        raise HTTPException(
+            422, f"状态只能向前推进：不能从「{STATUS_LABELS[current['status']]}」改为「{STATUS_LABELS[changes['status']]}」"
+        )
     for key in TEXT_FIELDS & changes.keys():
         if changes[key] is None:
             changes[key] = ""

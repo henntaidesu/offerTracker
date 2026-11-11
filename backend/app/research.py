@@ -19,7 +19,6 @@ from .webresearch import SearchUnavailable, gather
 
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
 TIMEOUT = 300
 EXTRACT_WORKERS = 6
 
@@ -225,6 +224,15 @@ def api_key() -> str | None:
     return key or None
 
 
+def model_name() -> str:
+    """The model chosen on the settings page (env DEEPSEEK_MODEL only sets the default)."""
+    db = connect()
+    try:
+        return get_settings(db)["deepseek_model"]
+    finally:
+        db.close()
+
+
 def save_api_key(db: sqlite3.Connection, key: str) -> None:
     """Settings page: store the key in the settings table ('' removes it). The env var still wins if set."""
     if key := key.strip():
@@ -347,9 +355,12 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     pay["housing_allowance"] = housing_info.get("allowance_amount")
     pay["company_housing_rent"] = housing_info.get("company_housing_rent")
     report["pay"] = pay
-    report["pay_source"] = (
-        f"募集要项「{posting_pay['posting']}」{posting_pay['school_type']}一档" if posting_pay else "网络资料（DeepSeek 整理）"
-    )
+    if posting_pay:
+        report["pay_source"] = f"募集要项「{posting_pay['posting']}」{posting_pay['school_type']}一档"
+    elif pay["base_salary"] is not None or pay["monthly_total"] is not None:
+        report["pay_source"] = "网络资料（DeepSeek 整理）"
+    else:
+        report["pay_source"] = "未找到薪资数据"
 
     base = pay["base_salary"]
     if not base:
@@ -466,18 +477,17 @@ def _parse_json(text: str) -> dict:
         raise
 
 
-def _chat(messages: list[dict], max_tokens: int = 8192, temperature: float = 0.3) -> dict:
-    """One DeepSeek chat call in JSON mode -> the parsed JSON object."""
+def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature: float = 0.3) -> dict:
+    """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out."""
     key = api_key()
     if not key:
         raise ResearchError("未配置 DeepSeek API Key：请在「设置」页填写，或设置环境变量 DEEPSEEK_API_KEY")
-    body = {
-        "model": MODEL,
-        "messages": messages,
-        "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
-        "temperature": temperature,
-    }
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if model == "deepseek-reasoner":
+        body["max_tokens"] = max(max_tokens, 16384)  # reasoning tokens count toward max_tokens
+    else:
+        body["response_format"] = {"type": "json_object"}
+        body["temperature"] = temperature
     req = urllib.request.Request(
         f"{BASE_URL}/chat/completions",
         data=json.dumps(body).encode(),
@@ -497,14 +507,14 @@ def _chat(messages: list[dict], max_tokens: int = 8192, temperature: float = 0.3
         raise ResearchError("DeepSeek 返回的内容不是有效的 JSON，请重试") from e
 
 
-def extract_page(company: str, page: dict) -> dict:
+def extract_page(company: str, page: dict, model: str) -> dict:
     """Facts of one fetched page; a failed call just yields no facts."""
     kind = "公司官网" if page["official"] else page["url"]
     try:
         out = _chat([
             {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind)},
             {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
-        ], max_tokens=3000, temperature=0.1)
+        ], model, max_tokens=3000, temperature=0.1)
     except ResearchError as e:
         if "API Key" in str(e):
             raise
@@ -527,11 +537,11 @@ def _web_text(pages: list[dict]) -> str:
     return "\n".join(lines) if len(lines) > 1 else "【网络资料】没有找到这家公司的相关网页。"
 
 
-def call_deepseek(offer: dict, first_hand: str = "", web: str = "") -> dict:
+def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "") -> dict:
     return _chat([
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text()]))},
-    ])
+    ], model)
 
 
 CITE = re.compile(r"\[(\d+)\]")
@@ -577,7 +587,8 @@ def apply_dispatch(report: dict, pages: list[dict]) -> dict:
 
 
 def score_report(report: dict) -> dict:
-    """Clamp the per-dimension scores and add the weighted 0-100 total and a grade."""
+    """Clamp the per-dimension scores and add the weighted 0-100 total and a grade.
+    Without a salary score there is no total: the headline number would otherwise look like a full assessment."""
     raw = report.get("scores") if isinstance(report.get("scores"), dict) else {}
     scores = {}
     for key, *_ in DIMENSIONS:
@@ -594,7 +605,7 @@ def score_report(report: dict) -> dict:
         scores[key] = {"score": value, "reason": str(item.get("reason") or ""), "basis": basis}
     report["scores"] = scores
     weight_sum = sum(WEIGHTS[k] for k in scores)
-    total = round(sum(s["score"] * WEIGHTS[k] for k, s in scores.items()) * 10 / weight_sum) if weight_sum else None
+    total = round(sum(s["score"] * WEIGHTS[k] for k, s in scores.items()) * 10 / weight_sum) if "salary" in scores else None
     report["total"] = total
     report["grade"] = None if total is None else next(g for floor, g in GRADES if total >= floor)
     # share of the total weight that is scored at all, and scored from data rather than the model's judgement
@@ -603,16 +614,16 @@ def score_report(report: dict) -> dict:
     return report
 
 
-def save_report(db: sqlite3.Connection, offer: dict, report: dict) -> dict:
+def save_report(db: sqlite3.Connection, offer: dict, report: dict, model: str) -> dict:
     created = now_iso()
     db.execute(
         """INSERT INTO company_reports (company, offer_id, score, report, model, created_at) VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(company) DO UPDATE SET offer_id = excluded.offer_id, score = excluded.score,
                report = excluded.report, model = excluded.model, created_at = excluded.created_at""",
-        (offer["company"], offer["id"], report["total"], json.dumps(report, ensure_ascii=False), MODEL, created),
+        (offer["company"], offer["id"], report["total"], json.dumps(report, ensure_ascii=False), model, created),
     )
     db.commit()
-    return {"company": offer["company"], "model": MODEL, "created_at": created, **report}
+    return {"company": offer["company"], "model": model, "created_at": created, **report}
 
 
 def load_report(db: sqlite3.Connection, company: str) -> dict | None:
@@ -630,17 +641,22 @@ def research_offer(db: sqlite3.Connection, offer: dict, progress=None) -> dict:
         pages = gather(offer["company"], say)
     except SearchUnavailable as e:
         raise ResearchError(str(e)) from e
+    if not pages:
+        # no web material at all: a report built on nothing would look like a real assessment, so don't save it
+        raise ResearchError("没有抓取到任何相关网页（搜索引擎可能拦截了请求），未保存背调结果，请几分钟后重试")
 
+    # one model for the whole run, so every stage of a report comes from the same model
+    model = get_settings(db)["deepseek_model"]
     say("提取网页信息", 0, len(pages))
     with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
-        for i, (page, got) in enumerate(zip(pages, pool.map(lambda p: extract_page(offer["company"], p), pages)), 1):
+        for i, (page, got) in enumerate(zip(pages, pool.map(lambda p: extract_page(offer["company"], p, model), pages)), 1):
             page.update(got)
             say("提取网页信息", i, len(pages))
 
     say("汇总分析", 0, 1)
     postings = _postings(db, offer["id"])
     degree = get_settings(db)["degree"]
-    report = call_deepseek(offer, _first_hand(db, offer["id"], postings), _web_text(pages))
+    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages))
     used = {p["n"] for p in pages if p["facts"]}
     report["sources"] = [
         {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
@@ -655,13 +671,13 @@ def research_offer(db: sqlite3.Connection, offer: dict, progress=None) -> dict:
             item.pop("basis", None)  # only the computed scores may claim a data basis
     report = apply_salary(report, degree, _posting_pay(postings, degree))
     report = apply_metrics(report, _posting_metrics(postings))
-    return save_report(db, offer, score_report(report))
+    return save_report(db, offer, score_report(report), model)
 
 
 def meta() -> dict:
     return {
         "configured": api_key() is not None,
-        "model": MODEL,
+        "model": model_name(),
         "dimensions": [{"key": k, "label": label, "weight": w} for k, label, w, _ in DIMENSIONS],
         "employment_groups": [
             {"label": g, "fields": [{"key": k, "label": label} for k, label, _ in fields]} for g, fields in EMPLOYMENT_GROUPS

@@ -17,6 +17,19 @@ STATUS_LABELS = {
     "closed": "已结束",
 }
 ACTIVE_STATUSES = ("new", "reviewing", "casual", "interviewing", "offered")
+# status only moves forward along FLOW (skipping is fine); declined / closed end it from any open state
+STATUS_FLOW = ("new", "reviewing", "casual", "interviewing", "offered", "accepted")
+FINAL_STATUSES = ("accepted", "declined", "closed")
+
+
+def can_move(current: str, new: str) -> bool:
+    if new == current:
+        return True
+    if current in FINAL_STATUSES:
+        return False
+    if new in ("declined", "closed"):
+        return True
+    return STATUS_FLOW.index(new) > STATUS_FLOW.index(current)
 
 
 class OfferIn(BaseModel):
@@ -35,6 +48,7 @@ class OfferIn(BaseModel):
     next_action: str = ""
     next_action_at: date | None = None
     rating: int = Field(0, ge=0, le=5)
+    favorite: bool = False
     tags: str = ""
     notes: str = ""
 
@@ -62,15 +76,18 @@ class OfferPatch(BaseModel):
     next_action: str | None = None
     next_action_at: date | None = None
     rating: int | None = Field(None, ge=0, le=5)
+    favorite: bool | None = None
     tags: str | None = None
     notes: str | None = None
 
 
 Degree = Literal["bachelor", "master", "doctor"]
+DeepSeekModel = Literal["deepseek-chat", "deepseek-reasoner"]
 
 
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
+    deepseek_model: DeepSeekModel | None = None
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
 
 

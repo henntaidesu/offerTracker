@@ -10,6 +10,15 @@ export const STATUSES = [
 ]
 export const STATUS_MAP = Object.fromEntries(STATUSES.map((s) => [s.key, s]))
 export const ACTIVE_STATUSES = ['new', 'reviewing', 'casual', 'interviewing', 'offered']
+// status only moves forward (mirrors schemas.can_move); declined / closed end an open offer
+export const STATUS_FLOW = ['new', 'reviewing', 'casual', 'interviewing', 'offered', 'accepted']
+export const FINAL_STATUSES = ['accepted', 'declined', 'closed']
+
+/** The status the 下一步 button moves to, or null when the offer is finished. */
+export function nextStatus(status) {
+  if (FINAL_STATUSES.includes(status)) return null
+  return STATUS_FLOW[STATUS_FLOW.indexOf(status) + 1] ?? null
+}
 
 export const SOURCES = ['TechOffer', 'OfferBox']
 export const WORK_STYLES = ['远程', '混合', '现场']

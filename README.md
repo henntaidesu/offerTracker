@@ -53,7 +53,7 @@ API 文档：http://localhost:10011/docs
 - 在前端「设置」页填写（保存在本地数据库 `backend/data/offers.db`，立即生效）
 - 或设置环境变量 `DEEPSEEK_API_KEY`（优先于设置页，需重启后端）
 
-可选：`DEEPSEEK_MODEL`（默认 `deepseek-chat`，也可用 `deepseek-reasoner`，更慢但推理更细）、`DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）。
+背调模型可在「设置」页的「DeepSeek 模型」中选择（`deepseek-chat` 或 `deepseek-reasoner`）。环境变量 `DEEPSEEK_MODEL` 只作为尚未在设置页选择时的默认值；`DEEPSEEK_BASE_URL` 可选（默认 `https://api.deepseek.com`）。
 
 ## API
 

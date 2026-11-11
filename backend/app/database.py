@@ -1,11 +1,13 @@
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-DB_PATH = Path(os.environ.get("OFFER_DB", Path(__file__).resolve().parent.parent / "data" / "offers.db"))
+# 打包成 exe 后数据放在 exe 同级的 data 目录；别用 __file__，那是每次启动现解压的临时目录
+DATA_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent) / "data"
+DB_PATH = Path(os.environ.get("OFFER_DB", DATA_DIR / "offers.db"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS offers (
@@ -102,6 +104,7 @@ MIGRATIONS = [
     ("external_status", "TEXT NOT NULL DEFAULT ''"),
     ("postings_checked_at", "TEXT"),  # when the site's 募集要項 list was last read; set -> skipped on sync
     ("messages_synced_at", "TEXT"),   # when the message thread was last read
+    ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # 关注: companies I especially like
 ]
 
 
@@ -118,6 +121,7 @@ def add_event(db: sqlite3.Connection, offer_id: int, type_: str, title: str, hap
 
 DEFAULT_SETTINGS = {
     "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
+    "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model for company research; settings page picks it
 }
 
 

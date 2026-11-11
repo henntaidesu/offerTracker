@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 from ..database import DATA_DIR, add_event, connect, get_settings, now_iso
-from ..schemas import STATUS_LABELS
+from ..schemas import STATUS_LABELS, can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
@@ -76,7 +76,10 @@ class SyncJob:
         try:
             with open(log_path, "w", encoding="utf-8") as log:
                 self._proc = subprocess.Popen(
-                    [sys.executable, "-m", self.module], cwd=BACKEND_DIR, env=env,
+                    # exe 里 sys.executable 就是程序本身，没有 -m；由 launcher.py 接管 --run-module
+                    [sys.executable, "--run-module", self.module] if getattr(sys, "frozen", False)
+                    else [sys.executable, "-m", self.module],
+                    cwd=BACKEND_DIR, env=env,
                     stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
                 )
                 for line in self._proc.stdout:
@@ -219,10 +222,10 @@ class SyncJob:
         if label and label != row["external_status"]:
             changes["external_status"] = label
             add_event(db, row["id"], "message", f"{self.label} 状态：{row['external_status'] or '—'} → {label}", now)
-            # follow the site's status only while the user hasn't moved the offer themselves
+            # follow the site's status only while the user hasn't moved the offer themselves, and never backwards
             auto_prev = map_status(row["external_status"], self.status_map)
             new_status = map_status(label, self.status_map)
-            if row["status"] == auto_prev and new_status != row["status"]:
+            if row["status"] == auto_prev and new_status != row["status"] and can_move(row["status"], new_status):
                 changes["status"] = new_status
                 add_event(db, row["id"], "status",
                           f"状态：{STATUS_LABELS[row['status']]} → {STATUS_LABELS[new_status]}", now)

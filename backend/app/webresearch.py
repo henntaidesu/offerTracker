@@ -151,18 +151,27 @@ class _Engine:
                 except urllib.error.HTTPError as e:
                     if e.code not in (403, 429, 503):
                         return None
+                except EngineBlocked:
+                    pass  # challenge page: back off and retry like a 403
                 except (urllib.error.URLError, TimeoutError, OSError):
                     return None
             self.down_until = time.time() + 300
             return None
 
 
+class EngineBlocked(Exception):
+    """The engine answered 200 with a bot-challenge page instead of results."""
+
+
 def _search_ddg(query: str) -> list[tuple[str, str]]:
     _, body = _get("https://html.duckduckgo.com/html/", urllib.parse.urlencode({"q": query, "kl": "jp-jp"}).encode())
-    return [
+    results = [
         (html.unescape(u), re.sub(r"<[^>]+>", "", html.unescape(t)).strip())
         for u, t in re.findall(r'class="result__a" href="([^"]+)">(.*?)</a>', body, re.S)
     ]
+    if not results and "bots use DuckDuckGo" in body:
+        raise EngineBlocked()
+    return results
 
 
 def _search_yahoo(query: str) -> list[tuple[str, str]]:

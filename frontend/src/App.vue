@@ -1,11 +1,30 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import OfferForm from './components/OfferForm.vue'
 import { toasts } from './toast'
 
+const SIDE_KEY = 'side-collapsed'
+
 const router = useRouter()
 const showNew = ref(false)
+const collapsed = ref(readCollapsed())
+
+function readCollapsed() {
+  try {
+    return localStorage.getItem(SIDE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+watch(collapsed, (v) => {
+  try {
+    localStorage.setItem(SIDE_KEY, v ? '1' : '0')
+  } catch {
+    // 存储不可用时仅失去记忆功能
+  }
+})
 
 function onCreated(offer) {
   showNew.value = false
@@ -15,23 +34,36 @@ function onCreated(offer) {
 
 <template>
   <div class="shell">
-    <aside class="side">
-      <div class="brand">
-        <span class="logo">◆</span>
-        <span>Offer Tracker</span>
+    <aside class="side" :class="{ collapsed }">
+      <div class="head">
+        <div class="brand">
+          <span class="logo">◆</span>
+          <span class="label">Offer Tracker</span>
+        </div>
+        <button
+          class="toggle"
+          :title="collapsed ? '展开导航' : '收起导航'"
+          :aria-label="collapsed ? '展开导航' : '收起导航'"
+          :aria-expanded="!collapsed"
+          @click="collapsed = !collapsed"
+        >{{ collapsed ? '»' : '«' }}</button>
       </div>
       <nav>
-        <RouterLink to="/" class="nav" exact-active-class="on">
-          <span class="ico">▦</span><span>概览</span>
+        <RouterLink to="/" class="nav" exact-active-class="on" :title="collapsed ? '概览' : null">
+          <span class="ico">▦</span><span class="label">概览</span>
         </RouterLink>
-        <RouterLink to="/offers" class="nav" active-class="on">
-          <span class="ico">☰</span><span>Offer 列表</span>
+        <RouterLink to="/offers" class="nav" active-class="on" :title="collapsed ? 'Offer 列表' : null">
+          <span class="ico">☰</span><span class="label">Offer 列表</span>
         </RouterLink>
-        <RouterLink to="/settings" class="nav" active-class="on">
-          <span class="ico">⚙</span><span>设置</span>
+        <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? '设置' : null">
+          <span class="ico">⚙</span><span class="label">设置</span>
         </RouterLink>
       </nav>
-      <button class="btn primary new" @click="showNew = true">＋ 新增 Offer</button>
+      <button
+        class="btn primary new"
+        :title="collapsed ? '新增 Offer' : null"
+        @click="showNew = true"
+      >＋ <span class="label">新增 Offer</span></button>
     </aside>
 
     <main class="main">
@@ -58,8 +90,16 @@ function onCreated(offer) {
   background: var(--surface);
   border-right: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; padding: 4px 10px 18px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; padding: 4px 10px 18px; min-width: 0; white-space: nowrap; }
 .logo { color: var(--accent); font-size: 18px; }
+.toggle {
+  flex-shrink: 0; width: 28px; height: 28px; margin-bottom: 18px;
+  display: grid; place-items: center;
+  border: 0; border-radius: var(--radius-sm); background: none;
+  color: var(--muted); font-size: 16px; cursor: pointer;
+}
+.toggle:hover { background: var(--surface-2); color: var(--text); }
 nav { display: flex; flex-direction: column; gap: 2px; }
 .nav {
   display: flex; align-items: center; gap: 10px;
@@ -72,6 +112,17 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .ico { width: 16px; text-align: center; color: var(--muted); }
 .new { margin-top: auto; }
 .main { flex: 1; min-width: 0; }
+
+@media (min-width: 761px) {
+  .side { transition: width .2s ease, padding .2s ease; }
+  .side.collapsed { width: 64px; padding: 20px 10px; }
+  .side.collapsed .head { flex-direction: column; gap: 4px; }
+  .side.collapsed .brand { padding: 4px 0 14px; justify-content: center; }
+  .side.collapsed .toggle { margin-bottom: 0; }
+  .side.collapsed .label { display: none; }
+  .side.collapsed .nav { justify-content: center; padding: 0; }
+  .side.collapsed .new { padding: 0; }
+}
 
 .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
 .toast {
@@ -91,8 +142,10 @@ nav { display: flex; flex-direction: column; gap: 2px; }
     flex-direction: row; align-items: center; padding: 10px 16px;
     border-right: 0; border-bottom: 1px solid var(--border);
   }
+  .head { width: 100%; }
   .brand { padding: 0 8px 0 0; }
   .brand span:last-child { display: none; }
+  .toggle { display: none; }
   nav { flex-direction: row; }
   .new { margin: 0 0 0 auto; padding: 0 10px; }
 }

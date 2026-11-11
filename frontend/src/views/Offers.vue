@@ -7,7 +7,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, scoreColor } from '../constants'
+import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +29,7 @@ const filters = ref({
   q: route.query.q ?? '',
   status: route.query.status ?? '',
   source: route.query.source ?? '',
+  favorite: route.query.favorite ?? '',
   sort: route.query.sort ?? 'received',
 })
 const view = ref(readView())
@@ -79,11 +80,12 @@ watch(
 )
 
 function resetFilters() {
-  filters.value = { q: '', status: '', source: '', sort: 'received' }
+  filters.value = { q: '', status: '', source: '', favorite: '', sort: 'received' }
 }
 
 async function changeStatus(offer, status) {
   if (offer.status === status) return
+  if (!confirm(`${offer.company}：推进到「${STATUS_MAP[status].label}」？推进后不能退回。`)) return
   const prev = offer.status
   offer.status = status
   try {
@@ -106,10 +108,20 @@ const columns = computed(() =>
 const dragId = ref(null)
 const overCol = ref(null)
 
+// a card can only be dropped on its next step's column, or on declined / closed while it is still open
+function canDrop(offer, key) {
+  const next = nextStatus(offer.status)
+  return !!next && (key === next || key === 'declined' || key === 'closed')
+}
+
+const dragged = computed(() => offers.value.find((o) => o.id === dragId.value))
+
 function onDrop(statusKey) {
-  const offer = offers.value.find((o) => o.id === dragId.value)
+  const offer = dragged.value
   overCol.value = dragId.value = null
-  if (offer) changeStatus(offer, statusKey)
+  if (!offer || offer.status === statusKey) return
+  if (canDrop(offer, statusKey)) changeStatus(offer, statusKey)
+  else toast('状态只能推进到下一步，不能退回', 'err')
 }
 
 // ---- batch DeepSeek research ----
@@ -194,10 +206,13 @@ function deadlineClass(o) {
         <option v-for="s in SOURCES" :key="s" :value="s">{{ s }}</option>
         <option v-if="filters.source && !SOURCES.includes(filters.source)" :value="filters.source">{{ filters.source }}</option>
       </select>
+      <button class="btn fav" :class="{ on: filters.favorite }" @click="filters.favorite = filters.favorite ? '' : '1'">
+        {{ filters.favorite ? '♥ 只看关注' : '♡ 只看关注' }}
+      </button>
       <select v-model="filters.sort" class="select">
         <option v-for="s in SORT_OPTIONS" :key="s.key" :value="s.key">排序：{{ s.label }}</option>
       </select>
-      <button v-if="filters.q || filters.status || filters.source" class="btn ghost" @click="resetFilters">清除筛选</button>
+      <button v-if="filters.q || filters.status || filters.source || filters.favorite" class="btn ghost" @click="resetFilters">清除筛选</button>
     </div>
 
     <!-- table -->
@@ -220,16 +235,17 @@ function deadlineClass(o) {
         <tbody>
           <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
-              <div class="company">{{ o.company }}</div>
+              <div class="company"><span v-if="o.favorite" class="heart" title="已关注">♥</span>{{ o.company }}</div>
             </td>
             <td><SourceIcon :source="o.source" /></td>
             <td @click.stop>
-              <label class="status-pick">
+              <div class="status-cell">
                 <StatusBadge :status="o.status" />
-                <select :value="o.status" aria-label="修改状态" @change="changeStatus(o, $event.target.value)">
-                  <option v-for="s in STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
-                </select>
-              </label>
+                <button
+                  v-if="nextStatus(o.status)" class="btn ghost sm step-next"
+                  :title="`下一步：${STATUS_MAP[nextStatus(o.status)].label}`" @click="changeStatus(o, nextStatus(o.status))"
+                >→</button>
+              </div>
             </td>
             <td class="r num">{{ formatSalary(o) }}</td>
             <td class="text-2">{{ [o.location, o.work_style].filter(Boolean).join(' · ') || '—' }}</td>
@@ -250,7 +266,7 @@ function deadlineClass(o) {
     <!-- board -->
     <div v-else class="board">
       <div
-        v-for="col in columns" :key="col.key" class="col" :class="{ over: overCol === col.key }"
+        v-for="col in columns" :key="col.key" class="col" :class="{ over: overCol === col.key, blocked: dragged && dragged.status !== col.key && !canDrop(dragged, col.key) }"
         @dragover.prevent="overCol = col.key" @dragleave.self="overCol = null" @drop.prevent="onDrop(col.key)"
       >
         <div class="col-head">
@@ -261,7 +277,7 @@ function deadlineClass(o) {
           v-for="o in col.items" :key="o.id" :to="`/offers/${o.id}`" class="kcard"
           draggable="true" @dragstart="dragId = o.id" @dragend="dragId = overCol = null"
         >
-          <div class="company">{{ o.company }}</div>
+          <div class="company"><span v-if="o.favorite" class="heart" title="已关注">♥</span>{{ o.company }}</div>
           <div class="kmeta">
             <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
@@ -305,9 +321,10 @@ function deadlineClass(o) {
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 
-.status-pick { position: relative; display: inline-flex; cursor: pointer; }
-.status-pick select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.status-pick:hover .badge { outline: 1px solid var(--border-strong); }
+.status-cell { display: inline-flex; align-items: center; gap: 4px; }
+.step-next { height: 22px; padding: 0 7px; opacity: 0; }
+tr:hover .step-next { opacity: 1; }
+.heart { color: var(--danger); margin-right: 5px; }
 
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
 .col {
@@ -316,6 +333,8 @@ function deadlineClass(o) {
   transition: border-color .15s, background .15s;
 }
 .col.over { border-color: var(--accent); background: var(--accent-soft); }
+.col.blocked { opacity: .45; }
+.col.blocked.over { border-color: var(--border); background: var(--surface); }
 .col-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px 6px; }
 .kcard {
   display: block; padding: 10px 12px; background: var(--surface-2);

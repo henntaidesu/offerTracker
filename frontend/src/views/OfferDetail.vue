@@ -11,8 +11,8 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  EVENT_MAP, EVENT_TYPES, STATUSES, STATUS_MAP,
-  daysUntil, formatDate, formatDateTime, formatSalary, localNow,
+  EVENT_MAP, EVENT_TYPES, STATUS_FLOW, STATUS_MAP,
+  daysUntil, nextStatus, formatDate, formatDateTime, formatSalary, localNow,
 } from '../constants'
 
 const props = defineProps({ id: { type: String, required: true }, tab: { type: String, default: '' } })
@@ -81,10 +81,30 @@ function dueText(d) {
   return n < 0 ? `已过 ${-n} 天` : n === 0 ? '今天' : `剩 ${n} 天`
 }
 
+const next = computed(() => nextStatus(offer.value.status))
+// stepper shows the main flow; a declined / closed offer additionally shows where it ended
+const steps = computed(() => {
+  const cur = offer.value.status
+  const flow = STATUS_FLOW.includes(cur) ? STATUS_FLOW : [...STATUS_FLOW.slice(0, -1), cur]
+  const at = flow.indexOf(cur)
+  return flow.map((k, i) => ({ ...STATUS_MAP[k], done: i < at, on: i === at }))
+})
+
 async function setStatus(status) {
+  const label = STATUS_MAP[status].label
+  if (!confirm(`将状态推进到「${label}」？推进后不能退回。`)) return
   try {
     offer.value = await api.updateOffer(offer.value.id, { status })
     toast(`状态已更新为「${STATUS_MAP[status].label}」`)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function toggleFavorite() {
+  try {
+    offer.value = await api.updateOffer(offer.value.id, { favorite: !offer.value.favorite })
+    toast(offer.value.favorite ? '已关注' : '已取消关注')
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -159,16 +179,26 @@ function onSaved(o) {
         </p>
       </div>
       <div class="actions">
+        <button class="btn fav" :class="{ on: offer.favorite }" @click="toggleFavorite">
+          {{ offer.favorite ? '♥ 已关注' : '♡ 关注' }}
+        </button>
         <button class="btn" @click="editing = true">编辑</button>
         <button class="btn danger" @click="remove">删除</button>
       </div>
     </div>
 
     <div class="card stepper">
-      <button
-        v-for="s in STATUSES" :key="s.key" class="step" :class="{ on: offer.status === s.key }"
-        :style="{ '--c': s.color }" @click="setStatus(s.key)"
-      >{{ s.label }}</button>
+      <div class="steps">
+        <span
+          v-for="s in steps" :key="s.key" class="step" :class="{ on: s.on, done: s.done }"
+          :style="{ '--c': s.color }"
+        >{{ s.done ? '✓ ' : '' }}{{ s.label }}</span>
+      </div>
+      <div v-if="next" class="step-actions">
+        <button class="btn primary" @click="setStatus(next)">下一步：{{ STATUS_MAP[next].label }} →</button>
+        <button class="btn ghost" @click="setStatus('declined')">拒绝</button>
+        <button class="btn ghost" @click="setStatus('closed')">结束</button>
+      </div>
     </div>
 
     <nav class="tabs">
@@ -278,12 +308,14 @@ function onSaved(o) {
 .co-link:hover { color: var(--accent); text-decoration: underline; }
 .actions { display: flex; gap: 8px; }
 
-.stepper { display: flex; gap: 4px; padding: 6px; margin-bottom: 14px; overflow-x: auto; }
+.stepper { display: flex; align-items: center; gap: 10px; padding: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+.steps { flex: 1; display: flex; gap: 4px; overflow-x: auto; }
 .step {
-  flex: 1; min-width: 72px; height: 32px; border: 0; border-radius: 6px;
-  background: transparent; color: var(--muted); font: 500 13px var(--font); cursor: pointer;
+  flex: 1; min-width: 72px; height: 32px; border-radius: 6px; display: grid; place-items: center;
+  color: var(--muted); font: 500 13px var(--font); white-space: nowrap;
 }
-.step:hover { background: var(--surface-2); color: var(--text); }
+.step.done { color: var(--text-2); }
+.step-actions { display: flex; gap: 6px; }
 .step.on { background: color-mix(in srgb, var(--c) 18%, transparent); color: color-mix(in srgb, var(--c) 70%, white); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent); }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
