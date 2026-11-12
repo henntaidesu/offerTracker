@@ -1,12 +1,16 @@
 <script setup>
 import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import { LOCALES, setLocale } from '../i18n'
+
+const { t, locale } = useI18n()
 
 const DEGREES = [
-  { key: 'bachelor', label: '学士（学部卒）' },
-  { key: 'master', label: '修士（大学院 修士了）' },
-  { key: 'doctor', label: '博士（大学院 博士了）' },
+  { key: 'bachelor', msg: 'settings.degreeBachelor' },
+  { key: 'master', msg: 'settings.degreeMaster' },
+  { key: 'doctor', msg: 'settings.degreeDoctor' },
 ]
 
 const settings = ref(null)
@@ -29,7 +33,7 @@ onMounted(async () => {
   try {
     settings.value = await api.getSettings()
   } catch (e) {
-    toast('加载失败：' + e.message, 'err')
+    toast(t('settings.loadFailed', { message: e.message }), 'err')
     return
   }
   loadModels()
@@ -38,7 +42,7 @@ onMounted(async () => {
 async function save(patch) {
   try {
     settings.value = await api.saveSettings(patch)
-    toast('已保存')
+    toast(t('settings.saved'))
     return true
   } catch (e) {
     toast(e.message, 'err')
@@ -55,32 +59,46 @@ async function saveKey(key) {
   <div class="page">
     <div class="page-head">
       <div>
-        <h1>设置</h1>
-        <p>同步与背调相关的配置</p>
+        <h1>{{ $t('settings.title') }}</h1>
+        <p>{{ $t('settings.subtitle') }}</p>
       </div>
     </div>
 
-    <div v-if="settings" class="card">
-      <div class="card-head"><h2>学历</h2></div>
+    <div class="card">
+      <div class="card-head"><h2>{{ $t('settings.languageTitle') }}</h2></div>
       <div class="card-body">
-        <p class="desc">
-          同步 OfferBox 时，会从企业「募集要項」的初任給中选取与你学历对应的薪资，写入 Offer 的「月收」字段。
-        </p>
+        <p class="desc">{{ $t('settings.languageDesc') }}</p>
         <div class="options">
-          <label v-for="d in DEGREES" :key="d.key" class="opt" :class="{ on: settings.degree === d.key }">
-            <input type="radio" name="degree" :value="d.key" :checked="settings.degree === d.key"
-              @change="save({ degree: d.key })" />
-            {{ d.label }}
+          <label v-for="l in LOCALES" :key="l.code" class="opt" :class="{ on: locale === l.code }">
+            <input type="radio" name="locale" :value="l.code" :checked="locale === l.code"
+              @change="setLocale(l.code)" />
+            {{ l.label }}
           </label>
         </div>
       </div>
     </div>
 
     <div v-if="settings" class="card">
-      <div class="card-head"><h2>DeepSeek 模型</h2></div>
+      <div class="card-head"><h2>{{ $t('settings.degreeTitle') }}</h2></div>
       <div class="card-body">
         <p class="desc">
-          公司背调使用的模型。切换后，之后新做的背调使用所选模型；已有报告保留生成时的模型记录。
+          {{ $t('settings.degreeDesc') }}
+        </p>
+        <div class="options">
+          <label v-for="d in DEGREES" :key="d.key" class="opt" :class="{ on: settings.degree === d.key }">
+            <input type="radio" name="degree" :value="d.key" :checked="settings.degree === d.key"
+              @change="save({ degree: d.key })" />
+            {{ $t(d.msg) }}
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="settings" class="card">
+      <div class="card-head"><h2>{{ $t('settings.modelTitle') }}</h2></div>
+      <div class="card-body">
+        <p class="desc">
+          {{ $t('settings.modelDesc') }}
         </p>
         <div class="model-row">
           <select class="input" :value="settings.deepseek_model" @change="save({ deepseek_model: $event.target.value })">
@@ -89,32 +107,32 @@ async function saveKey(key) {
             </option>
             <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
           </select>
-          <button type="button" class="btn ghost" @click="loadModels">刷新列表</button>
+          <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
         </div>
         <p v-if="modelsError" class="desc err">{{ modelsError }}</p>
       </div>
     </div>
 
     <div v-if="settings" class="card">
-      <div class="card-head"><h2>DeepSeek API Key</h2></div>
+      <div class="card-head"><h2>{{ $t('settings.keyTitle') }}</h2></div>
       <div class="card-body">
         <p class="desc">
-          公司背调使用 DeepSeek 接口。Key 保存在本机数据库中，页面不会回显完整 Key。
+          {{ $t('settings.keyDesc') }}
         </p>
         <p class="desc">
-          当前：<span v-if="settings.deepseek_key" class="num">{{ settings.deepseek_key }}</span>
-          <span v-else class="muted">未设置</span>
-          <template v-if="settings.deepseek_key_from_env">（来自环境变量 DEEPSEEK_API_KEY，优先于此处设置）</template>
+          {{ $t('settings.keyCurrent') }}<span v-if="settings.deepseek_key" class="num">{{ settings.deepseek_key }}</span>
+          <span v-else class="muted">{{ $t('common.notSet') }}</span>
+          <template v-if="settings.deepseek_key_from_env">{{ $t('settings.keyFromEnv') }}</template>
         </p>
         <form class="key-row" @submit.prevent="keyInput.trim() && saveKey(keyInput)">
           <input v-model="keyInput" type="password" class="input" placeholder="sk-..." autocomplete="off" />
-          <button class="btn primary" :disabled="!keyInput.trim()">保存</button>
+          <button class="btn primary" :disabled="!keyInput.trim()">{{ $t('common.save') }}</button>
           <button v-if="settings.deepseek_key && !settings.deepseek_key_from_env" type="button" class="btn ghost"
-            @click="saveKey('')">清除</button>
+            @click="saveKey('')">{{ $t('settings.clearKey') }}</button>
         </form>
       </div>
     </div>
-    <div v-else class="empty">加载中…</div>
+    <div v-else class="empty">{{ $t('common.loading') }}</div>
   </div>
 </template>
 

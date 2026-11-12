@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
-import { formatDateTime, scoreColor } from '../constants'
+import { formatDateTime, formatSalary, scoreColor } from '../constants'
 import CiteText from './CiteText.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
+const { t, te } = useI18n()
 
 const meta = ref(null)
 const report = ref(null)
@@ -13,7 +15,16 @@ const running = ref(false)
 const job = ref(null)
 let poller
 
-const CONFIDENCE = { high: '高', medium: '中', low: '低' }
+// status text comes from the backend as a code + params; without a translation the bare code is shown (as in api.js)
+function backendText(code, params) {
+  if (!code) return ''
+  const key = `backend.${code}`
+  return te(key) ? t(key, params ?? {}) : code
+}
+
+const CONFIDENCE_KEYS = ['high', 'medium', 'low']
+// the model writes "unknown" in the request language, so the sentinel check covers all three
+const UNKNOWN_VALUES = ['未知', 'Unknown', '不明']
 
 async function load() {
   clearTimeout(poller)
@@ -43,9 +54,9 @@ function follow(status) {
       if (!next.running) {
         running.value = false
         job.value = null
-        if (next.error) return toast(next.error, 'err')
+        if (next.error) return toast(backendText(next.error.code, next.error.params), 'err')
         report.value = await api.getResearch(props.offer.id)
-        toast('背调完成')
+        toast(t('researchCard.done'))
       } else {
         follow(next)
       }
@@ -66,65 +77,106 @@ async function run() {
 
 const jobText = computed(() => {
   const j = job.value
-  if (!j) return '调查中…'
-  return j.total ? `${j.stage} ${j.done}/${j.total}` : j.stage
+  if (!j) return t('researchCard.investigating')
+  const stage = backendText(j.code, j.params) || t('researchCard.investigating')
+  return j.total ? `${stage} ${j.done}/${j.total}` : stage
 })
 const sources = computed(() => report.value?.sources ?? [])
 const usedSources = computed(() => sources.value.filter((s) => s.used))
-const housingRows = computed(() => rows(meta.value?.housing_fields, report.value?.housing))
+const housingRows = computed(() => rows(meta.value?.housing_fields, report.value?.housing, t('researchCard.housingMissing')))
 const DISPATCH_TONE = { true: 'bad', false: 'good', null: 'unknown' }
 const dispatch = computed(() => report.value?.dispatch ?? null)
+// dispatch.type is stored in Chinese (see DISPATCH_TYPES in research.py); meta lists each value with its code
+const dispatchType = computed(() => {
+  const type = dispatch.value?.type
+  const hit = meta.value?.dispatch_types?.find((d) => d.value === type)
+  return hit ? backendText(hit.code) : type
+})
+const confidence = computed(() => {
+  const c = report.value?.confidence
+  return CONFIDENCE_KEYS.includes(c) ? t(`researchCard.confidence.${c}`) : (c ?? '—')
+})
 
 const dims = computed(() =>
-  (meta.value?.dimensions ?? []).map((d) => ({ ...d, ...(report.value?.scores?.[d.key] ?? { score: null, reason: '' }) })),
+  (meta.value?.dimensions ?? []).map((d) => {
+    const s = report.value?.scores?.[d.key] ?? { score: null, reason: '' }
+    // computed scores carry their reason as code + params parts; model scores carry plain text
+    const reason = s.reason_parts?.length ? s.reason_parts.map((p) => backendText(p.code, p.params)).join(' · ') : s.reason
+    return { ...d, ...s, label: backendText(d.code), reason }
+  }),
 )
-const rows = (fields, data) => (fields ?? []).map((f) => [f.label, data?.[f.key] || '未知'])
+// [label, value, muted]: missing values are shown muted; `missing` is the text for a null / unknown value
+const rows = (fields, data, missing = t('researchCard.unknown')) => (fields ?? []).map((f) => {
+  const raw = data?.[f.key]
+  if (raw == null || raw === '' || UNKNOWN_VALUES.includes(raw)) return [backendText(f.code), missing, true]
+  return [backendText(f.code), raw, false]
+})
 const employmentGroups = computed(() =>
-  (meta.value?.employment_groups ?? []).map((g) => ({ label: g.label, rows: rows(g.fields, report.value?.employment) })),
+  (meta.value?.employment_groups ?? []).map((g) => ({ label: backendText(g.code), rows: rows(g.fields, report.value?.employment) })),
 )
 
 // ---- money cards ----
-const man = (n) => (n == null ? '—' : `${(n / 1e4).toFixed(1)}万`)
+// formatSalary gives 万 (zh / ja) or K (en), the same as the offer list
+const man = (n) => (n == null ? '—' : formatSalary({ salary_min: n, salary_max: n }))
 const pct = (r) => `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)}%`
 const moneyCards = computed(() => {
   const p = report.value?.pay
   const a = report.value?.salary_analysis
   if (!p || (p.monthly_total == null && p.base_salary == null)) return []
+  const bonusTimes = p.bonus_times ? t('researchCard.money.bonusTimes', { n: p.bonus_times }) : ''
   const cards = [
     {
-      label: '月薪总额', value: man(p.monthly_total),
-      sub: p.fixed_overtime_pay ? `含固定残業代 ${man(p.fixed_overtime_pay)}${p.fixed_overtime_hours ? `（${p.fixed_overtime_hours}h）` : ''}` : '无固定残業代',
+      label: t('researchCard.money.total'),
+      value: man(p.monthly_total),
+      sub: p.fixed_overtime_pay
+        ? t('researchCard.money.overtime', {
+          amount: man(p.fixed_overtime_pay),
+          hours: p.fixed_overtime_hours ? t('researchCard.money.overtimeHours', { h: p.fixed_overtime_hours }) : '',
+        })
+        : t('researchCard.money.noOvertime'),
     },
     {
-      label: '基本给 + 手当', value: man(a?.regular ?? p.base_salary),
-      sub: a ? `${a.benchmark_label}平均 ${man(a.benchmark)}，${pct(a.regular_ratio)}` : '',
+      label: t('researchCard.money.regular'),
+      value: man(a?.regular ?? p.base_salary),
+      sub: a ? t('researchCard.money.regularSub', { label: backendText(a.benchmark_code), amount: man(a.benchmark), ratio: pct(a.regular_ratio) }) : '',
       tone: a ? (a.regular_ratio >= 1 ? 'up' : 'down') : '',
     },
     {
-      label: '赏与', value: a ? `${a.bonus_months_used} 个月` : p.bonus_months != null ? `${p.bonus_months} 个月` : '未知',
+      label: t('researchCard.money.bonus'),
+      value: a
+        ? t('researchCard.money.bonusMonths', { n: a.bonus_months_used })
+        : p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : t('researchCard.unknown'),
       sub: a?.bonus_assumed
-        ? `${p.bonus_times ? `年 ${p.bonus_times} 次，` : ''}月数未写明，按一般水平估算`
-        : `${p.bonus_times ? `年 ${p.bonus_times} 次，` : ''}约 ${man(p.base_salary * (p.bonus_months ?? 0))}/年`,
+        ? t('researchCard.money.bonusAssumed', { times: bonusTimes })
+        : t('researchCard.money.bonusEstimate', { times: bonusTimes, amount: man(p.base_salary * (p.bonus_months ?? 0)) }),
       tone: a?.bonus_assumed ? 'muted' : '',
     },
     {
-      label: '预估首年年收', value: man(a?.estimated_annual),
-      sub: '月薪总额 × 12 + 赏与',
+      label: t('researchCard.money.annual'),
+      value: man(a?.estimated_annual),
+      sub: t('researchCard.money.annualSub'),
     },
     {
-      label: '住房支援',
-      value: p.housing_allowance ? `${man(p.housing_allowance)}/月` : p.company_housing_rent != null ? '社宅' : '未找到',
+      label: t('researchCard.money.housing'),
+      value: p.housing_allowance
+        ? t('researchCard.money.housingMonthly', { amount: man(p.housing_allowance) })
+        : p.company_housing_rent != null ? t('researchCard.money.companyHousing') : t('researchCard.money.notFound'),
       sub: [
-        p.housing_allowance ? '住宅手当' : '',
-        p.company_housing_rent != null ? `社宅自付 ${man(p.company_housing_rent)}/月` : '',
-      ].filter(Boolean).join(' · ') || '各网站未找到金额，详见下方「住房支援」',
+        p.housing_allowance ? t('researchCard.money.allowance') : '',
+        p.company_housing_rent != null ? t('researchCard.money.rent', { amount: man(p.company_housing_rent) }) : '',
+      ].filter(Boolean).join(' · ') || t('researchCard.money.noAmount'),
       tone: p.housing_allowance || p.company_housing_rent != null ? '' : 'muted',
     },
   ]
   if (a) {
     cards.push({
-      label: '对比新卒基准', value: `${Math.round(a.package_ratio * 100)}%`,
-      sub: `${a.benchmark_label} ${man(a.benchmark)} × ${Math.round(a.benchmark_package / a.benchmark)} 个月`,
+      label: t('researchCard.money.package'),
+      value: `${Math.round(a.package_ratio * 100)}%`,
+      sub: t('researchCard.money.packageSub', {
+        label: backendText(a.benchmark_code),
+        amount: man(a.benchmark),
+        n: Math.round(a.benchmark_package / a.benchmark),
+      }),
       tone: a.package_ratio >= 1 ? 'up' : 'down',
     })
   }
@@ -132,32 +184,32 @@ const moneyCards = computed(() => {
 })
 const basics = computed(() => rows(meta.value?.basic_fields, report.value?.basics))
 const lists = computed(() => [
-  ['优点', report.value?.positives],
-  ['风险', report.value?.risks],
-  ['建议面谈时确认', report.value?.questions_to_ask],
-  ['建议核实来源', report.value?.verify_at],
+  [t('researchCard.section.positives'), report.value?.positives],
+  [t('researchCard.section.risks'), report.value?.risks],
+  [t('researchCard.section.questionsToAsk'), report.value?.questions_to_ask],
+  [t('researchCard.section.verifyAt'), report.value?.verify_at],
 ].filter(([, items]) => items?.length))
 const texts = computed(() => [
-  ['主营业务', report.value?.business],
-  ['财务与融资', report.value?.financials],
-  ['员工口碑', report.value?.reputation],
-].filter(([, t]) => t))
+  [t('researchCard.section.mainBusiness'), report.value?.business],
+  [t('researchCard.section.financials'), report.value?.financials],
+  [t('researchCard.section.reputation'), report.value?.reputation],
+].filter(([, text]) => text))
 </script>
 
 <template>
   <div class="card research">
     <div class="card-head">
-      <h2>公司背调</h2>
+      <h2>{{ $t('researchCard.title') }}</h2>
       <button class="btn sm" :disabled="running || meta?.configured === false" @click="run">
-        {{ running ? jobText : report ? '重新背调' : '开始背调' }}
+        {{ running ? jobText : report ? $t('researchCard.button.rerun') : $t('researchCard.button.start') }}
       </button>
     </div>
 
     <div v-if="meta?.configured === false" class="card-body muted">
-      未配置 DeepSeek API Key：请在 <RouterLink to="/settings" class="link">设置</RouterLink> 页填写，或设置环境变量 <code>DEEPSEEK_API_KEY</code>。
+      {{ $t('researchCard.noKey.before') }}<RouterLink to="/settings" class="link">{{ $t('researchCard.noKey.link') }}</RouterLink>{{ $t('researchCard.noKey.middle') }}<code>DEEPSEEK_API_KEY</code>{{ $t('researchCard.noKey.after') }}
     </div>
     <div v-else-if="!report" class="card-body muted">
-      {{ running ? `正在联网检索并分析（${jobText}），大约需要 3–5 分钟…` : '还没有背调报告。点击「开始背调」，会联网搜索公司官网、招聘网站和口碑网站，再由 DeepSeek 整理出薪资、住房、加班等就职信息和量化评分。' }}
+      {{ running ? $t('researchCard.running', { job: jobText }) : $t('researchCard.empty') }}
     </div>
 
     <template v-else>
@@ -170,21 +222,21 @@ const texts = computed(() => [
           <div class="oname">
             {{ report.official_name || offer.company }}
             <span v-if="dispatch" class="dispatch" :class="DISPATCH_TONE[dispatch.is_dispatch]">
-              {{ dispatch.is_dispatch === true ? '⚠ 派遣 / SES' : dispatch.is_dispatch === false ? '非派遣' : '派遣：未判定' }}
-              · {{ dispatch.type }}
+              {{ dispatch.is_dispatch === true ? $t('researchCard.dispatch.yes') : dispatch.is_dispatch === false ? $t('researchCard.dispatch.no') : $t('researchCard.dispatch.unknown') }}
+              · {{ dispatchType }}
             </span>
-            <a v-if="report.official_site" :href="report.official_site" target="_blank" rel="noopener" class="osite">官网 ↗</a>
+            <a v-if="report.official_site" :href="report.official_site" target="_blank" rel="noopener" class="osite">{{ $t('researchCard.officialSite') }}</a>
           </div>
           <p><CiteText :text="report.summary" :sources="sources" /></p>
           <p v-if="dispatch?.evidence || dispatch?.license" class="devidence">
-            <span class="muted">派遣判定依据：</span>
+            <span class="muted">{{ $t('researchCard.dispatch.evidence') }}</span>
             <CiteText :text="dispatch.evidence" :sources="sources" />
-            <template v-if="dispatch.license"> · 许可番号 {{ dispatch.license }}</template>
+            <template v-if="dispatch.license"> · {{ $t('researchCard.dispatch.license', { no: dispatch.license }) }}</template>
           </p>
           <div class="muted small">
-            可信度 {{ CONFIDENCE[report.confidence] ?? report.confidence ?? '—' }} ·
-            <template v-if="report.data_coverage != null">数据依据 {{ Math.round(report.data_coverage * 100) }}% · 未评分 {{ Math.round((1 - report.coverage) * 100) }}% ·</template>
-            <template v-if="sources.length">网页 {{ usedSources.length }}/{{ sources.length }} 有效 ·</template>
+            {{ $t('researchCard.meta.confidence', { v: confidence }) }} ·
+            <template v-if="report.data_coverage != null">{{ $t('researchCard.meta.coverage', { data: Math.round(report.data_coverage * 100), missing: Math.round((1 - report.coverage) * 100) }) }} ·</template>
+            <template v-if="sources.length">{{ $t('researchCard.meta.sources', { used: usedSources.length, total: sources.length }) }} ·</template>
             {{ report.model }} · {{ formatDateTime(report.created_at) }}
           </div>
         </div>
@@ -199,18 +251,18 @@ const texts = computed(() => [
           </div>
         </div>
         <div class="muted small msrc">
-          薪资数据：{{ report.pay_source }}
-          <template v-if="report.salary_analysis"> · 基准：{{ report.salary_analysis.benchmark_source }}（所定内给与，不含加班费与赏与）</template>
+          {{ $t('researchCard.payData', { source: backendText(report.pay_source_code, report.pay_source_params) }) }}
+          <template v-if="report.salary_analysis"> · {{ $t('researchCard.benchmark', { source: report.salary_analysis.benchmark_source }) }}</template>
         </div>
       </div>
-      <div v-else class="card-body muted small">这份报告是旧格式，没有薪资卡片 — 点击「重新背调」生成。</div>
+      <div v-else class="card-body muted small">{{ $t('researchCard.legacy') }}</div>
 
       <div class="card-body dims">
         <div v-for="d in dims" :key="d.key" class="dim" :title="d.reason">
           <div class="dhead">
             <span>
               {{ d.label }} <span class="muted small">×{{ d.weight }}%</span>
-              <span v-if="d.basis" class="basis" :class="d.basis" :title="d.basis === 'data' ? '按客观数据计算' : 'DeepSeek 按评分标准判断'">{{ d.basis === 'data' ? '数据' : 'AI' }}</span>
+              <span v-if="d.basis" class="basis" :class="d.basis" :title="d.basis === 'data' ? $t('researchCard.basis.data') : $t('researchCard.basis.model')">{{ d.basis === 'data' ? $t('researchCard.basis.dataTag') : $t('researchCard.basis.modelTag') }}</span>
             </span>
             <span class="num">{{ d.score ?? '—' }}<span class="muted">/10</span></span>
           </div>
@@ -220,11 +272,11 @@ const texts = computed(() => [
       </div>
 
       <div v-if="report.housing" class="card-body group">
-        <h3>住房支援 <span class="muted small">仅依据联网检索到的网页</span></h3>
+        <h3>{{ $t('researchCard.section.housing') }} <span class="muted small">{{ $t('researchCard.section.housingHint') }}</span></h3>
         <dl class="kv">
-          <div v-for="[k, v] in housingRows" :key="k">
+          <div v-for="[k, v, unknown] in housingRows" :key="k">
             <dt>{{ k }}</dt>
-            <dd :class="{ muted: v === '各网站未找到相关信息' }"><CiteText :text="v" :sources="sources" /></dd>
+            <dd :class="{ muted: unknown }"><CiteText :text="v" :sources="sources" /></dd>
           </div>
         </dl>
       </div>
@@ -232,21 +284,21 @@ const texts = computed(() => [
       <div v-for="g in employmentGroups" :key="g.label" class="card-body group">
         <h3>{{ g.label }}</h3>
         <dl class="kv">
-          <div v-for="[k, v] in g.rows" :key="k"><dt>{{ k }}</dt><dd :class="{ muted: v === '未知' }"><CiteText :text="v" :sources="sources" /></dd></div>
+          <div v-for="[k, v, unknown] in g.rows" :key="k"><dt>{{ k }}</dt><dd :class="{ muted: unknown }"><CiteText :text="v" :sources="sources" /></dd></div>
         </dl>
       </div>
 
       <div class="card-body">
-        <h3>基本信息</h3>
+        <h3>{{ $t('researchCard.section.basics') }}</h3>
         <dl class="kv">
-          <div v-for="[k, v] in basics" :key="k"><dt>{{ k }}</dt><dd :class="{ muted: v === '未知' }"><CiteText :text="v" :sources="sources" /></dd></div>
+          <div v-for="[k, v, unknown] in basics" :key="k"><dt>{{ k }}</dt><dd :class="{ muted: unknown }"><CiteText :text="v" :sources="sources" /></dd></div>
         </dl>
       </div>
 
       <div class="card-body blocks">
-        <section v-for="[k, t] in texts" :key="k">
+        <section v-for="[k, text] in texts" :key="k">
           <h3>{{ k }}</h3>
-          <p class="text"><CiteText :text="t" :sources="sources" /></p>
+          <p class="text"><CiteText :text="text" :sources="sources" /></p>
         </section>
         <section v-for="[k, items] in lists" :key="k">
           <h3>{{ k }}</h3>
@@ -255,19 +307,19 @@ const texts = computed(() => [
       </div>
 
       <div v-if="sources.length" class="card-body">
-        <h3>参考来源 <span class="muted small">绿色为公司官网；灰色为没有提取到有效信息的网页</span></h3>
+        <h3>{{ $t('researchCard.section.sources') }} <span class="muted small">{{ $t('researchCard.section.sourcesHint') }}</span></h3>
         <ol class="sources">
           <li v-for="s in sources" :key="s.n" :class="{ unused: !s.used }">
             <span class="sn num" :class="{ official: s.official }">{{ s.n }}</span>
             <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
-            <span class="muted small">{{ s.official ? '官网' : s.page_type }}<template v-if="s.used"> · {{ s.facts }} 条</template></span>
+            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }) }}</template></span>
           </li>
         </ol>
       </div>
 
       <p class="card-body disclaimer muted">
-        <template v-if="sources.length">以上内容由 DeepSeek 根据联网检索到的网页整理，带编号的信息可点击查看原网页；口碑类数字仅供参考，重要条件请在面谈时向公司确认。</template>
-        <template v-else>这份报告没有联网检索（旧版本），内容来自 DeepSeek 的训练数据，可能过时或不准确 — 点击「重新背调」联网更新。</template>
+        <template v-if="sources.length">{{ $t('researchCard.disclaimer.sources') }}</template>
+        <template v-else>{{ $t('researchCard.disclaimer.legacy') }}</template>
       </p>
     </template>
   </div>

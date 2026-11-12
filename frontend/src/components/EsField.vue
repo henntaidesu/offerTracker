@@ -10,7 +10,6 @@ const props = defineProps({
 const emit = defineEmits(['input'])
 
 const count = computed(() => [...props.text].length)
-const typed = computed(() => props.q.kind === 'text' || props.q.kind === 'textarea')
 
 // 多选 answers are the chosen options joined by newlines, kept in option order
 const chosen = computed(() => props.text.split('\n').filter(Boolean))
@@ -44,7 +43,7 @@ function toggle(option) {
       </label>
     </div>
 
-    <div v-if="typed" class="foot">
+    <div v-if="q.kind === 'textarea'" class="foot">
       <span class="count num">{{ $t('esField.count', { count }) }}</span>
     </div>
   </div>

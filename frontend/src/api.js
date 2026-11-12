@@ -1,16 +1,29 @@
 import { currentLocale, t, te } from './i18n'
+import { STATUS_MAP } from './constants'
 
 // The backend sends codes, not prose: {code, params} for errors, and validator messages are codes too.
-// Text comes from messages/backend.js, so errors show in the active locale.
-function codeMessage(code, params) {
-  return te(`backend.${code}`) ? t(`backend.${code}`, params) : code
+// Text comes from messages/backend/*.js, so errors show in the active locale.
+function codeMessage(code, params = {}) {
+  if (!te(`backend.${code}`)) return code
+  // params that hold a status key (e.g. errors.status_backward) show the status label
+  const shown = { ...params }
+  for (const k of ['from', 'to', 'status']) if (STATUS_MAP[shown[k]]) shown[k] = STATUS_MAP[shown[k]].label
+  return t(`backend.${code}`, shown)
 }
 
 function errorMessage(res, data) {
   const { detail } = data
   if (detail && typeof detail === 'object' && detail.code) return codeMessage(detail.code, detail.params)
   if (typeof detail === 'string') return detail
-  if (Array.isArray(detail)) return detail.map((d) => codeMessage(d.msg.replace(/^Value error, /, ''))).join('；')
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => {
+        const code = d.msg.replace(/^Value error, /, '')
+        // FastAPI's own messages (e.g. "String should have at least 1 character") have no code: name the field instead
+        return te(`backend.${code}`) ? codeMessage(code) : t('backend.errors.invalid_field', { field: String(d.loc?.at(-1) ?? '') })
+      })
+      .join('；')
+  }
   return `${res.status} ${res.statusText}`
 }
 

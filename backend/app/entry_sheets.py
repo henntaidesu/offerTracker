@@ -19,20 +19,20 @@ VERSION_SELECT = (
 def get_sheet(db: sqlite3.Connection, sheet_id: int) -> dict:
     row = db.execute("SELECT * FROM entry_sheets WHERE id = ?", (sheet_id,)).fetchone()
     if row is None:
-        raise HTTPException(404, "エントリーシート不存在")
+        raise HTTPException(404, detail={"code": "errors.es_sheet_not_found"})
     return dict(row)
 
 
 def get_version(db: sqlite3.Connection, sheet_id: int, version_id: int) -> dict:
     row = db.execute(f"{VERSION_SELECT} WHERE v.id = ? AND v.sheet_id = ?", (version_id, sheet_id)).fetchone()
     if row is None:
-        raise HTTPException(404, "版本不存在")
+        raise HTTPException(404, detail={"code": "errors.version_not_found"})
     return dict(row)
 
 
 def check_offer(db: sqlite3.Connection, offer_id: int | None) -> None:
     if offer_id is not None and db.execute("SELECT 1 FROM offers WHERE id = ?", (offer_id,)).fetchone() is None:
-        raise HTTPException(422, "关联的 Offer 不存在")
+        raise HTTPException(422, detail={"code": "errors.offer_link_not_found"})
 
 
 def version_detail(db: sqlite3.Connection, sheet_id: int, version_id: int) -> dict:
@@ -236,9 +236,9 @@ def save_answer(
         "SELECT kind FROM es_questions WHERE id = ? AND sheet_id = ?", (question_id, sheet_id)
     ).fetchone()
     if question is None:
-        raise HTTPException(404, "设问不存在")
+        raise HTTPException(404, detail={"code": "errors.question_not_found"})
     if question["kind"] == "section":
-        raise HTTPException(422, "分区标题不需要回答")
+        raise HTTPException(422, detail={"code": "errors.section_no_answer"})
     now = now_iso()
     db.execute(
         "INSERT INTO es_answers (version_id, question_id, text, updated_at) VALUES (?, ?, ?, ?)"
@@ -277,7 +277,7 @@ def add_snapshot(db: sqlite3.Connection, version_id: int, note: str = "") -> dic
 def get_snapshot(db: sqlite3.Connection, version_id: int, snapshot_id: int) -> dict:
     row = db.execute("SELECT * FROM es_snapshots WHERE id = ? AND version_id = ?", (snapshot_id, version_id)).fetchone()
     if row is None:
-        raise HTTPException(404, "保存记录不存在")
+        raise HTTPException(404, detail={"code": "errors.snapshot_not_found"})
     return dict(row)
 
 
@@ -286,7 +286,7 @@ def create_snapshot(sheet_id: int, version_id: int, db: sqlite3.Connection = Dep
     get_version(db, sheet_id, version_id)
     snapshot = add_snapshot(db, version_id)
     if snapshot is None:
-        raise HTTPException(422, "内容自上次保存以来没有变化")
+        raise HTTPException(422, detail={"code": "errors.snapshot_unchanged"})
     db.commit()
     return snapshot
 
@@ -317,7 +317,7 @@ def restore_snapshot(sheet_id: int, version_id: int, snapshot_id: int, db: sqlit
     get_version(db, sheet_id, version_id)
     data = json.loads(get_snapshot(db, version_id, snapshot_id)["data"])
     if current_answers(db, version_id) != data:
-        add_snapshot(db, version_id, "恢复前自动备份")
+        add_snapshot(db, version_id, "events.snapshot_before_restore")  # note is a code, translated in messages/backend/events.js
     valid = {
         r["id"] for r in db.execute("SELECT id FROM es_questions WHERE sheet_id = ? AND kind != 'section'", (sheet_id,))
     }

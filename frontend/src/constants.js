@@ -1,4 +1,4 @@
-import { currentLocale, t } from './i18n'
+import { currentLocale, t, te } from './i18n'
 
 // Option labels are getters so they follow the active locale: `.label` reads the current translation.
 function option(group, key, extra = {}) {
@@ -83,6 +83,19 @@ export function formatSalary(o) {
   if (lo == null && hi == null) return '—'
   if (lo != null && hi != null) return lo === hi ? salaryAmount(lo) : `${salaryAmount(lo)}–${salaryAmount(hi)}`
   return lo != null ? `${salaryAmount(lo)}〜` : `〜${salaryAmount(hi)}`
+}
+
+/** Timeline title: backend events carry a code + params; old rows keep their stored Chinese title. */
+export function eventTitle(e) {
+  if (!e.title_code) return e.title
+  const key = `backend.${e.title_code}`
+  if (!te(key)) return e.title
+  const params = { ...(e.title_params ?? {}) }
+  // from / to / status hold status keys; show their labels
+  for (const k of ['from', 'to', 'status']) {
+    if (typeof params[k] === 'string' && STATUS_MAP[params[k]]) params[k] = STATUS_MAP[params[k]].label
+  }
+  return t(key, params)
 }
 
 export function formatDate(s) {

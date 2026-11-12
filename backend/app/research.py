@@ -69,6 +69,14 @@ EMPLOYMENT_GROUPS = [
     ]),
 ]
 
+# codes the frontend translates (meta): the Chinese labels above only appear inside the prompts
+GROUP_CODES = {
+    "薪资构成": "research.group_salary",
+    "工作时间与休假": "research.group_work_time",
+    "福利制度": "research.group_welfare",
+    "人员结构": "research.group_staff",
+}
+
 # numbers behind the money cards and the salary score; yen, monthly unless noted
 PAY_FIELDS = {
     "monthly_total": "月薪总额（含固定残業代）",
@@ -89,7 +97,11 @@ HOUSING_NUMBERS = {
     "allowance_amount": "新人单身可领取的住宅手当每月金额（日元数字或 null）",
     "company_housing_rent": "社宅/寮每月自付额（日元数字或 null）",
 }
-DISPATCH_TYPES = ["自社业务", "受托开发", "SES（客先常驻）", "人才派遣", "混合", "未知"]
+DISPATCH_TYPES = ["自社业务", "受托开发", "SES（客先常驻）", "人才派遣", "混合", "未知"]  # stored values, kept in Chinese
+DISPATCH_CODES = dict(zip(DISPATCH_TYPES, [
+    "research.dispatch_in_house", "research.dispatch_contracted", "research.dispatch_ses",
+    "research.dispatch_staffing", "research.dispatch_mixed", "research.dispatch_unknown",
+]))
 
 # MHLW 令和7年賃金構造基本統計調査 新規学卒者の所定内給与額 (男女計; excludes overtime pay and bonus)
 GRAD_BENCHMARK_SOURCE = "厚生労働省 令和7年賃金構造基本統計調査"
@@ -151,21 +163,38 @@ BASIC_FIELDS = [
     ("website", "官网"),
 ]
 
+# The report's user-facing text follows the request language (Accept-Language). Keys, enum values and the
+# Chinese dispatch labels are never translated: the code reads them back.
+RESULT_WORDS = {
+    "zh": {"not_found": "未找到", "unknown": "未知"},
+    "en": {"not_found": "Not found", "unknown": "Unknown"},
+    "ja": {"not_found": "見つからず", "unknown": "不明"},
+}
+OUTPUT_RULES = {
+    "zh": "全部用简体中文回答，只输出一个 JSON 对象，不要输出其它内容。",
+    "en": "Write every user-facing string in English (write 'Not found' and 'Unknown' where the rules above say 未找到 and 未知). Keep the JSON keys, the official company name in Japanese, and every enumerated value exactly as specified (dispatch.type uses the Chinese labels above). Output one JSON object only, nothing else.",
+    "ja": "利用者に表示される文字列はすべて日本語で書いてください（上の規則で「未找到」「未知」とある箇所は「見つからず」「不明」）。JSON のキー、正式な会社名、指定された列挙値（dispatch.type は上に示した中国語のラベル）はそのまま使ってください。JSON オブジェクトを 1 つだけ出力し、それ以外は出力しないでください。",
+}
+
 SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分析师，帮助求职者对发来 Offer 的公司做背景调查。
 要求：
 - 资料来源有三类：「募集要项」「企业消息」（企业本次直接给出的一手资料）和「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号）。
 - 就职信息、pay、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
 - 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
-- housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「未找到」，绝对不要凭印象或募集要项以外的推测填写。
-- 资料里没有的内容只陈述你有把握的事实；不确定就写「未知」（pay 里写 null），绝对不要编造数字、新闻或评价。
+- housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「{not_found}」，绝对不要凭印象或募集要项以外的推测填写。
+- 资料里没有的内容只陈述你有把握的事实；不确定就写「{unknown}」（pay 里写 null），绝对不要编造数字、新闻或评价。
 - 数字要具体、带单位与年份，例如「年 2 回（6 月、12 月），合计 4.5 个月分 [2]」「约 620 万日元（2024 年有价证券报告书）」；推算得出的写「（推算）」并给出算式。
 - dispatch：判断这家公司对新人的实际工作形态。人才派遣 = 以劳动者派遣为主业、新人被派往客户公司；SES = 客先常驻的准委任技术服务；受托开发 = 在自社承接客户项目；自社业务 = 自社产品/服务/制造/销售。持有派遣许可（派xx-xxxxxx）但主业不是派遣的不算派遣，要写清楚。依据要带 [n]。
 - 就职信息每一项都尽量写满细节（金额、次数、条件、期限），不要只写「有」。
 - 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。
 - metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），不知道就写 null，不要估算；口碑评分取各口碑网站的综合评分（5 分制）。
 - 评分为 0-10 的数字，严格按每个维度给出的评分标准打分；完全没有依据时 score 写 null（不计入总分），不要默认给 5；理由一句话，具体。
-- 全部用简体中文回答，只输出一个 JSON 对象，不要输出其它内容。"""
+- {output_rule}"""
 
+
+# page kinds the extractor picks from; the Chinese labels are the tags shown to the model
+PAGE_TYPES = {"official": "官网", "recruit": "新卒招聘", "midcareer": "中途招聘", "review": "口碑",
+              "news": "新闻", "database": "数据库", "other": "其他"}
 
 EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面是一个网页的正文摘录（{kind}）。
 只提取这个网页上明确写出的、关于「{company}」本身的事实；同集团其他公司、网页上其他公司的广告与推荐一律忽略。重点：
@@ -174,7 +203,7 @@ EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面
 工作时间、加班时长、年间休日、有休取得、离职率、平均勤续、平均年龄、员工数、营收与利润、事业内容与主要客户、
 是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金。
 每条事实一行，保留原文数字与关键日文用语，写明年份或年度；口碑内容行首写「口碑：」。
-只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "官网 / 新卒招聘 / 中途招聘 / 口碑 / 新闻 / 数据库 / 其他", "facts": ["…"]}}"""
+只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "official / recruit / midcareer / review / news / database / other 之一", "facts": ["…"]}}"""
 
 
 def _schema_text() -> str:
@@ -228,16 +257,16 @@ def list_models() -> list[str]:
     """Every model id the DeepSeek account can call (GET /models, OpenAI-compatible)."""
     key = api_key()
     if not key:
-        raise ResearchError("未配置 DeepSeek API Key：请先在「设置」页填写 Key，再获取模型列表")
+        raise ResearchError("research.no_api_key")
     req = urllib.request.Request(f"{BASE_URL}/models", headers={"Authorization": f"Bearer {key}"})
     try:
         with urllib.request.urlopen(req, timeout=30) as res:
             data = json.load(res)
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")[:300]
-        raise ResearchError(f"DeepSeek 返回 {e.code}：{detail}") from e
+        raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
     except (urllib.error.URLError, TimeoutError) as e:
-        raise ResearchError(f"无法连接 DeepSeek：{getattr(e, 'reason', e)}") from e
+        raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
     return sorted({m["id"] for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")})
 
 
@@ -261,7 +290,7 @@ def save_api_key(db: sqlite3.Connection, key: str) -> None:
 def key_status() -> dict:
     key = api_key()
     return {
-        "deepseek_key": f"{key[:5]}…{key[-4:]}" if key and len(key) > 12 else ("已设置" if key else ""),
+        "deepseek_key": f"{key[:5]}…{key[-4:]}" if key and len(key) > 12 else ("••••••••" if key else ""),
         "deepseek_key_from_env": bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()),
     }
 
@@ -373,11 +402,12 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     pay["company_housing_rent"] = housing_info.get("company_housing_rent")
     report["pay"] = pay
     if posting_pay:
-        report["pay_source"] = f"募集要项「{posting_pay['posting']}」{posting_pay['school_type']}一档"
+        report["pay_source_code"] = "research.pay_source_posting"
+        report["pay_source_params"] = {"posting": posting_pay["posting"], "school_type": posting_pay["school_type"]}
     elif pay["base_salary"] is not None or pay["monthly_total"] is not None:
-        report["pay_source"] = "网络资料（DeepSeek 整理）"
+        report["pay_source_code"], report["pay_source_params"] = "research.pay_source_web", {}
     else:
-        report["pay_source"] = "未找到薪资数据"
+        report["pay_source_code"], report["pay_source_params"] = "research.pay_source_none", {}
 
     base = pay["base_salary"]
     if not base:
@@ -393,7 +423,8 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     ratio = package / bench_package
     score = max(0, min(10, round(SALARY_BASELINE + (ratio - 1) * SALARY_SCORE_SLOPE, 1)))
     report["salary_analysis"] = {
-        "benchmark_label": bench_label,
+        "benchmark_label": bench_label,  # stored label, kept in Chinese
+        "benchmark_code": "research.benchmark_bachelor" if bench_label == "大学卒" else "research.benchmark_master",
         "benchmark": bench,
         "benchmark_source": GRAD_BENCHMARK_SOURCE,
         "regular": regular,
@@ -405,16 +436,19 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
         "package_ratio": ratio,
         "estimated_annual": (pay["monthly_total"] or regular) * 12 + base * bonus,
     }
-    reason = (
-        f"基本给+手当 {regular / 1e4:.1f}万，比{bench_label}初任给平均 {bench / 1e4:.1f}万 {regular / bench - 1:+.0%}"
-        f"（不计固定残業代）；赏与按 {bonus:g} 个月{'（未知，按一般水平假设）' if not bonus_known else ''}"
-        f"{f'；住宅补贴 {housing / 1e4:.1f}万/月' if housing else ''}；"
-        f"综合年收为新卒基准的 {ratio:.0%}"
-    )
+    reason_parts = [
+        {"code": "research.salary_regular", "params": {
+            "regular_yen": f"{regular:,.0f}", "benchmark_yen": f"{bench:,.0f}", "diff": f"{regular / bench - 1:+.0%}"}},
+        {"code": "research.salary_bonus_unknown" if not bonus_known else "research.salary_bonus",
+         "params": {"bonus": f"{bonus:g}"}},
+    ]
+    if housing:
+        reason_parts.append({"code": "research.salary_housing", "params": {"housing_yen": f"{housing:,.0f}"}})
+    reason_parts.append({"code": "research.salary_ratio", "params": {"ratio": f"{ratio:.0%}"}})
     report.setdefault("scores", {})
     if not isinstance(report["scores"], dict):
         report["scores"] = {}
-    report["scores"]["salary"] = {"score": score, "reason": reason, "basis": "data"}
+    report["scores"]["salary"] = {"score": score, "reason": "", "reason_parts": reason_parts, "basis": "data"}
     return report
 
 
@@ -449,24 +483,31 @@ def apply_metrics(report: dict, posting_metrics: dict) -> dict:
     if not isinstance(report.get("scores"), dict):
         report["scores"] = {}
 
-    by_dim: dict[str, list[tuple[str, float]]] = {}
-    for key, (label, unit, dim, anchors) in METRICS.items():
+    by_dim: dict[str, list[tuple[dict, float]]] = {}
+    for key, (_label, _unit, dim, anchors) in METRICS.items():
         value = metrics[key]
         if value is None or (key in METRIC_PREFERRED and metrics[METRIC_PREFERRED[key]] is not None):
             continue
         sub = _interp(value, anchors)
-        by_dim.setdefault(dim, []).append((f"{label} {value:g}{unit} → {sub:.1f}", sub))
+        part = {"code": f"research.score_{key}", "params": {"value": f"{value:g}", "score": f"{sub:.1f}"}}
+        by_dim.setdefault(dim, []).append((part, sub))
     for dim, parts in by_dim.items():
         report["scores"][dim] = {
             "score": round(sum(s for _, s in parts) / len(parts), 1),
-            "reason": " · ".join(text for text, _ in parts),
+            "reason": "",
+            "reason_parts": [p for p, _ in parts],
             "basis": "data",
         }
     return report
 
 
 class ResearchError(Exception):
-    pass
+    """code = a research.* code the frontend translates; params = its values."""
+
+    def __init__(self, code: str, **params):
+        super().__init__(code)
+        self.code = code
+        self.params = params
 
 
 def _offer_context(offer: dict) -> str:
@@ -498,7 +539,7 @@ def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature:
     """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out."""
     key = api_key()
     if not key:
-        raise ResearchError("未配置 DeepSeek API Key：请在「设置」页填写，或设置环境变量 DEEPSEEK_API_KEY")
+        raise ResearchError("research.no_api_key")
     body = {"model": model, "messages": messages, "max_tokens": max_tokens}
     if model == "deepseek-reasoner":
         body["max_tokens"] = max(max_tokens, 16384)  # reasoning tokens count toward max_tokens
@@ -515,13 +556,22 @@ def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature:
             data = json.load(res)
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace")[:300]
-        raise ResearchError(f"DeepSeek 返回 {e.code}：{detail}") from e
+        raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
     except (urllib.error.URLError, TimeoutError) as e:
-        raise ResearchError(f"无法连接 DeepSeek：{getattr(e, 'reason', e)}") from e
+        raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
     try:
         return _parse_json(data["choices"][0]["message"]["content"])
     except (KeyError, IndexError, json.JSONDecodeError) as e:
-        raise ResearchError("DeepSeek 返回的内容不是有效的 JSON，请重试") from e
+        raise ResearchError("research.deepseek_bad_json") from e
+
+
+def _page_key(out: dict, page: dict) -> str:
+    """Page kind as a key (official / recruit / ...); the model may answer with the Chinese label."""
+    if page["official"]:
+        return "official"
+    raw = str(out.get("page_type") or "").strip().lower() if isinstance(out, dict) else ""
+    key = next((k for k, label in PAGE_TYPES.items() if raw in (k, label)), "other")
+    return "other" if key == "official" else key
 
 
 def extract_page(company: str, page: dict, model: str) -> dict:
@@ -533,12 +583,12 @@ def extract_page(company: str, page: dict, model: str) -> dict:
             {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
         ], model, max_tokens=3000, temperature=0.1)
     except ResearchError as e:
-        if "API Key" in str(e):
+        if e.code == "research.no_api_key":
             raise
         return {"same_company": False, "page_type": "", "facts": []}
     facts = [str(f).strip() for f in out.get("facts") or [] if str(f).strip()] if isinstance(out, dict) else []
     same = bool(out.get("same_company", True)) or page["official"]
-    return {"same_company": same, "page_type": str(out.get("page_type") or ""), "facts": facts if same else []}
+    return {"same_company": same, "page_type": _page_key(out, page), "facts": facts if same else []}
 
 
 def _web_text(pages: list[dict]) -> str:
@@ -546,7 +596,7 @@ def _web_text(pages: list[dict]) -> str:
     for p in pages:
         if not p["facts"]:
             continue
-        tag = "官网" if p["official"] else p["page_type"] or "网页"
+        tag = "官网" if p["official"] else PAGE_TYPES.get(p["page_type"], "网页")
         lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
         lines += [f"- {f}" for f in p["facts"]]
         if p["dispatch_licenses"]:
@@ -554,15 +604,19 @@ def _web_text(pages: list[dict]) -> str:
     return "\n".join(lines) if len(lines) > 1 else "【网络资料】没有找到这家公司的相关网页。"
 
 
-def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "") -> dict:
+def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", lang: str = "zh") -> dict:
+    words = RESULT_WORDS.get(lang, RESULT_WORDS["zh"])
+    system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"],
+                                  output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]))
     return _chat([
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text()]))},
     ], model)
 
 
 CITE = re.compile(r"\[(\d+)\]")
-HOUSING_MISSING = "各网站未找到相关信息"
+# a housing answer that only says 'not found' / 'unknown' in any output language; it is stored as null
+NOT_FOUND_ONLY = re.compile(r"(未找到|未知|不明|not found|unknown|見つからず)\W*(\[\d+\])*", re.I)
 
 
 def apply_housing(report: dict, cited_ok: set[int]) -> dict:
@@ -573,7 +627,7 @@ def apply_housing(report: dict, cited_ok: set[int]) -> dict:
         text = str(raw.get(key) or "").strip()
         refs = {int(n) for n in CITE.findall(text)} & cited_ok
         cited[key] = bool(refs)
-        housing[key] = text if refs and not re.fullmatch(r"(未找到|未知|不明)\W*(\[\d+\])*", text) else HOUSING_MISSING
+        housing[key] = text if refs and not NOT_FOUND_ONLY.fullmatch(text) else None  # None = nothing found (frontend shows research.housing_missing)
     housing["allowance_amount"] = _num(raw.get("allowance_amount")) if cited["housing_allowance"] else None
     housing["company_housing_rent"] = _num(raw.get("company_housing_rent")) if cited["company_housing"] else None
     report["housing"] = housing
@@ -620,6 +674,8 @@ def score_report(report: dict) -> dict:
             continue  # null = no basis; the dimension is left out of the total
         basis = "data" if item.get("basis") == "data" else "model"
         scores[key] = {"score": value, "reason": str(item.get("reason") or ""), "basis": basis}
+        if basis == "data" and isinstance(item.get("reason_parts"), list):  # computed reasons: codes, see apply_salary
+            scores[key]["reason_parts"] = item["reason_parts"]
     report["scores"] = scores
     weight_sum = sum(WEIGHTS[k] for k in scores)
     total = round(sum(s["score"] * WEIGHTS[k] for k, s in scores.items()) * 10 / weight_sum) if "salary" in scores else None
@@ -650,34 +706,35 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
     return {"company": row["company"], "model": row["model"], "created_at": row["created_at"], **json.loads(row["report"])}
 
 
-def research_offer(db: sqlite3.Connection, offer: dict, progress=None) -> dict:
+def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str = "zh") -> dict:
     say = progress or (lambda *_: None)
     if not api_key():
-        raise ResearchError("未配置 DeepSeek API Key：请在「设置」页填写，或设置环境变量 DEEPSEEK_API_KEY")
+        raise ResearchError("research.no_api_key")
     try:
         pages = gather(offer["company"], say)
     except SearchUnavailable as e:
         raise ResearchError(str(e)) from e
     if not pages:
         # no web material at all: a report built on nothing would look like a real assessment, so don't save it
-        raise ResearchError("没有抓取到任何相关网页（搜索引擎可能拦截了请求），未保存背调结果，请几分钟后重试")
+        raise ResearchError("research.no_pages")
 
     # one model for the whole run, so every stage of a report comes from the same model
     model = get_settings(db)["deepseek_model"]
-    say("提取网页信息", 0, len(pages))
+    say("research.stage_extract", 0, len(pages))
     with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
         for i, (page, got) in enumerate(zip(pages, pool.map(lambda p: extract_page(offer["company"], p, model), pages)), 1):
             page.update(got)
-            say("提取网页信息", i, len(pages))
+            say("research.stage_extract", i, len(pages))
 
-    say("汇总分析", 0, 1)
+    say("research.stage_summarize", 0, 1)
     postings = _postings(db, offer["id"])
     degree = get_settings(db)["degree"]
-    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages))
+    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang)
     used = {p["n"] for p in pages if p["facts"]}
     report["sources"] = [
         {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
-         "page_type": p["page_type"], "facts": len(p["facts"]), "used": p["n"] in used}
+         "page_type": "research.page_type_official" if p["official"] else f"research.page_type_{p['page_type'] or 'other'}",
+         "facts": len(p["facts"]), "used": p["n"] in used}
         for p in pages
     ]
     report["official_site"] = next((p["url"] for p in pages if p["official"]), None)
@@ -695,12 +752,15 @@ def meta() -> dict:
     return {
         "configured": api_key() is not None,
         "model": model_name(),
-        "dimensions": [{"key": k, "label": label, "weight": w} for k, label, w, _ in DIMENSIONS],
+        "dimensions": [{"key": k, "code": f"research.dim_{k}", "weight": w} for k, _, w, _ in DIMENSIONS],
         "employment_groups": [
-            {"label": g, "fields": [{"key": k, "label": label} for k, label, _ in fields]} for g, fields in EMPLOYMENT_GROUPS
+            {"code": GROUP_CODES[g], "fields": [{"key": k, "code": f"research.emp_{k}"} for k, _, _ in fields]}
+            for g, fields in EMPLOYMENT_GROUPS
         ],
-        "basic_fields": [{"key": k, "label": label} for k, label in BASIC_FIELDS],
-        "housing_fields": [{"key": k, "label": label} for k, label, _ in HOUSING_FIELDS],
+        "basic_fields": [{"key": k, "code": f"research.basic_{k}"} for k, _ in BASIC_FIELDS],
+        "housing_fields": [{"key": k, "code": f"research.housing_{k}"} for k, _, _ in HOUSING_FIELDS],
+        "metrics": [{"key": k, "code": f"research.metric_{k}", "dimension": dim} for k, (_, _, dim, _) in METRICS.items()],
+        "dispatch_types": [{"value": t, "code": DISPATCH_CODES[t]} for t in DISPATCH_TYPES],
     }
 
 
@@ -713,29 +773,30 @@ class ResearchJobs:
 
     def snapshot(self, offer_id: int) -> dict:
         with self._lock:
-            return dict(self._jobs.get(offer_id) or {"running": False})
+            return dict(self._jobs.get(offer_id) or {"running": False, "code": "", "params": {}})
 
     def _set(self, offer_id: int, **kw):
         with self._lock:
             self._jobs[offer_id].update(kw)
 
-    def start(self, offer: dict) -> bool:
+    def start(self, offer: dict, lang: str = "zh") -> bool:
         with self._lock:
             if (self._jobs.get(offer["id"]) or {}).get("running"):
                 return False
-            self._jobs[offer["id"]] = {"running": True, "stage": "准备中", "done": 0, "total": 0,
+            self._jobs[offer["id"]] = {"running": True, "code": "research.stage_prepare", "params": {}, "done": 0, "total": 0,
                                        "error": None, "started_at": now_iso(), "finished_at": None}
-        threading.Thread(target=self._run, args=(offer,), daemon=True).start()
+        threading.Thread(target=self._run, args=(offer, lang), daemon=True).start()
         return True
 
-    def _run(self, offer: dict):
+    def _run(self, offer: dict, lang: str):
         db = connect()
         try:
-            research_offer(db, offer, lambda stage, done, total: self._set(offer["id"], stage=stage, done=done, total=total))
+            research_offer(db, offer,
+                           lambda code, done, total: self._set(offer["id"], code=code, done=done, total=total), lang)
         except ResearchError as e:
-            self._set(offer["id"], error=str(e))
+            self._set(offer["id"], error={"code": e.code, "params": e.params})
         except Exception as e:  # keep the job state consistent on unexpected failures
-            self._set(offer["id"], error=f"背调失败：{e}")
+            self._set(offer["id"], error={"code": "research.failed", "params": {"detail": str(e)}})
         finally:
             db.close()
             self._set(offer["id"], running=False, finished_at=now_iso())
@@ -750,7 +811,8 @@ class BatchResearch:
     def __init__(self):
         self._lock = threading.Lock()
         self._cancel = threading.Event()
-        self._state = {"running": False, "total": 0, "done": 0, "current": "", "errors": [], "finished_at": None}
+        self._state = {"running": False, "total": 0, "done": 0, "current": "", "code": "", "params": {},
+                       "errors": [], "finished_at": None}
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -760,19 +822,20 @@ class BatchResearch:
         with self._lock:
             self._state.update(kw)
 
-    def start(self, refresh: bool = False) -> bool:
+    def start(self, refresh: bool = False, lang: str = "zh") -> bool:
         with self._lock:
             if self._state["running"]:
                 return False
-            self._state = {"running": True, "total": 0, "done": 0, "current": "", "errors": [], "finished_at": None}
+            self._state = {"running": True, "total": 0, "done": 0, "current": "", "code": "", "params": {},
+                           "errors": [], "finished_at": None}
         self._cancel.clear()
-        threading.Thread(target=self._run, args=(refresh,), daemon=True).start()
+        threading.Thread(target=self._run, args=(refresh, lang), daemon=True).start()
         return True
 
     def cancel(self):
         self._cancel.set()
 
-    def _run(self, refresh: bool):
+    def _run(self, refresh: bool, lang: str):
         db = connect()
         try:
             marks = ",".join("?" * len(ACTIVE_STATUSES))
@@ -787,21 +850,23 @@ class BatchResearch:
             for i, offer in enumerate(targets):
                 if self._cancel.is_set():
                     break
-                self._update(current=offer["company"], stage="")
+                self._update(current=offer["company"], code="", params={})
                 try:
-                    research_offer(db, offer, lambda stage, done, total: self._update(stage=f"{stage} {done}/{total}"))
+                    research_offer(db, offer,
+                                   lambda code, done, total: self._update(code=code, params={"done": done, "total": total}),
+                                   lang)
                 except ResearchError as e:
                     with self._lock:
-                        self._state["errors"].append(f"{offer['company']}：{e}")
-                    if "API Key" in str(e):
+                        self._state["errors"].append({"company": offer["company"], "code": e.code, "params": e.params})
+                    if e.code == "research.no_api_key":
                         break
                 self._update(done=i + 1)
         except Exception as e:  # keep the job state consistent on unexpected failures
             with self._lock:
-                self._state["errors"].append(f"批量背调中断：{e}")
+                self._state["errors"].append({"company": "", "code": "research.batch_interrupted", "params": {"detail": str(e)}})
         finally:
             db.close()
-            self._update(running=False, current="", finished_at=now_iso())
+            self._update(running=False, current="", code="", params={}, finished_at=now_iso())
 
 
 batch_research = BatchResearch()

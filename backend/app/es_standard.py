@@ -23,6 +23,7 @@ def _school(group: str, name: str, field: str | None, end: str = "卒業年月")
 
 
 OVERSEAS = "日本以外の海外居住経験（複数ある場合は最も長いもの）"
+RESEARCH = "研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"
 
 STANDARD_QUESTIONS: list[dict] = [
     _section("基本情報"),
@@ -46,8 +47,10 @@ STANDARD_QUESTIONS: list[dict] = [
     _text("日本語のレベル"),
     _area("日本語以外に使用できる言語とレベル（母国語・ビジネス・日常会話・初級のいずれか）"),
     _section("自己PR・志望動機"),
-    _area("自己PR（冒頭にタイトルを付ける）"),
-    _area("研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"),
+    _text("タイトル", "自己PR"),
+    {"kind": "textarea", "group": "自己PR", "question": "本文", "options": []},
+    _text("タイトル", RESEARCH),
+    {"kind": "textarea", "group": RESEARCH, "question": "概要", "options": []},
     _area("志望動機および入社後に取り組みたいこと"),
     _area("使用できるプログラミング言語、使用期間、レベル"),
     _area("取得資格、受賞歴"),
@@ -58,6 +61,8 @@ STANDARD_QUESTIONS: list[dict] = [
 # These were reworded (例 hints and the 学歴 title lost their extra text). Their keys stay as they were, so sheets that already hold the rows
 # (and the answers in them) keep matching; the wording itself is reset to the text above.
 _OLD_KEYS = {
+    f"{RESEARCH}/概要": f"/{RESEARCH}",  # the old single box becomes the summary, keeping its answers
+    "自己PR/本文": "/自己PR（冒頭にタイトルを付ける）",  # the old single box becomes the body, keeping its answers
     "§/学歴": "§/学歴（小学校〜博士）",
     "/生年月日": "/生年月日（例：2000/03/29）",
     f"{OVERSEAS}/期間": f"{OVERSEAS}/期間（例：2003年1月～2023年6月）",

@@ -8,7 +8,7 @@ function pick(n) {
 </script>
 
 <template>
-  <span class="stars" :class="{ editable }" :title="`意向度 ${modelValue}/5`">
+  <span class="stars" :class="{ editable }" :title="$t('offerCards.stars.rating', { n: modelValue })">
     <span v-for="n in 5" :key="n" :class="{ off: n > modelValue }" @click="pick(n)">★</span>
   </span>
 </template>

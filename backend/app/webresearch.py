@@ -220,12 +220,12 @@ def search_all(queries: list[str], progress=None) -> list[list[tuple[str, str]]]
                     answered[i_engine] += 1
                     out[i] += results
                 done[0] += 1
-                say("搜索中", done[0], len(queries) * len(ENGINES))
+                say("research.stage_search", done[0], len(queries) * len(ENGINES))
 
     with ThreadPoolExecutor(len(ENGINES)) as pool:
         list(pool.map(run, range(len(ENGINES))))
     if not any(answered):
-        raise SearchUnavailable("搜索引擎暂时限流或无法访问（DuckDuckGo / Yahoo! JAPAN），请几分钟后重试")
+        raise SearchUnavailable("research.search_unavailable")
     return out
 
 
@@ -352,7 +352,7 @@ def crawl_official(site: str, seeds: list[str], progress=None) -> list[dict]:
                 if len(text) > 200 and text[:2000] not in texts:
                     texts.add(text[:2000])
                     pages.append({"url": final, "title": title, "text": text})
-                    say("抓取官网", len(pages), MAX_OFFICIAL_PAGES)
+                    say("research.stage_crawl_site", len(pages), MAX_OFFICIAL_PAGES)
                 for href, anchor in parser.links:
                     link = urllib.parse.urljoin(final, href).split("#")[0]
                     if (link.startswith("http") and _site(_host(link)) == site and link not in seen
@@ -391,7 +391,7 @@ def gather(company: str, progress=None) -> list[dict]:
     core = core_name(company)
     say = progress or (lambda *_: None)
 
-    say("搜索中", 0, len(QUERIES) * len(ENGINES))
+    say("research.stage_search", 0, len(QUERIES) * len(ENGINES))
     results = search_all([q.format(c=company) for _, q in QUERIES], progress)
     batches = [(topic, r) for (topic, _), r in zip(QUERIES, results)]
     found: dict[str, dict] = {}
@@ -444,7 +444,7 @@ def gather(company: str, progress=None) -> list[dict]:
 
     pages, seen = [], set()
     if official:
-        say("抓取官网", 0, MAX_OFFICIAL_PAGES)
+        say("research.stage_crawl_site", 0, MAX_OFFICIAL_PAGES)
         seeds = list(dict.fromkeys(u.split("#")[0] for _, u, _ in raw if _site(_host(u)) == official))
         for page in crawl_official(official, seeds, progress):
             seen.add(page["url"])
@@ -455,10 +455,10 @@ def gather(company: str, progress=None) -> list[dict]:
             })
     n_official = len(pages)
 
-    say("抓取网页", 0, len(chosen))
+    say("research.stage_fetch_pages", 0, len(chosen))
     with ThreadPoolExecutor(8) as pool:
         for i, page in enumerate(pool.map(fetch, chosen), 1):
-            say("抓取网页", i, len(chosen))
+            say("research.stage_fetch_pages", i, len(chosen))
             if page and page["url"] not in seen and len(pages) < n_official + MAX_PAGES:
                 seen.add(page["url"])
                 pages.append(page)

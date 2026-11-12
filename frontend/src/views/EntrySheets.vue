@@ -1,11 +1,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { ES_STATUS_MAP, formatDate, localNow } from '../constants'
 
 const router = useRouter()
+const { t } = useI18n()
 const sheets = ref([])
 const loading = ref(true)
 const creating = ref(false)
@@ -15,7 +17,7 @@ async function createSheet() {
   creating.value = true
   try {
     const sheet = await api.createEntrySheet({ title: `ES ${localNow().slice(0, 10)}`, questions: [] })
-    await api.createEsVersion(sheet.id, { name: '基础版' })
+    await api.createEsVersion(sheet.id, { name: t('entrySheets.defaultVersion') })
     router.push(`/entry-sheets/${sheet.id}`)
   } catch (e) {
     toast(e.message, 'err')
@@ -27,7 +29,7 @@ onMounted(async () => {
   try {
     sheets.value = await api.listEntrySheets()
   } catch (e) {
-    toast('加载失败：' + e.message, 'err')
+    toast(t('entrySheets.loadFailed', { message: e.message }), 'err')
   } finally {
     loading.value = false
   }
@@ -38,22 +40,22 @@ onMounted(async () => {
   <div class="page">
     <div class="page-head">
       <div>
-        <h1>エントリーシート</h1>
-        <p>设问共用，按公司建立版本；内容自动保存，「保存全部修改」留下带时间的记录</p>
+        <h1>{{ $t('entrySheets.title') }}</h1>
+        <p>{{ $t('entrySheets.subtitle') }}</p>
       </div>
       <button class="btn primary" type="button" :disabled="creating" @click="createSheet">
-        {{ creating ? '创建中…' : '＋ 新建 ES' }}
+        {{ creating ? $t('entrySheets.creating') : $t('entrySheets.newSheet') }}
       </button>
     </div>
 
-    <div v-if="loading" class="empty">加载中…</div>
-    <div v-else-if="!sheets.length" class="card empty">还没有 ES。点击右上角「新建 ES」，所有需要填写的内容会直接展开。</div>
+    <div v-if="loading" class="empty">{{ $t('common.loading') }}</div>
+    <div v-else-if="!sheets.length" class="card empty">{{ $t('entrySheets.empty') }}</div>
 
     <div v-else class="grid">
       <div v-for="s in sheets" :key="s.id" class="card item">
         <RouterLink :to="`/entry-sheets/${s.id}`" class="item-title">
           <strong>{{ s.title }}</strong>
-          <span class="muted">设问 {{ s.question_count }} 条 · 更新 {{ formatDate(s.updated_at) }}</span>
+          <span class="muted">{{ $t('entrySheets.questionMeta', { count: s.question_count, date: formatDate(s.updated_at) }) }}</span>
         </RouterLink>
         <ul class="versions">
           <li v-for="v in s.versions" :key="v.id">
@@ -64,7 +66,7 @@ onMounted(async () => {
               <span v-if="v.deadline" class="muted num vd">{{ formatDate(v.deadline) }}</span>
             </RouterLink>
           </li>
-          <li v-if="!s.versions.length" class="muted small">还没有版本</li>
+          <li v-if="!s.versions.length" class="muted small">{{ $t('entrySheets.noVersions') }}</li>
         </ul>
       </div>
     </div>

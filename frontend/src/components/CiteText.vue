@@ -23,7 +23,7 @@ const parts = computed(() =>
 <template>
   <span><template v-for="(p, i) in parts" :key="i"><a
     v-if="p.src" :href="p.src.url" target="_blank" rel="noopener" class="cite" :class="{ official: p.src.official }"
-    :title="`${p.src.official ? '官网 · ' : ''}${p.src.title}`"
+    :title="p.src.official ? $t('offerCards.cite.official', { title: p.src.title }) : p.src.title"
   >{{ p.n }}</a><template v-else>{{ p.text }}</template></template></span>
 </template>
 

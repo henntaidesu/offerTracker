@@ -174,6 +174,12 @@ ES_QUESTION_MIGRATIONS = [
     ("std", "TEXT NOT NULL DEFAULT ''"),
 ]
 
+# events columns added later: system events store a code (events.*) + params instead of Chinese text
+EVENT_MIGRATIONS = [
+    ("title_code", "TEXT"),
+    ("title_params", "TEXT"),  # JSON object, or NULL
+]
+
 
 def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -184,6 +190,23 @@ def add_event(db: sqlite3.Connection, offer_id: int, type_: str, title: str, hap
         "INSERT INTO events (offer_id, type, title, happened_at, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
         (offer_id, type_, title, happened_at, note, now_iso()),
     )
+
+
+def add_coded_event(db: sqlite3.Connection, offer_id: int, type_: str, code: str, happened_at: str, params: dict | None = None) -> None:
+    """System event: the title is a code (events.* / sync.*) translated by the frontend; title keeps the code so it is never empty."""
+    db.execute(
+        "INSERT INTO events (offer_id, type, title, title_code, title_params, happened_at, note, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, '', ?)",
+        (offer_id, type_, code, code, json.dumps(params, ensure_ascii=False) if params is not None else None,
+         happened_at, now_iso()),
+    )
+
+
+def event_dict(row) -> dict:
+    """An events row as the API returns it: title_params decoded to an object (or null)."""
+    out = dict(row)
+    out["title_params"] = json.loads(out["title_params"]) if out.get("title_params") else None
+    return out
 
 
 DEFAULT_SETTINGS = {
@@ -275,6 +298,10 @@ def init_db() -> None:
         for name, definition in ES_QUESTION_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE es_questions ADD COLUMN {name} {definition}")
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
+        for name, definition in EVENT_MIGRATIONS:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
             "WHERE external_id IS NOT NULL"

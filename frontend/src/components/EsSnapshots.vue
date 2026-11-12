@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
@@ -12,6 +13,13 @@ const props = defineProps({
   questions: { type: Array, required: true },
 })
 const emit = defineEmits(['restored', 'deleted'])
+const { t, te } = useI18n()
+
+// a snapshot note is either the user's text or a backend code (events.snapshot_before_restore)
+function noteText(note) {
+  const key = `backend.${note}`
+  return te(key) ? t(key) : note
+}
 
 const list = ref(null)
 const open = ref(null) // snapshot id whose content is shown
@@ -44,11 +52,11 @@ const rows = (s) =>
     .map((q) => ({ id: q.id, label: (q.group ? `${q.group} / ` : '') + q.question, text: contents.value[s.id][q.id] }))
 
 async function restore(s) {
-  const message = `将「${props.version.name}」恢复为 ${formatFullTime(s.created_at)} 的内容？\n当前内容会先自动备份成一条保存记录。`
-  if (!(await confirmDialog(message, { title: '恢复到这条记录', okText: '恢复' }))) return
+  const message = t('esSnapshots.restoreMessage', { name: props.version.name, time: formatFullTime(s.created_at) })
+  if (!(await confirmDialog(message, { title: t('esSnapshots.restoreTitle'), okText: t('esSnapshots.restoreOk') }))) return
   try {
     emit('restored', await api.restoreEsSnapshot(props.sheetId, props.version.id, s.id))
-    toast('已恢复')
+    toast(t('esSnapshots.restored'))
     await load()
   } catch (e) {
     toast(e.message, 'err')
@@ -56,7 +64,7 @@ async function restore(s) {
 }
 
 async function remove(s) {
-  if (!(await confirmDialog(`删除 ${formatFullTime(s.created_at)} 的保存记录？`, { title: '删除保存记录', okText: '删除', danger: true }))) return
+  if (!(await confirmDialog(t('esSnapshots.removeMessage', { time: formatFullTime(s.created_at) }), { title: t('esSnapshots.removeTitle'), okText: t('common.delete'), danger: true }))) return
   try {
     await api.deleteEsSnapshot(props.sheetId, props.version.id, s.id)
     list.value = list.value.filter((x) => x.id !== s.id)
@@ -69,23 +77,23 @@ async function remove(s) {
 
 <template>
   <section class="card">
-    <div class="card-head"><h2>保存记录 · {{ version.name }}</h2></div>
+    <div class="card-head"><h2>{{ $t('esSnapshots.title', { name: version.name }) }}</h2></div>
     <div class="card-body">
       <p class="muted small hint">
-        内容会自动保存。点左侧「保存全部修改」会把当前所有回答存成一条带时间的记录，之后可以回来查看或恢复。
+        {{ $t('esSnapshots.hint') }}
       </p>
-      <div v-if="list === null" class="empty">加载中…</div>
-      <div v-else-if="!list.length" class="empty">还没有保存记录。</div>
+      <div v-if="list === null" class="empty">{{ $t('common.loading') }}</div>
+      <div v-else-if="!list.length" class="empty">{{ $t('esSnapshots.empty') }}</div>
       <ul v-else class="snaps">
         <li v-for="s in list" :key="s.id">
           <div class="row">
             <span class="num time">{{ formatFullTime(s.created_at) }}</span>
-            <span v-if="s.note" class="tag">{{ s.note }}</span>
-            <span class="muted small">已填 {{ s.filled }} 项</span>
+            <span v-if="s.note" class="tag">{{ noteText(s.note) }}</span>
+            <span class="muted small">{{ $t('esSnapshots.filled', { count: s.filled }) }}</span>
             <span class="spacer" />
-            <button class="btn ghost sm" type="button" @click="toggle(s)">{{ open === s.id ? '收起' : '查看' }}</button>
-            <button class="btn sm" type="button" @click="restore(s)">恢复</button>
-            <button class="btn ghost sm danger-text" type="button" @click="remove(s)">删除</button>
+            <button class="btn ghost sm" type="button" @click="toggle(s)">{{ open === s.id ? $t('esSnapshots.collapse') : $t('esSnapshots.view') }}</button>
+            <button class="btn sm" type="button" @click="restore(s)">{{ $t('esSnapshots.restoreOk') }}</button>
+            <button class="btn ghost sm danger-text" type="button" @click="remove(s)">{{ $t('common.delete') }}</button>
           </div>
           <dl v-if="open === s.id" class="content">
             <template v-for="r in rows(s)" :key="r.id">

@@ -12,12 +12,12 @@ const visible = computed(() => [...props.messages].reverse().slice(0, shown.valu
 
 <template>
   <div class="card">
-    <div class="card-head"><h2>消息</h2><span class="muted num">{{ messages.length }}</span></div>
+    <div class="card-head"><h2>{{ $t('offerCards.messages.title') }}</h2><span class="muted num">{{ messages.length }}</span></div>
     <div class="card-body">
       <ul class="thread">
         <li v-for="m in visible" :key="m.id" :class="m.direction">
           <div class="head">
-            <span class="who">{{ m.sender || (m.direction === 'out' ? '我' : '企业') }}</span>
+            <span class="who">{{ m.sender || (m.direction === 'out' ? $t('offerCards.messages.me') : $t('offerCards.messages.company')) }}</span>
             <span v-if="m.category" class="tag">{{ m.category }}</span>
             <span class="num muted when">{{ formatDateTime(m.sent_at) }}</span>
           </div>
@@ -25,7 +25,7 @@ const visible = computed(() => [...props.messages].reverse().slice(0, shown.valu
         </li>
       </ul>
       <button v-if="shown < messages.length" class="btn ghost sm more" @click="shown += PAGE">
-        显示更早的消息（还有 {{ messages.length - shown }} 条）
+        {{ $t('offerCards.messages.more', { n: messages.length - shown }) }}
       </button>
     </div>
   </div>

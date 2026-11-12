@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
@@ -8,19 +9,14 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor } from '../constants'
+import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
+const { t, te } = useI18n()
 
-const SORT_OPTIONS = [
-  { key: 'received', label: '收到日期' },
-  { key: 'updated', label: '最近更新' },
-  { key: 'deadline', label: '截止日期' },
-  { key: 'salary', label: '月收' },
-  { key: 'rating', label: '意向度' },
-  { key: 'research', label: '背调评分' },
-]
+const SORT_KEYS = ['received', 'updated', 'deadline', 'salary', 'rating', 'research']
+const sortOptions = computed(() => SORT_KEYS.map((key) => ({ key, label: t(`offers.sort.${key}`) })))
 
 // declined / closed offers are hidden unless the status filter is "all" or explicitly one of them
 const HIDDEN_BY_DEFAULT = ['declined', 'closed']
@@ -46,6 +42,9 @@ function setView(v) {
   try { localStorage.setItem('offers.view', v) } catch {}
 }
 
+// 其他 is the stored value for "other" sources; show it translated
+const sourceLabel = (s) => (s === '其他' ? t('common.other') : s)
+
 const statusOptions = computed(() => {
   const opts = STATUSES.map((s) => ({ value: s.key, label: s.label }))
   const cur = filters.value.status
@@ -63,7 +62,7 @@ async function load() {
     else if (!params.status || view.value === 'board') params.status = DEFAULT_STATUSES
     offers.value = await api.listOffers(params)
   } catch (e) {
-    toast('加载失败：' + e.message, 'err')
+    toast(t('offers.loadFailed', { msg: e.message }), 'err')
   } finally {
     loading.value = false
   }
@@ -86,13 +85,13 @@ function resetFilters() {
 
 async function changeStatus(offer, status) {
   if (offer.status === status) return
-  const message = `${offer.company}：推进到「${STATUS_MAP[status].label}」？推进后不能退回。`
-  if (!(await confirmDialog(message, { title: '推进状态', okText: '推进' }))) return
+  const message = t('offers.confirmAdvance', { company: offer.company, status: STATUS_MAP[status].label })
+  if (!(await confirmDialog(message, { title: t('offers.advanceTitle'), okText: t('offers.advance') }))) return
   const prev = offer.status
   offer.status = status
   try {
     await api.updateOffer(offer.id, { status })
-    toast(`${offer.company} → ${STATUS_MAP[status].label}`)
+    toast(t('offers.statusChanged', { company: offer.company, status: STATUS_MAP[status].label }))
     if (!filters.value.status && HIDDEN_BY_DEFAULT.includes(status)) {
       offers.value = offers.value.filter((o) => o.id !== offer.id)
     }
@@ -123,12 +122,27 @@ function onDrop(statusKey) {
   overCol.value = dragId.value = null
   if (!offer || offer.status === statusKey) return
   if (canDrop(offer, statusKey)) changeStatus(offer, statusKey)
-  else toast('状态只能推进到下一步，不能退回', 'err')
+  else toast(t('offers.onlyForward'), 'err')
 }
 
 // ---- batch DeepSeek research ----
 const batch = ref({ running: false, done: 0, total: 0, current: '' })
 let poller
+
+// the batch status carries a code + params for its stage; without a translation the bare code is shown
+const batchStage = computed(() => {
+  const b = batch.value
+  if (!b.code) return b.stage
+  const key = `backend.${b.code}`
+  return te(key) ? t(key, b.params ?? {}) : b.code
+})
+
+// a failed company: "<company>: <message>", the message translated from its code
+function batchErrorText(e) {
+  const key = `backend.${e.code}`
+  const message = te(key) ? t(key, e.params ?? {}) : e.code
+  return e.company ? `${e.company}: ${message}` : message
+}
 
 async function pollBatch() {
   try {
@@ -139,7 +153,10 @@ async function pollBatch() {
       poller = setTimeout(pollBatch, 3000)
     } else if (batch.value.finished_at) {
       const errs = batch.value.errors
-      toast(errs.length ? `背调结束，${errs.length} 个失败：${errs[0]}` : `背调完成，共 ${batch.value.done} 家`, errs.length ? 'err' : 'ok')
+      toast(
+        errs.length ? t('offers.batchFailed', { n: errs.length, first: batchErrorText(errs[0]) }) : t('offers.batchDone', { n: batch.value.done }),
+        errs.length ? 'err' : 'ok',
+      )
     }
   } catch (e) {
     toast(e.message, 'err')
@@ -177,44 +194,44 @@ function deadlineClass(o) {
   <div class="page wide">
     <div class="page-head">
       <div>
-        <h1>Offer 列表</h1>
-        <p>{{ loading ? '加载中…' : `共 ${offers.length} 条` }}</p>
+        <h1>{{ $t('offers.title') }}</h1>
+        <p>{{ loading ? $t('common.loading') : $t('offers.count', { n: offers.length }) }}</p>
       </div>
       <div class="head-actions">
         <button v-if="batch.running" class="btn" @click="cancelBatch">
-          背调中 {{ batch.done }}/{{ batch.total }}{{ batch.current ? `：${batch.current}` : '' }}{{ batch.stage ? `（${batch.stage}）` : '' }} · 停止
+          {{ $t('offers.researching', { done: batch.done, total: batch.total }) }}{{ batch.current ? $t('offers.researchingCurrent', { current: batch.current }) : '' }}{{ batchStage ? $t('offers.researchingStage', { stage: batchStage }) : '' }} · {{ $t('offers.stop') }}
         </button>
-        <button v-else class="btn" title="用 DeepSeek 对进行中、尚未背调的公司逐个背调" @click="startBatch">批量背调</button>
-        <button class="btn" @click="syncing = { source: 'offerbox', label: 'OfferBox' }">⟳ 从 OfferBox 同步</button>
-        <button class="btn" @click="syncing = { source: 'techoffer', label: 'TechOffer' }">⟳ 从 TechOffer 同步</button>
+        <button v-else class="btn" :title="$t('offers.batchResearchTitle')" @click="startBatch">{{ $t('offers.batchResearch') }}</button>
+        <button class="btn" @click="syncing = { source: 'offerbox', label: 'OfferBox' }">{{ $t('offers.syncFrom', { source: 'OfferBox' }) }}</button>
+        <button class="btn" @click="syncing = { source: 'techoffer', label: 'TechOffer' }">{{ $t('offers.syncFrom', { source: 'TechOffer' }) }}</button>
         <div class="seg">
-          <button :class="{ on: view === 'table' }" @click="setView('table')">表格</button>
-          <button :class="{ on: view === 'board' }" @click="setView('board')">看板</button>
+          <button :class="{ on: view === 'table' }" @click="setView('table')">{{ $t('offers.table') }}</button>
+          <button :class="{ on: view === 'board' }" @click="setView('board')">{{ $t('offers.board') }}</button>
         </div>
       </div>
     </div>
 
     <div class="filters">
-      <input v-model="filters.q" class="input search" placeholder="搜索公司、职位、标签、备注…" />
+      <input v-model="filters.q" class="input search" :placeholder="$t('offers.searchPlaceholder')" />
       <select v-model="filters.status" class="select">
-        <option value="">进行中（不含已拒绝 / 已结束）</option>
-        <option value="all">全部（含已拒绝 / 已结束）</option>
+        <option value="">{{ $t('offers.statusActive') }}</option>
+        <option value="all">{{ $t('offers.statusAll') }}</option>
         <template v-if="view === 'table'">
           <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
         </template>
       </select>
       <select v-model="filters.source" class="select">
-        <option value="">全部来源</option>
+        <option value="">{{ $t('offers.allSources') }}</option>
         <option v-for="s in SOURCES" :key="s" :value="s">{{ s }}</option>
-        <option v-if="filters.source && !SOURCES.includes(filters.source)" :value="filters.source">{{ filters.source }}</option>
+        <option v-if="filters.source && !SOURCES.includes(filters.source)" :value="filters.source">{{ sourceLabel(filters.source) }}</option>
       </select>
       <button class="btn fav" :class="{ on: filters.favorite }" @click="filters.favorite = filters.favorite ? '' : '1'">
-        {{ filters.favorite ? '♥ 只看关注' : '♡ 只看关注' }}
+        {{ filters.favorite ? '♥' : '♡' }} {{ $t('offers.favOnly') }}
       </button>
       <select v-model="filters.sort" class="select">
-        <option v-for="s in SORT_OPTIONS" :key="s.key" :value="s.key">排序：{{ s.label }}</option>
+        <option v-for="s in sortOptions" :key="s.key" :value="s.key">{{ $t('offers.sortBy', { label: s.label }) }}</option>
       </select>
-      <button v-if="filters.q || filters.status || filters.source || filters.favorite" class="btn ghost" @click="resetFilters">清除筛选</button>
+      <button v-if="filters.q || filters.status || filters.source || filters.favorite" class="btn ghost" @click="resetFilters">{{ $t('offers.clearFilters') }}</button>
     </div>
 
     <!-- table -->
@@ -222,22 +239,22 @@ function deadlineClass(o) {
       <table class="tbl">
         <thead>
           <tr>
-            <th>公司</th>
-            <th>来源</th>
-            <th>状态</th>
-            <th class="r">月收</th>
-            <th>地点</th>
-            <th>收到</th>
-            <th>截止</th>
-            <th>意向</th>
-            <th class="r">背调</th>
-            <th>下一步</th>
+            <th>{{ $t('offers.col.company') }}</th>
+            <th>{{ $t('offers.col.source') }}</th>
+            <th>{{ $t('offers.col.status') }}</th>
+            <th class="r">{{ $t('offers.col.salary') }}</th>
+            <th>{{ $t('offers.col.location') }}</th>
+            <th>{{ $t('offers.col.received') }}</th>
+            <th>{{ $t('offers.col.deadline') }}</th>
+            <th>{{ $t('offers.col.rating') }}</th>
+            <th class="r">{{ $t('offers.col.research') }}</th>
+            <th>{{ $t('offers.col.next') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
-              <div class="company"><span v-if="o.favorite" class="heart" title="已关注">♥</span>{{ o.company }}</div>
+              <div class="company"><span v-if="o.favorite" class="heart" :title="$t('offers.favorited')">♥</span>{{ o.company }}</div>
             </td>
             <td><SourceIcon :source="o.source" /></td>
             <td @click.stop>
@@ -245,24 +262,24 @@ function deadlineClass(o) {
                 <StatusBadge :status="o.status" />
                 <button
                   v-if="nextStatus(o.status)" class="btn ghost sm step-next"
-                  :title="`下一步：${STATUS_MAP[nextStatus(o.status)].label}`" @click="changeStatus(o, nextStatus(o.status))"
+                  :title="$t('offers.nextStep', { status: STATUS_MAP[nextStatus(o.status)].label })" @click="changeStatus(o, nextStatus(o.status))"
                 >→</button>
               </div>
             </td>
             <td class="r num">{{ formatSalary(o) }}</td>
-            <td class="text-2">{{ [o.location, o.work_style].filter(Boolean).join(' · ') || '—' }}</td>
+            <td class="text-2">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</td>
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
             <td><Stars :model-value="o.rating" /></td>
             <td class="r num score" :style="{ color: scoreColor(o.research_score) }">
-              <span v-if="o.research_dispatch === 1" class="dispatch-tag" title="背调判定为派遣 / SES 客先常驻">派遣</span>
+              <span v-if="o.research_dispatch === 1" class="dispatch-tag" :title="$t('offers.dispatchTitle')">{{ $t('offers.dispatch') }}</span>
               {{ o.research_score ?? '—' }}
             </td>
             <td class="next text-2">{{ o.next_action || '—' }}</td>
           </tr>
         </tbody>
       </table>
-      <div v-if="!loading && !offers.length" class="empty">没有符合条件的 Offer</div>
+      <div v-if="!loading && !offers.length" class="empty">{{ $t('offers.empty') }}</div>
     </div>
 
     <!-- board -->
@@ -279,17 +296,17 @@ function deadlineClass(o) {
           v-for="o in col.items" :key="o.id" :to="`/offers/${o.id}`" class="kcard"
           draggable="true" @dragstart="dragId = o.id" @dragend="dragId = overCol = null"
         >
-          <div class="company"><span v-if="o.favorite" class="heart" title="已关注">♥</span>{{ o.company }}</div>
+          <div class="company"><span v-if="o.favorite" class="heart" :title="$t('offers.favorited')">♥</span>{{ o.company }}</div>
           <div class="kmeta">
             <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
           </div>
           <div v-if="o.deadline || o.rating" class="kmeta">
-            <span class="num" :class="deadlineClass(o)">{{ o.deadline ? '截止 ' + formatDate(o.deadline) : '' }}</span>
+            <span class="num" :class="deadlineClass(o)">{{ o.deadline ? $t('offers.deadline', { date: formatDate(o.deadline) }) : '' }}</span>
             <Stars v-if="o.rating" :model-value="o.rating" />
           </div>
         </RouterLink>
-        <div v-if="!col.items.length" class="col-empty">拖到这里</div>
+        <div v-if="!col.items.length" class="col-empty">{{ $t('offers.dropHere') }}</div>
       </div>
     </div>
 

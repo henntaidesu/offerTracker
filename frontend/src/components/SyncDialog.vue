@@ -1,23 +1,27 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Modal from './Modal.vue'
 import { api } from '../api'
 
+const { t } = useI18n()
 const props = defineProps({
   source: { type: String, required: true },
   label: { type: String, required: true },
 })
 const emit = defineEmits(['close', 'synced'])
 
-const STEPS = [
-  { key: 'starting', label: '打开 Chrome' },
-  { key: 'waiting_login', label: '登录' },
-  { key: 'fetching', label: '读取 Offer' },
-  { key: 'saving', label: '保存' },
-]
+const STEPS = [{ key: 'starting' }, { key: 'waiting_login' }, { key: 'fetching' }, { key: 'saving' }]
 const RUNNING = STEPS.map((s) => s.key)
 
-const job = ref({ state: 'starting', message: '正在启动…' })
+// Progress comes from the backend as a code + params (backend/sync.js). `error` holds text that api.js already localized.
+const job = ref({ state: 'starting', code: '', params: {} })
+const error = ref('')
+const message = computed(() => {
+  if (error.value) return error.value
+  if (job.value.code) return t('backend.' + job.value.code, job.value.params ?? {})
+  return job.value.state === 'starting' ? t('syncDialog.starting') : ''
+})
 const running = computed(() => RUNNING.includes(job.value.state))
 const stepIndex = computed(() => {
   if (job.value.state === 'done') return STEPS.length
@@ -28,21 +32,28 @@ let timer
 async function poll() {
   try {
     job.value = await api.syncStatus(props.source)
+    error.value = ''
   } catch (e) {
-    job.value = { state: 'error', message: e.message }
+    error.value = e.message
+    job.value = { state: 'error', code: '', params: {} }
   }
   if (running.value) timer = setTimeout(poll, 1200)
   else if (job.value.state === 'done') emit('synced', job.value.result)
 }
 
 async function start() {
+  error.value = ''
   try {
     job.value = await api.syncStart(props.source)
   } catch (e) {
-    if (!e.message.includes('进行中')) {
-      job.value = { state: 'error', message: e.message }
+    // "already running" is not an error here: if a sync is in progress, follow it
+    const status = await api.syncStatus(props.source).catch(() => null)
+    if (!status || !RUNNING.includes(status.state)) {
+      error.value = e.message
+      job.value = { state: 'error', code: '', params: {} }
       return
     }
+    job.value = status
   }
   poll()
 }
@@ -57,33 +68,33 @@ onUnmounted(() => clearTimeout(timer))
 </script>
 
 <template>
-  <Modal :title="`从 ${label} 同步`" width="520px" @close="emit('close')">
+  <Modal :title="$t('syncDialog.title', { label })" width="520px" @close="emit('close')">
     <ol class="steps">
       <li v-for="(s, i) in STEPS" :key="s.key"
         :class="{ done: i < stepIndex, on: i === stepIndex && running, fail: i === stepIndex && !running }">
-        <span class="dot">{{ i < stepIndex ? '✓' : i + 1 }}</span>{{ s.label }}
+        <span class="dot">{{ i < stepIndex ? '✓' : i + 1 }}</span>{{ $t('syncDialog.steps.' + s.key) }}
       </li>
     </ol>
 
     <div class="msg" :class="job.state">
       <span v-if="running" class="spinner" />
-      {{ job.message }}
+      {{ message }}
     </div>
 
     <p v-if="job.state === 'waiting_login'" class="hint">
-      已弹出一个 Chrome 窗口，请在其中登录 {{ label }}。登录后会自动读取 Offer 列表并关闭窗口（不会打开消息页，不会标记已读）。
+      {{ $t('syncDialog.loginHint', { label }) }}
     </p>
 
     <div v-if="job.state === 'done' && job.result" class="result">
-      <div><span class="num">{{ job.result.created }}</span>新增</div>
-      <div><span class="num">{{ job.result.updated }}</span>更新</div>
-      <div><span class="num">{{ job.result.total }}</span>读取</div>
+      <div><span class="num">{{ job.result.created }}</span>{{ $t('syncDialog.created') }}</div>
+      <div><span class="num">{{ job.result.updated }}</span>{{ $t('syncDialog.updated') }}</div>
+      <div><span class="num">{{ job.result.total }}</span>{{ $t('syncDialog.read') }}</div>
     </div>
 
     <template #footer>
-      <button v-if="running" class="btn danger" @click="cancel">取消同步</button>
-      <button v-else-if="job.state !== 'done'" class="btn" @click="start">重试</button>
-      <button class="btn" :class="{ primary: !running }" @click="emit('close')">{{ running ? '后台运行' : '关闭' }}</button>
+      <button v-if="running" class="btn danger" @click="cancel">{{ $t('syncDialog.cancelSync') }}</button>
+      <button v-else-if="job.state !== 'done'" class="btn" @click="start">{{ $t('syncDialog.retry') }}</button>
+      <button class="btn" :class="{ primary: !running }" @click="emit('close')">{{ running ? $t('syncDialog.runInBackground') : $t('common.close') }}</button>
     </template>
   </Modal>
 </template>

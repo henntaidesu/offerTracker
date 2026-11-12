@@ -1,29 +1,31 @@
 <script setup>
 import { ref } from 'vue'
-import { formatDate } from '../constants'
+import { useI18n } from 'vue-i18n'
+import { formatDate, formatSalary } from '../constants'
 
 defineProps({ postings: { type: Array, required: true } })
 const open = ref(null) // id of the expanded posting
+const { t } = useI18n()
 
-const man = (yen) => (yen ? `${(yen / 10000).toFixed(1)}万/月` : '—')
+const man = (yen) => (yen ? `${formatSalary({ salary_min: yen, salary_max: yen })}${t('offerCards.postings.perMonth')}` : '—')
 </script>
 
 <template>
   <div class="card">
-    <div class="card-head"><h2>募集要項</h2><span class="muted num">{{ postings.length }}</span></div>
+    <div class="card-head"><h2>{{ $t('offerCards.postings.title') }}</h2><span class="muted num">{{ postings.length }}</span></div>
     <div class="card-body">
       <ul class="list">
         <li v-for="p in postings" :key="p.id">
           <button class="row" @click="open = open === p.id ? null : p.id">
-            <span class="title">{{ p.title || '（无标题）' }}</span>
+            <span class="title">{{ p.title || $t('offerCards.postings.untitled') }}</span>
             <span class="salary num">{{ man(p.salary_monthly) }}</span>
             <span class="chev" :class="{ on: open === p.id }">›</span>
           </button>
           <div v-if="open === p.id" class="detail">
             <pre>{{ p.summary }}</pre>
             <div class="meta">
-              <span class="muted">发布 {{ formatDate(p.published_at) }} · 获取 {{ formatDate(p.fetched_at) }}</span>
-              <a v-if="p.url" :href="p.url" target="_blank" rel="noopener" class="link">打开原页面 ↗</a>
+              <span class="muted">{{ $t('offerCards.postings.dates', { published: formatDate(p.published_at), fetched: formatDate(p.fetched_at) }) }}</span>
+              <a v-if="p.url" :href="p.url" target="_blank" rel="noopener" class="link">{{ $t('offerCards.postings.openSource') }}</a>
             </div>
           </div>
         </li>

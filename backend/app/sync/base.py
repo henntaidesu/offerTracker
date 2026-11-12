@@ -231,8 +231,8 @@ class SyncJob:
             new_status = map_status(label, self.status_map)
             if row["status"] == auto_prev and new_status != row["status"] and can_move(row["status"], new_status):
                 changes["status"] = new_status
-                add_event(db, row["id"], "status",
-                          f"状态：{STATUS_LABELS[row['status']]} → {STATUS_LABELS[new_status]}", now)
+                add_coded_event(db, row["id"], "status", "sync.event_status_changed", now,
+                                {"from": row["status"], "to": new_status})
         for key in ("location", "position", "tags"):  # fill blanks only, never overwrite user edits
             if it.get(key) and not row[key]:
                 changes[key] = it[key]

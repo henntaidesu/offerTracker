@@ -9,7 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .database import add_event, connect, get_db, get_settings, init_db, now_iso, save_settings
+from .database import add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso, save_settings
+from .i18n import get_lang
 from .research import ResearchError, batch_research, key_status, list_models, load_report, research_jobs, save_api_key
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
@@ -50,14 +51,14 @@ app.add_middleware(
 def fetch_offer(db: sqlite3.Connection, offer_id: int) -> dict:
     row = db.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone()
     if row is None:
-        raise HTTPException(404, "Offer 不存在")
+        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
     return dict(row)
 
 
 def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
     offer = fetch_offer(db, offer_id)
     offer["events"] = [
-        dict(r)
+        event_dict(r)
         for r in db.execute(
             "SELECT * FROM events WHERE offer_id = ? ORDER BY happened_at DESC, id DESC", (offer_id,)
         )
@@ -135,7 +136,7 @@ def create_offer(payload: OfferIn, db: sqlite3.Connection = Depends(get_db)):
     marks = ", ".join("?" * len(data))
     offer_id = db.execute(f"INSERT INTO offers ({cols}) VALUES ({marks})", list(data.values())).lastrowid
     happened = f"{data['received_at']}T00:00:00" if data["received_at"] else data["created_at"]
-    add_event(db, offer_id, "status", f"录入 Offer（{STATUS_LABELS[data['status']]}）", happened)
+    add_coded_event(db, offer_id, "status", "events.created", happened, {"status": data["status"]})
     db.commit()
     return offer_detail(db, offer_id)
 
@@ -145,22 +146,22 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
     current = fetch_offer(db, offer_id)
     changes = payload.model_dump(mode="json", exclude_unset=True)
     if "company" in changes and not changes["company"]:
-        raise HTTPException(422, "公司名不能为空")
+        raise HTTPException(422, detail={"code": "errors.company_required"})
     if "status" in changes and changes["status"] is None:
         del changes["status"]
     for key in ("rating", "favorite"):
         if changes.get(key) is None:
             changes.pop(key, None)
     if "status" in changes and not can_move(current["status"], changes["status"]):
-        raise HTTPException(
-            422, f"状态只能向前推进：不能从「{STATUS_LABELS[current['status']]}」改为「{STATUS_LABELS[changes['status']]}」"
-        )
+        raise HTTPException(422, detail={
+            "code": "errors.status_backward", "params": {"from": current["status"], "to": changes["status"]},
+        })
     for key in TEXT_FIELDS & changes.keys():
         if changes[key] is None:
             changes[key] = ""
     merged = {**current, **changes}
     if merged["salary_min"] is not None and merged["salary_max"] is not None and merged["salary_min"] > merged["salary_max"]:
-        raise HTTPException(422, "最低月收不能高于最高月收")
+        raise HTTPException(422, detail={"code": "errors.salary_range"})
     if not changes:
         return offer_detail(db, offer_id)
 
@@ -168,10 +169,9 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
     assignments = ", ".join(f"{k} = ?" for k in changes)
     db.execute(f"UPDATE offers SET {assignments} WHERE id = ?", [*changes.values(), offer_id])
     if "status" in changes and changes["status"] != current["status"]:
-        add_event(
-            db, offer_id, "status",
-            f"状态：{STATUS_LABELS[current['status']]} → {STATUS_LABELS[changes['status']]}",
-            changes["updated_at"],
+        add_coded_event(
+            db, offer_id, "status", "events.status_changed", changes["updated_at"],
+            {"from": current["status"], "to": changes["status"]},
         )
     db.commit()
     return offer_detail(db, offer_id)
@@ -200,7 +200,7 @@ def create_event(offer_id: int, payload: EventIn, db: sqlite3.Connection = Depen
 @app.delete("/api/events/{event_id}", status_code=204)
 def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
     if db.execute("DELETE FROM events WHERE id = ?", (event_id,)).rowcount == 0:
-        raise HTTPException(404, "记录不存在")
+        raise HTTPException(404, detail={"code": "errors.event_not_found"})
     db.commit()
     return Response(status_code=204)
 
@@ -226,7 +226,7 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
 
 def sync_job(source: str):
     if source not in JOBS:
-        raise HTTPException(404, f"未知的同步来源：{source}")
+        raise HTTPException(404, detail={"code": "errors.unknown_sync_source", "params": {"source": source}})
     return JOBS[source]
 
 
@@ -244,7 +244,7 @@ def sync_status(source: str):
 def sync_start(source: str):
     job = sync_job(source)
     if not job.start():
-        raise HTTPException(409, "同步正在进行中")
+        raise HTTPException(409, detail={"code": "errors.sync_running"})
     return job.snapshot()
 
 
@@ -267,7 +267,7 @@ def research_models():
     try:
         return {"models": list_models()}
     except ResearchError as e:
-        raise HTTPException(502, str(e))
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
 
 
 @app.get("/api/offers/{offer_id}/research")
@@ -276,11 +276,11 @@ def get_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 
 @app.post("/api/offers/{offer_id}/research", status_code=202)
-def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
     """Starts a background run (web search + DeepSeek, a few minutes); poll .../research/status."""
     offer = fetch_offer(db, offer_id)
-    if not research_jobs.start(offer):
-        raise HTTPException(409, "这家公司的背调正在进行中")
+    if not research_jobs.start(offer, lang):
+        raise HTTPException(409, detail={"code": "errors.research_running"})
     return research_jobs.snapshot(offer_id)
 
 
@@ -295,9 +295,9 @@ def research_batch_status():
 
 
 @app.post("/api/research/batch", status_code=202)
-def research_batch_start(refresh: bool = False):
-    if not batch_research.start(refresh):
-        raise HTTPException(409, "批量背调正在进行中")
+def research_batch_start(refresh: bool = False, lang: str = Depends(get_lang)):
+    if not batch_research.start(refresh, lang):
+        raise HTTPException(409, detail={"code": "errors.batch_research_running"})
     return batch_research.snapshot()
 
 
@@ -344,7 +344,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
     monthly = [{"month": mo, "count": counts.get(mo, 0)} for mo in months]
 
     upcoming = [
-        dict(r)
+        event_dict(r)
         for r in db.execute(
             """SELECT e.*, o.company, o.position FROM events e JOIN offers o ON o.id = e.offer_id
                WHERE e.happened_at >= ? AND e.type != 'status' ORDER BY e.happened_at LIMIT 8""",
@@ -394,7 +394,7 @@ if FRONTEND_DIST.exists():
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str):
         if full_path.startswith("api/"):
-            raise HTTPException(404, "Not Found")
+            raise HTTPException(404, detail={"code": "errors.not_found"})
         file = FRONTEND_DIST / full_path
         if full_path and file.is_file() and FRONTEND_DIST in file.resolve().parents:
             return FileResponse(file)

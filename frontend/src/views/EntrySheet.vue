@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import EsField from '../components/EsField.vue'
@@ -11,6 +12,7 @@ import { ES_KINDS, ES_PRESET_QUESTIONS, ES_STATUSES, formatFullTime } from '../c
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 
 const form = reactive({ title: '' })
 const qform = ref([]) // custom questions being edited: { uid, id?, kind, group, question, optionsText }
@@ -52,7 +54,7 @@ async function load() {
     offers.value = await api.listOffers()
     applyDetail(await api.getEntrySheet(props.id))
   } catch (e) {
-    toast('加载失败：' + e.message, 'err')
+    toast(t('entrySheet.loadFailed', { message: e.message }), 'err')
     router.replace('/entry-sheets')
   } finally {
     loading.value = false
@@ -115,7 +117,7 @@ async function write(vid, qid, keepalive) {
     return true
   } catch (e) {
     status[k] = 'error'
-    toast('自动保存失败：' + e.message, 'err')
+    toast(t('entrySheet.autoSave.error', { message: e.message }), 'err')
     return false
   }
 }
@@ -133,15 +135,15 @@ async function flushAll(keepalive = false) {
 const unsaved = computed(() => Object.keys(status).length > 0)
 const hasError = computed(() => Object.values(status).includes('error'))
 const saveStatus = computed(() =>
-  hasError.value ? '自动保存失败，点「保存全部修改」重试'
-    : unsaved.value ? '保存中…'
-      : lastSavedAt.value ? `已自动保存 ${lastSavedAt.value.slice(11, 19)}` : '输入的内容会自动保存',
+  hasError.value ? t('entrySheet.autoSave.failed')
+    : unsaved.value ? t('entrySheet.autoSave.saving')
+      : lastSavedAt.value ? t('entrySheet.autoSave.saved', { time: lastSavedAt.value.slice(11, 19) }) : t('entrySheet.autoSave.idle'),
 )
 
 // leaving the page waits for pending writes; the tab closing sends them with keepalive
 onBeforeRouteLeave(async () => {
   if (await flushAll()) return true
-  return confirmDialog('有内容自动保存失败，离开后这些修改会丢失。', { title: '离开页面？', okText: '离开', danger: true })
+  return confirmDialog(t('entrySheet.leave.message'), { title: t('entrySheet.leave.title'), okText: t('entrySheet.leave.ok'), danger: true })
 })
 const onUnload = (e) => {
   if (!unsaved.value) return
@@ -165,11 +167,11 @@ const snapshotTick = ref(0) // bumps to reload the 保存记录 list
 async function saveAll() {
   creatingSnapshot.value = true
   try {
-    if (!(await flushAll())) return toast('还有内容没有保存成功，请稍后重试', 'err')
+    if (!(await flushAll())) return toast(t('entrySheet.saveAllPending'), 'err')
     const snapshot = await api.createEsSnapshot(sheet.value.id, version.value.id)
     version.value.snapshot_count++
     snapshotTick.value++
-    toast(`已保存新版本 ${formatFullTime(snapshot.created_at)}`)
+    toast(t('entrySheet.saveAllDone', { time: formatFullTime(snapshot.created_at) }))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -185,6 +187,23 @@ function onRestored(v) {
 }
 
 // sections of flat blocks: fields of one group form a row, textareas tile side by side, the rest tile as short fields
+// Short fields that belong together share one line: school name + subject (大学名 / 専攻・学科名, ...) and
+// 入学年月 + 卒業年月. Every other field is one long bar per line.
+const isSchoolName = (q) => q.kind === 'text' && /(学校名|大学名|大学院名)$/.test(q.question)
+const isSubject = (q) => q.kind === 'text' && /学科|専攻/.test(q.question)
+const isYearMonth = (q) => q.kind === 'text' && q.question.includes('年月')
+function rowsOf(items) {
+  const rows = []
+  for (const q of items) {
+    const last = rows.at(-1)
+    const joins =
+      last?.length === 1 && ((isYearMonth(q) && isYearMonth(last[0])) || (isSubject(q) && isSchoolName(last[0])))
+    if (joins) last.push(q)
+    else rows.push([q])
+  }
+  return rows
+}
+
 const layout = computed(() => {
   const sections = []
   let cur = { title: '', blocks: [] }
@@ -237,7 +256,7 @@ function renameVersion(e) {
 
 async function addVersion() {
   const name = adding.name.trim()
-  if (!name) return toast('请填写版本名', 'err')
+  if (!name) return toast(t('entrySheet.versionNameRequired'), 'err')
   try {
     const v = await api.createEsVersion(sheet.value.id, {
       name,
@@ -252,7 +271,7 @@ async function addVersion() {
 }
 
 async function removeVersion() {
-  const ok = await confirmDialog(`确定删除版本「${version.value.name}」及其全部保存记录？此操作不可撤销。`, { title: '删除版本', okText: '删除', danger: true })
+  const ok = await confirmDialog(t('entrySheet.removeVersion.message', { name: version.value.name }), { title: t('entrySheet.removeVersion.title'), okText: t('common.delete'), danger: true })
   if (!ok) return
   const id = version.value.id
   try {
@@ -284,8 +303,8 @@ function moveQuestion(i, delta) {
 
 async function removeQuestion(i) {
   const q = qform.value[i]
-  const message = q.id ? '删除这条设问？它在所有版本中的回答也会一并删除。' : '删除这条设问？'
-  if (!(await confirmDialog(message, { title: '删除设问', okText: '删除', danger: true }))) return
+  const message = q.id ? t('entrySheet.removeQuestion.withAnswers') : t('entrySheet.removeQuestion.message')
+  if (!(await confirmDialog(message, { title: t('entrySheet.removeQuestion.title'), okText: t('common.delete'), danger: true }))) return
   qform.value.splice(i, 1)
 }
 
@@ -302,7 +321,7 @@ async function saveSetup() {
   try {
     const questions = [...stdForm.value, ...qform.value].map(questionPayload)
     applyDetail(await api.updateEntrySheet(props.id, { title: sheet.value.title, questions }))
-    toast('已保存')
+    toast(t('entrySheet.saved'))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -318,7 +337,7 @@ async function renameSheet() {
   try {
     const questions = sheet.value.questions.map(toForm).map(questionPayload)
     sheet.value.title = (await api.updateEntrySheet(sheet.value.id, { title, questions })).title
-    toast('已重命名')
+    toast(t('entrySheet.renamed'))
   } catch (e) {
     form.title = sheet.value.title
     toast(e.message, 'err')
@@ -326,12 +345,12 @@ async function renameSheet() {
 }
 
 async function removeSheet() {
-  const ok = await confirmDialog(`确定删除「${sheet.value.title}」的全部版本和保存记录？此操作不可撤销。`, { title: '删除 ES', okText: '删除', danger: true })
+  const ok = await confirmDialog(t('entrySheet.removeSheet.message', { title: sheet.value.title }), { title: t('entrySheet.removeSheet.title'), okText: t('common.delete'), danger: true })
   if (!ok) return
   try {
     await api.deleteEntrySheet(sheet.value.id)
     for (const k of Object.keys(drafts)) delete drafts[k]
-    toast('已删除')
+    toast(t('entrySheet.deleted'))
     router.push('/entry-sheets')
   } catch (e) {
     toast(e.message, 'err')
@@ -343,13 +362,13 @@ async function removeSheet() {
   <div class="page wide es-page">
     <div class="page-head">
       <div>
-        <RouterLink to="/entry-sheets" class="back">← エントリーシート</RouterLink>
-        <input v-if="sheet" v-model="form.title" class="input title-input" aria-label="ES 名称" @change="renameSheet" />
+        <RouterLink to="/entry-sheets" class="back">{{ $t('entrySheet.backLink') }}</RouterLink>
+        <input v-if="sheet" v-model="form.title" class="input title-input" :aria-label="$t('entrySheet.ariaName')" @change="renameSheet" />
       </div>
-      <button v-if="sheet" class="btn danger" type="button" @click="removeSheet">删除 ES</button>
+      <button v-if="sheet" class="btn danger" type="button" @click="removeSheet">{{ $t('entrySheet.deleteSheet') }}</button>
     </div>
 
-    <div v-if="loading" class="empty">加载中…</div>
+    <div v-if="loading" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
       <template v-if="sheet">
@@ -363,42 +382,42 @@ async function removeSheet() {
               {{ v.name }}
               <span v-if="v.offer_company" class="vsub">{{ v.offer_company }}</span>
             </button>
-            <button type="button" class="btn sm" @click="adding.open = !adding.open">＋ 新版本</button>
+            <button type="button" class="btn sm" @click="adding.open = !adding.open">{{ $t('entrySheet.newVersion') }}</button>
           </div>
 
           <form v-if="adding.open" class="card-body adding" @submit.prevent="addVersion">
-            <input v-model="adding.name" class="input" placeholder="版本名" autofocus />
+            <input v-model="adding.name" class="input" :placeholder="$t('entrySheet.versionName')" autofocus />
             <label v-if="version" class="check">
-              <input v-model="adding.copy" type="checkbox" /> 以「{{ version.name }}」的当前内容为起点
+              <input v-model="adding.copy" type="checkbox" /> {{ $t('entrySheet.copyFrom', { name: version.name }) }}
             </label>
-            <button class="btn primary sm" type="submit">创建</button>
-            <button class="btn ghost sm" type="button" @click="adding.open = false">取消</button>
+            <button class="btn primary sm" type="submit">{{ $t('entrySheet.create') }}</button>
+            <button class="btn ghost sm" type="button" @click="adding.open = false">{{ $t('common.cancel') }}</button>
           </form>
 
           <div v-if="version" class="card-body meta">
-            <label class="field"><span>版本名</span>
+            <label class="field"><span>{{ $t('entrySheet.versionName') }}</span>
               <input :value="version.name" class="input" @change="renameVersion" />
             </label>
-            <label class="field"><span>关联 Offer</span>
+            <label class="field"><span>{{ $t('entrySheet.linkedOffer') }}</span>
               <select :value="version.offer_id ?? ''" class="select"
                 @change="patchVersion({ offer_id: $event.target.value ? Number($event.target.value) : null })">
-                <option value="">不关联</option>
-                <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.company }}{{ o.position ? `（${o.position}）` : '' }}</option>
+                <option value="">{{ $t('entrySheet.noLink') }}</option>
+                <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.position ? $t('entrySheet.offerWithPosition', { company: o.company, position: o.position }) : o.company }}</option>
               </select>
             </label>
-            <label class="field"><span>状态</span>
+            <label class="field"><span>{{ $t('entrySheet.status') }}</span>
               <select :value="version.status" class="select" @change="patchVersion({ status: $event.target.value })">
                 <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
               </select>
             </label>
-            <label class="field"><span>提出期限</span>
+            <label class="field"><span>{{ $t('entrySheet.deadline') }}</span>
               <input :value="version.deadline ?? ''" class="input" type="date"
                 @change="patchVersion({ deadline: $event.target.value || null })" />
             </label>
             <div class="field vdel"><span>&nbsp;</span>
               <div class="vlinks">
-                <RouterLink v-if="version.offer_id" :to="`/offers/${version.offer_id}`" class="btn sm">查看 Offer ↗</RouterLink>
-                <button class="btn danger sm" type="button" @click="removeVersion">删除版本</button>
+                <RouterLink v-if="version.offer_id" :to="`/offers/${version.offer_id}`" class="btn sm">{{ $t('entrySheet.viewOffer') }}</RouterLink>
+                <button class="btn danger sm" type="button" @click="removeVersion">{{ $t('entrySheet.deleteVersion') }}</button>
               </div>
             </div>
           </div>
@@ -407,49 +426,51 @@ async function removeSheet() {
         <!-- left navigation: only the picked section is shown -->
         <div class="es-body">
           <aside class="card sidenav">
-            <nav aria-label="分区">
+            <nav :aria-label="$t('entrySheet.sections')">
               <button
                 v-for="(s, i) in layout" :key="i" class="navitem" :class="{ on: active === i }" type="button"
                 @click="active = i"
               >
-                <span class="navname">{{ s.title ? s.title.split('※')[0] : '其他' }}</span>
-                <span v-if="sectionStats(s).saving" class="navdot" title="保存中">●</span>
+                <span class="navname">{{ s.title ? s.title.split('※')[0] : $t('common.other') }}</span>
+                <span v-if="sectionStats(s).saving" class="navdot" :title="$t('entrySheet.savingDot')">●</span>
                 <span class="navcount num">{{ sectionStats(s).filled }}/{{ sectionStats(s).total }}</span>
               </button>
               <button
                 v-if="version" class="navitem" :class="{ on: active === 'snapshots' }" type="button"
                 @click="active = 'snapshots'"
               >
-                <span class="navname">保存记录</span>
+                <span class="navname">{{ $t('entrySheet.snapshots') }}</span>
                 <span class="navcount num">{{ version.snapshot_count }}</span>
               </button>
               <button class="navitem" :class="{ on: active === 'setup' }" type="button" @click="active = 'setup'">
-                <span class="navname">设问设置</span>
+                <span class="navname">{{ $t('entrySheet.setup') }}</span>
               </button>
             </nav>
             <div v-if="version" class="navfoot">
-              <div class="muted small">{{ version.name }} · 已填 {{ filledCount }}/{{ answerable.length }}</div>
+              <div class="muted small">{{ $t('entrySheet.filledProgress', { name: version.name, filled: filledCount, total: answerable.length }) }}</div>
               <div class="small status" :class="{ err: hasError }">{{ saveStatus }}</div>
-              <button class="btn primary sm" type="button" :disabled="creatingSnapshot" @click="saveAll">保存全部修改</button>
+              <button class="btn primary sm" type="button" :disabled="creatingSnapshot" @click="saveAll">{{ $t('entrySheet.saveAll') }}</button>
             </div>
           </aside>
 
           <div class="content">
             <section v-if="inSection && version && currentSection" class="card part">
-              <h3 class="sec">{{ currentSection.title || '其他' }}</h3>
+              <h3 class="sec">{{ currentSection.title || $t('common.other') }}</h3>
               <div class="blocks">
                 <div v-for="(b, bi) in currentSection.blocks" :key="bi" class="blockrow" :class="b.type">
                   <div v-if="b.type === 'group'" class="grouplabel">{{ b.group }}</div>
                   <div class="tiles">
-                    <EsField
-                      v-for="q in b.items" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
-                      @input="(t) => setDraft(q, t)"
-                    />
+                    <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">
+                      <EsField
+                        v-for="q in row" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
+                        @input="(t) => setDraft(q, t)"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
             </section>
-            <div v-else-if="inSection && !version" class="card empty">这份 ES 还没有版本，点击上方「＋ 新版本」创建。</div>
+            <div v-else-if="inSection && !version" class="card empty">{{ $t('entrySheet.noVersion') }}</div>
 
       <!-- sheet setup -->
       <EsSnapshots
@@ -459,13 +480,13 @@ async function removeSheet() {
 
             <section v-if="active === 'setup'" class="card">
         <div class="card-head">
-          <h2>设问</h2>
+          <h2>{{ $t('entrySheet.questions') }}</h2>
         </div>
         <div class="card-body">
-          <h3 class="sub">自定义设问（所有版本共用）</h3>
-          <p class="muted small hint">每份 ES 都自带下方的「标准内容」，这里只需要添加这家公司特有的设问。</p>
+          <h3 class="sub">{{ $t('entrySheet.customHeading') }}</h3>
+          <p class="muted small hint">{{ $t('entrySheet.setupHint') }}</p>
           <div class="presets">
-            <span class="muted small">常用设问：</span>
+            <span class="muted small">{{ $t('entrySheet.presets') }}</span>
             <button v-for="p in ES_PRESET_QUESTIONS" :key="p" class="btn sm" type="button"
               @click="addQuestion({ question: p })">＋ {{ p }}</button>
           </div>
@@ -476,22 +497,22 @@ async function removeSheet() {
               <select v-model="q.kind" class="select kind">
                 <option v-for="k in ES_KINDS" :key="k.key" :value="k.key">{{ k.label }}</option>
               </select>
-              <input v-model="q.question" class="input" :placeholder="q.kind === 'section' ? '分区标题' : '设问 / 字段名'" />
+              <input v-model="q.question" class="input" :placeholder="q.kind === 'section' ? $t('entrySheet.sectionTitle') : $t('entrySheet.questionName')" />
               <button class="btn ghost sm" type="button" :disabled="i === 0" @click="moveQuestion(i, -1)">↑</button>
               <button class="btn ghost sm" type="button" :disabled="i === qform.length - 1" @click="moveQuestion(i, 1)">↓</button>
               <button class="btn ghost sm danger-text" type="button" @click="removeQuestion(i)">✕</button>
             </div>
             <div v-if="q.kind !== 'section'" class="qedit-row sub-row">
-              <input v-model="q.group" class="input" placeholder="分组标题（可选；相邻且分组标题相同的字段会归在一起）" />
+              <input v-model="q.group" class="input" :placeholder="$t('entrySheet.groupPlaceholder')" />
             </div>
             <div v-if="q.kind === 'choice' || q.kind === 'multi'" class="qedit-row sub-row">
-              <textarea v-model="q.optionsText" class="textarea" rows="3" placeholder="选项，每行一个" />
+              <textarea v-model="q.optionsText" class="textarea" rows="3" :placeholder="$t('entrySheet.optionsPlaceholder')" />
             </div>
           </div>
-          <button class="btn add" type="button" @click="addQuestion()">＋ 添加设问</button>
+          <button class="btn add" type="button" @click="addQuestion()">{{ $t('entrySheet.addQuestion') }}</button>
 
           <details v-if="stdForm.length" class="std">
-            <summary>标准内容：每份 ES 自带 {{ stdForm.length }} 项，不能删除或修改</summary>
+            <summary>{{ $t('entrySheet.stdSummary', { count: stdForm.length }) }}</summary>
             <div v-for="q in stdForm" :key="q.uid" class="std-row" :class="{ section: q.kind === 'section' }">
               <span class="std-label"><template v-if="q.group">{{ q.group }} / </template>{{ q.question }}</span>
             </div>
@@ -499,7 +520,7 @@ async function removeSheet() {
 
           <div class="setup-foot">
             <button class="btn primary" type="button" :disabled="saving" @click="saveSetup">
-              {{ saving ? '保存中…' : '保存设问' }}
+              {{ saving ? $t('entrySheet.savingSetup') : $t('entrySheet.saveSetup') }}
             </button>
           </div>
         </div>
@@ -538,6 +559,11 @@ async function removeSheet() {
 .blocks { display: flex; flex-direction: column; gap: 12px; }
 .grouplabel { margin-bottom: 8px; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .tiles { display: flex; flex-direction: column; gap: 10px; }
+.fieldrow.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fieldrow > * { min-width: 0; }
+@media (max-width: 560px) {
+  .fieldrow.pair { grid-template-columns: 1fr; }
+}
 .blockrow.group .tiles { padding-left: 14px; border-left: 2px solid var(--border); }
 .qedit { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 8px; background: var(--bg); }
 .qedit.section { border-left: 3px solid var(--accent); }
