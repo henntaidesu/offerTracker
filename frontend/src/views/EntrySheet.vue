@@ -205,13 +205,16 @@ function rowsOf(items) {
   return rows
 }
 
+// the built-in sections that hold cards, and which card types they take
+const CARD_SECTIONS = { 学歴: ['education'], '自己PR・志望動機': ['pr', 'research', 'motivation', 'skills'] }
+
 const layout = computed(() => {
   const sections = []
   let cur = { title: '', blocks: [] }
   sections.push(cur)
   for (const q of sheet.value?.questions ?? []) {
     if (q.kind === 'section') {
-      cur = { title: q.question, blocks: [], edu: q.builtin && q.question === '学歴' } // edu: holds the 学歴 cards
+      cur = { title: q.question, blocks: [], cards: q.builtin ? CARD_SECTIONS[q.question] : undefined } // cards: kind it holds
       sections.push(cur)
       continue
     }
@@ -220,7 +223,7 @@ const layout = computed(() => {
     if (last && last.type === type && last.group === q.group && last.card === q.card_id) last.items.push(q)
     else cur.blocks.push({ type, group: q.group, card: q.card_id, cardKind: q.card_kind, items: [q] })
   }
-  return sections.filter((x) => x.blocks.length || x.edu)
+  return sections.filter((x) => x.blocks.length || x.cards)
 })
 
 // ---------- cards (学歴 entries, extra 自己PR entries): add, rename, delete, drag to reorder ----------
@@ -243,9 +246,12 @@ async function applyCards(call) {
   }
 }
 
+// wording of a card: 学歴 cards have their own, every other type shares the "module" wording
+const cardText = (kind, key, params) => t(`entrySheet.${kind === 'education' ? 'education' : 'module'}.${key}`, params)
+
 function addCard(kind, name) {
   if (!name.trim()) {
-    toast(t(`entrySheet.${kind}.nameRequired`), 'err')
+    toast(cardText(kind, 'nameRequired'), 'err')
     return false
   }
   return applyCards(api.createEsCard(sheet.value.id, name.trim(), kind))
@@ -259,8 +265,8 @@ async function renameCard(b, e) {
 }
 
 async function removeCard(b) {
-  const message = t(`entrySheet.${b.cardKind}.removeMessage`, { name: b.group })
-  const title = t(`entrySheet.${b.cardKind}.removeTitle`)
+  const message = cardText(b.cardKind, 'removeMessage', { name: b.group })
+  const title = cardText(b.cardKind, 'removeTitle')
   if (!(await confirmDialog(message, { title, okText: t('common.delete'), danger: true }))) return
   const gone = new Set(b.items.map((q) => q.id))
   if (!(await applyCards(api.deleteEsCard(sheet.value.id, b.card)))) return
@@ -301,15 +307,6 @@ async function onDrop(b) {
   ids.splice(fromAt, 1)
   ids.splice(toAt, 0, from)
   await applyCards(api.orderEsCards(sheet.value.id, ids))
-}
-
-// where an "add" control goes: after the last card of a kind, or, while there are no 自己PR cards, under the built-in 自己PR
-const PR_GROUP = '自己PR'
-function addKindAfter(section, i) {
-  const b = section.blocks[i]
-  if (b.card) return section.blocks[i + 1]?.card ? null : b.cardKind
-  if (b.group === PR_GROUP && !section.blocks.some((x) => x.cardKind === 'pr')) return 'pr'
-  return null
 }
 
 // the left navigation picks one section (index into layout), the 保存记录 list, or the question setup
@@ -547,10 +544,6 @@ async function removeSheet() {
             <section v-if="inSection && version && currentSection" class="card part">
               <h3 class="sec">{{ currentSection.title || $t('common.other') }}</h3>
               <div class="blocks">
-                <EsAddCard
-                  v-if="currentSection.edu && !currentSection.blocks.some((x) => x.card)" kind="education"
-                  :add="(name) => addCard('education', name)"
-                />
                 <template v-for="(b, bi) in currentSection.blocks" :key="bi">
                   <div
                     class="blockrow"
@@ -561,12 +554,20 @@ async function removeSheet() {
                   >
                     <div v-if="b.type === 'group'" class="grouplabel" :class="{ cardhead: b.card }">
                       <template v-if="b.card">
-                        <span class="handle" :title="$t(`entrySheet.${b.cardKind}.dragTitle`)" @mousedown="armedId = b.card">⋮⋮</span>
+                        <span class="handle" :title="cardText(b.cardKind, 'dragTitle')" @mousedown="armedId = b.card">⋮⋮</span>
                         <input
-                          class="input cardname" :value="b.group" :aria-label="$t(`entrySheet.${b.cardKind}.nameAria`)"
+                          class="input cardname" :value="b.group" :aria-label="cardText(b.cardKind, 'nameAria')"
                           maxlength="100" @change="renameCard(b, $event)"
                         />
-                        <button class="btn ghost sm danger-text" type="button" @click="removeCard(b)">✕</button>
+                        <button
+                          class="trash" type="button" :title="$t('common.delete')" :aria-label="$t('common.delete')"
+                          @click="removeCard(b)"
+                        >
+                          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" />
+                          </svg>
+                        </button>
                       </template>
                       <template v-else>{{ b.group }}</template>
                     </div>
@@ -579,11 +580,9 @@ async function removeSheet() {
                       </div>
                     </div>
                   </div>
-                  <EsAddCard
-                    v-if="addKindAfter(currentSection, bi)" :kind="addKindAfter(currentSection, bi)"
-                    :add="(name) => addCard(addKindAfter(currentSection, bi), name)"
-                  />
                 </template>
+                <!-- one "add" module at the very bottom of a section that holds cards -->
+                <EsAddCard v-if="currentSection.cards" :kinds="currentSection.cards" :add="addCard" />
               </div>
             </section>
             <div v-else-if="inSection && !version" class="card empty">{{ $t('entrySheet.noVersion') }}</div>
@@ -686,11 +685,12 @@ async function removeSheet() {
 .blockrow.card.dragging { opacity: .45; }
 .blockrow.card.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .cardhead { display: flex; align-items: center; gap: 8px; }
+.trash { display: grid; place-items: center; width: 32px; height: 32px; margin-left: auto; border: 0; border-radius: var(--radius-sm); background: none; color: var(--danger); cursor: pointer; }
+.trash:hover { background: var(--danger-soft); }
 .handle { padding: 2px 4px; color: var(--muted); letter-spacing: -2px; cursor: grab; user-select: none; }
 .handle:active { cursor: grabbing; }
-.cardname { max-width: 320px; height: 30px; padding: 0 8px; font-weight: 600; background: transparent; border-color: transparent; }
-.cardname:hover { border-color: var(--border-strong); }
-.cardname:focus { background: var(--bg); }
+.cardname { flex: 1; max-width: 640px; height: 30px; padding: 0 8px; font-weight: 600; background: var(--bg); }
+.cardname:hover { border-color: var(--accent); }
 .qedit { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 8px; background: var(--bg); }
 .qedit.section { border-left: 3px solid var(--accent); }
 .qedit-row { display: flex; align-items: center; gap: 8px; }

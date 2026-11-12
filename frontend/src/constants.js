@@ -51,6 +51,16 @@ export const ES_KINDS = [
 // common 設問 one click adds to a sheet (these are Japanese question texts, not UI labels)
 export const ES_PRESET_QUESTIONS = ['志望動機', '自己PR', '学生時代に力を入れたこと', '挫折経験', '将来の目標']
 
+// Card types of an エントリーシート: the label in the add module's type picker and the name a new card starts with.
+// Japanese form wording like the questions themselves, so it is not translated.
+export const ES_CARD_KINDS = {
+  education: { label: '学歴', defaultName: '' },
+  pr: { label: '自己PR', defaultName: '自己PR' },
+  research: { label: '研究テーマ・概要', defaultName: '研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）' },
+  motivation: { label: '志望動機', defaultName: '志望動機および入社後に取り組みたいこと' },
+  skills: { label: 'プログラミング言語', defaultName: '使用できるプログラミング言語、使用期間、レベル' },
+}
+
 export const SOURCES = ['TechOffer', 'OfferBox']
 // stored values stay in Chinese (existing rows depend on them); workStyleLabel() translates them for display
 export const WORK_STYLES = ['远程', '混合', '现场']

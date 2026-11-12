@@ -4,7 +4,9 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .database import get_db, now_iso
-from .es_standard import CARD_FIELDS, DEFAULT_EDUCATION, LEGACY_EDUCATION_KEYS, STANDARD_QUESTIONS
+from .es_standard import (
+    CARD_FIELDS, CARD_SECTION, DEFAULT_EDUCATION, DEFAULT_PR_CARDS, LEGACY_CARDS, PR_SECTION, STANDARD_QUESTIONS,
+)
 from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsVersionIn, EsVersionPatch
 
 router = APIRouter(prefix="/api/entry-sheets")
@@ -12,8 +14,8 @@ router = APIRouter(prefix="/api/entry-sheets")
 SHEET_FIELDS = {"title"}
 # the built-in "学歴" section heading: the 学歴 cards are listed right after it
 EDUCATION_HEADING = next(q["std"] for q in STANDARD_QUESTIONS if q["kind"] == "section" and q["question"] == "学歴")
-# ... and "pr" cards come right after the built-in 自己PR body
-PR_ANCHOR = next(q["std"] for q in STANDARD_QUESTIONS if q["group"] == "自己PR" and q["question"] == "本文")
+# ... and the other cards come right after the 自己PR・志望動機 heading
+PR_HEADING = next(q["std"] for q in STANDARD_QUESTIONS if q["kind"] == "section" and q["question"] == PR_SECTION)
 VERSION_SELECT = (
     "SELECT v.*, o.company AS offer_company, o.position AS offer_position"
     " FROM es_versions v LEFT JOIN offers o ON o.id = v.offer_id"
@@ -53,7 +55,7 @@ def version_detail(db: sqlite3.Connection, sheet_id: int, version_id: int) -> di
 
 def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
     """All questions of a sheet in display order. The fields of the cards follow their anchor question (学歴 cards the
-    学歴 heading, 自己PR cards the built-in 自己PR body), cards in their own order, so reordering cards never touches
+    学歴 heading, 自己PR cards the 自己PR・志望動機 heading), cards in their own order, so reordering cards never touches
     the positions of the other questions."""
     rows = [
         {**dict(r), "options": json.loads(r["options"]), "builtin": bool(r["std"]), "card_id": None, "card_kind": None}
@@ -63,24 +65,24 @@ def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
             (sheet_id,),
         )
     ]
-    cards: dict[str, list[dict]] = {"education": [], "pr": []}
+    anchors = {"学歴": EDUCATION_HEADING, PR_SECTION: PR_HEADING}
+    cards: dict[str, list[dict]] = {section: [] for section in anchors}
     for card in db.execute("SELECT id, name, kind FROM es_cards WHERE sheet_id = ? ORDER BY position, id", (sheet_id,)).fetchall():
         for r in db.execute(
             "SELECT id, kind, question, options FROM es_questions WHERE card_id = ? ORDER BY position, id", (card["id"],)
         ):
-            cards[card["kind"]].append({
+            cards[CARD_SECTION[card["kind"]]].append({
                 "id": r["id"], "kind": r["kind"], "group": card["name"], "question": r["question"],
                 "options": json.loads(r["options"]), "builtin": False, "card_id": card["id"], "card_kind": card["kind"],
                 "std": "",
             })
-    anchors = {"education": EDUCATION_HEADING, "pr": PR_ANCHOR}
     # insert behind the later anchor first so the earlier index stays valid; a missing anchor means "at the end"
     spots = sorted(
-        ((next((i for i, q in enumerate(rows) if q["std"] == key), len(rows) - 1) + 1, kind) for kind, key in anchors.items()),
+        ((next((i for i, q in enumerate(rows) if q["std"] == key), len(rows) - 1) + 1, section) for section, key in anchors.items()),
         reverse=True,
     )
-    for at, kind in spots:
-        rows[at:at] = cards[kind]
+    for at, section in spots:
+        rows[at:at] = cards[section]
     for q in rows:
         del q["std"]
     return rows
@@ -106,30 +108,50 @@ def add_card(db: sqlite3.Connection, sheet_id: int, name: str, kind: str, fields
     )
 
 
-def seed_education(db: sqlite3.Connection, sheet_id: int) -> None:
-    for position, (name, fields) in enumerate(DEFAULT_EDUCATION):
+def seed_cards(db: sqlite3.Connection, sheet_id: int) -> None:
+    """What a new sheet starts with: the 学歴 cards and the 自己PR・志望動機 cards. Never put back once deleted."""
+    position = 0
+    for name, fields in DEFAULT_EDUCATION:
         add_card(db, sheet_id, name, "education", [(field, "text") for field in fields], position)
+        position += 1
+    for kind, name in DEFAULT_PR_CARDS:
+        add_card(db, sheet_id, name, kind, CARD_FIELDS[kind], position)
+        position += 1
 
 
-def migrate_education(db: sqlite3.Connection, sheet_id: int) -> None:
-    """Earlier releases kept 小学校〜博士 as locked built-in questions. Turn them into cards (answers stay attached
-    to the same question rows), which makes them editable and stops ensure_standard from putting them back."""
-    marks = ",".join("?" * len(LEGACY_EDUCATION_KEYS))
-    rows = db.execute(
-        f"SELECT id, grp FROM es_questions WHERE sheet_id = ? AND card_id IS NULL AND std IN ({marks})"
-        " ORDER BY position, id",
-        (sheet_id, *LEGACY_EDUCATION_KEYS),
-    ).fetchall()
-    cards: dict[str, list[int]] = {}
-    for r in rows:
-        cards.setdefault(r["grp"], []).append(r["id"])
-    offset = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_cards WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
-    for i, (name, ids) in enumerate(cards.items()):
-        card_id = db.execute(
-            "INSERT INTO es_cards (sheet_id, name, position) VALUES (?, ?, ?)", (sheet_id, name, offset + i)
-        ).lastrowid
-        for pos, question_id in enumerate(ids):
-            db.execute("UPDATE es_questions SET card_id = ?, std = '', position = ? WHERE id = ?", (card_id, pos, question_id))
+def migrate_cards(db: sqlite3.Connection, sheet_id: int) -> None:
+    """Earlier releases kept 小学校〜博士, 自己PR, 研究テーマ・概要, 志望動機 and the programming-language question as
+    locked built-in questions. Turn them into cards (the answers stay attached to the same question rows), which makes
+    them editable and stops ensure_standard from putting them back."""
+    for kind, legacy_keys, label in LEGACY_CARDS:
+        marks = ",".join("?" * len(legacy_keys))
+        rows = db.execute(
+            f"SELECT id, grp, question FROM es_questions WHERE sheet_id = ? AND card_id IS NULL AND std IN ({marks})"
+            " ORDER BY position, id",
+            (sheet_id, *legacy_keys),
+        ).fetchall()
+        if not rows:
+            continue
+        cards: dict[str, list[tuple[int, str]]] = {}  # card name -> [(question id, field label)]
+        for r in rows:  # a grouped row keeps its label; a bare question becomes the card's name
+            cards.setdefault(r["grp"] or r["question"], []).append((r["id"], label or r["question"]))
+        if kind == "pr":  # the old built-in 自己PR was the first one: it goes ahead of the cards the user added
+            same_section = [k for k, section in CARD_SECTION.items() if section == CARD_SECTION[kind]]
+            start = db.execute(
+                f"SELECT COALESCE(MIN(position), 0) FROM es_cards WHERE sheet_id = ? AND kind IN ({','.join('?' * len(same_section))})",
+                (sheet_id, *same_section),
+            ).fetchone()[0] - len(cards)
+        else:
+            start = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_cards WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
+        for i, (name, fields) in enumerate(cards.items()):
+            card_id = db.execute(
+                "INSERT INTO es_cards (sheet_id, name, position, kind) VALUES (?, ?, ?, ?)", (sheet_id, name, start + i, kind)
+            ).lastrowid
+            for pos, (question_id, field_label) in enumerate(fields):
+                db.execute(
+                    "UPDATE es_questions SET card_id = ?, std = '', position = ?, grp = ?, question = ? WHERE id = ?",
+                    (card_id, pos, name, field_label, question_id),
+                )
 
 
 def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
@@ -162,7 +184,7 @@ def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
 
 def ensure_all_standard(db: sqlite3.Connection) -> None:
     for r in db.execute("SELECT id FROM entry_sheets").fetchall():
-        migrate_education(db, r["id"])
+        migrate_cards(db, r["id"])
         ensure_standard(db, r["id"])
     db.commit()
 
@@ -228,7 +250,7 @@ def create_sheet(payload: EntrySheetIn, db: sqlite3.Connection = Depends(get_db)
         [*values.values(), now, now],
     ).lastrowid
     sync_questions(db, sheet_id, payload.questions)
-    seed_education(db, sheet_id)
+    seed_cards(db, sheet_id)
     db.commit()
     return sheet_detail(db, sheet_id)
 
@@ -252,7 +274,7 @@ def delete_sheet(sheet_id: int, db: sqlite3.Connection = Depends(get_db)):
     return Response(status_code=204)
 
 
-# ---------- cards: 学歴 entries and extra 自己PR entries ----------
+# ---------- cards: 学歴 entries and the 自己PR・志望動機 modules ----------
 
 def get_card(db: sqlite3.Connection, sheet_id: int, card_id: int) -> dict:
     row = db.execute("SELECT * FROM es_cards WHERE id = ? AND sheet_id = ?", (card_id, sheet_id)).fetchone()

@@ -125,7 +125,7 @@ class EsVersionPatch(BaseModel):
 
 class EsCardIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["education", "pr"] = "education"  # only used when creating
+    kind: Literal["education", "pr", "research", "motivation", "skills"] = "education"  # only used when creating
 
 
 class EsCardOrder(BaseModel):

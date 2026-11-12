@@ -30,15 +30,36 @@ DEFAULT_EDUCATION: list[tuple[str, list[str]]] = [
     ("大学院（修士）", ["大学院名", "研究科・専攻名", "入学年月", "卒業（予定）年月"]),
     ("大学院（博士）", ["大学院名", "研究科・専攻名", "入学年月", "卒業（予定）年月"]),
 ]
-# fields (label, kind) of a card the user adds; a "pr" card sits right below the built-in 自己PR
-CARD_FIELDS: dict[str, list[tuple[str, str]]] = {
+# Card types. A card is a named group of fields the user can rename, delete, reorder and add (table es_cards). Each type
+# has the fields a new card of it starts with and the section whose heading its cards are listed under.
+CARD_FIELDS: dict[str, list[tuple[str, str]]] = {  # (label, kind)
     "education": [(field, "text") for field in ["学校名", "専攻・学科名", "入学年月", "卒業年月"]],
     "pr": [("タイトル", "text"), ("本文", "textarea")],
+    "research": [("タイトル", "text"), ("概要", "textarea")],
+    "motivation": [("本文", "textarea")],
+    "skills": [("内容", "textarea")],
 }
-# earlier releases stored the default cards as locked built-in questions under these keys; they are converted to cards
-LEGACY_EDUCATION_KEYS = {f"{group}/{field}" for group, fields in DEFAULT_EDUCATION for field in fields}
+PR_SECTION = "自己PR・志望動機"
+CARD_SECTION = {"education": "学歴", "pr": PR_SECTION, "research": PR_SECTION, "motivation": PR_SECTION, "skills": PR_SECTION}
 
 RESEARCH = "研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"
+# the cards in the 自己PR・志望動機 section that a new sheet starts with: (type, name)
+DEFAULT_PR_CARDS = [
+    ("pr", "自己PR"),
+    ("research", RESEARCH),
+    ("motivation", "志望動機および入社後に取り組みたいこと"),
+    ("skills", "使用できるプログラミング言語、使用期間、レベル"),
+]
+# Earlier releases kept these as locked built-in questions under the keys below; they are converted into cards.
+# (type, keys of the old rows, field label to use when the old row was a bare question that becomes the card's name)
+LEGACY_EDUCATION_KEYS = {f"{group}/{field}" for group, fields in DEFAULT_EDUCATION for field in fields}
+LEGACY_CARDS: list[tuple[str, set[str], str | None]] = [
+    ("education", LEGACY_EDUCATION_KEYS, None),
+    ("pr", {"自己PR/タイトル", "/自己PR（冒頭にタイトルを付ける）"}, None),
+    ("research", {f"{RESEARCH}/タイトル", f"/{RESEARCH}"}, None),
+    ("motivation", {"/志望動機および入社後に取り組みたいこと"}, "本文"),
+    ("skills", {"/使用できるプログラミング言語、使用期間、レベル（例：Python/2年/基本的な実装ができる）"}, "内容"),
+]
 
 STANDARD_QUESTIONS: list[dict] = [
     _section("基本情報"),
@@ -55,12 +76,6 @@ STANDARD_QUESTIONS: list[dict] = [
     _text("日本語のレベル"),
     _area("日本語以外に使用できる言語とレベル（母国語・ビジネス・日常会話・初級のいずれか）"),
     _section("自己PR・志望動機"),
-    _text("タイトル", "自己PR"),
-    {"kind": "textarea", "group": "自己PR", "question": "本文", "options": []},
-    _text("タイトル", RESEARCH),
-    {"kind": "textarea", "group": RESEARCH, "question": "概要", "options": []},
-    _area("志望動機および入社後に取り組みたいこと"),
-    _area("使用できるプログラミング言語、使用期間、レベル"),
     _area("取得資格、受賞歴"),
     _section("備考"),
     _area("備考（事前に伝えておきたいこと）"),
@@ -69,14 +84,11 @@ STANDARD_QUESTIONS: list[dict] = [
 # These were reworded (例 hints and the 学歴 title lost their extra text). Their keys stay as they were, so sheets that already hold the rows
 # (and the answers in them) keep matching; the wording itself is reset to the text above.
 _OLD_KEYS = {
-    f"{RESEARCH}/概要": f"/{RESEARCH}",  # the old single box becomes the summary, keeping its answers
-    "自己PR/本文": "/自己PR（冒頭にタイトルを付ける）",  # the old single box becomes the body, keeping its answers
     "§/学歴": "§/学歴（小学校〜博士）",
     "/生年月日": "/生年月日（例：2000/03/29）",
     f"{OVERSEAS}/期間": f"{OVERSEAS}/期間（例：2003年1月～2023年6月）",
     f"{OVERSEAS}/理由": f"{OVERSEAS}/理由（例：母国/家族の転勤に同行 など）",
     "/日本語のレベル": "/日本語のレベル（例：N1）",
-    "/使用できるプログラミング言語、使用期間、レベル": "/使用できるプログラミング言語、使用期間、レベル（例：Python/2年/基本的な実装ができる）",
 }
 
 for _q in STANDARD_QUESTIONS:  # key = where the question sits, so it survives reordering of this list
