@@ -221,7 +221,7 @@ async function removeEvent(e) {
 </script>
 
 <template>
-  <div v-if="offer" class="page wide">
+  <div v-if="offer" class="page">
     <RouterLink to="/offers" class="back">{{ $t('offerDetail.backToList') }}</RouterLink>
 
     <div class="page-head">

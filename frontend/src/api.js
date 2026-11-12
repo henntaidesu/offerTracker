@@ -91,6 +91,8 @@ export const api = {
   getResearch: (id) => request('GET', `/offers/${id}/research`),
   runResearch: (id) => request('POST', `/offers/${id}/research`),
   researchStatus: (id) => request('GET', `/offers/${id}/research/status`),
+  researchRuns: (id) => request('GET', `/offers/${id}/research/runs`),
+  researchRun: (runId) => request('GET', `/research/runs/${runId}`),
   batchResearchStatus: () => request('GET', '/research/batch'),
   startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
   cancelBatchResearch: () => request('DELETE', '/research/batch'),

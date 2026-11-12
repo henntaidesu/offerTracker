@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso, save_settings
 from .i18n import get_lang
-from .research import ResearchError, batch_research, key_status, list_models, load_report, research_jobs, save_api_key
+from .research import (ResearchError, batch_research, key_status, list_models, list_runs, load_report, load_run,
+                       research_jobs, save_api_key)
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .entry_sheets import ensure_all_standard
@@ -309,6 +310,21 @@ def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: 
 @app.get("/api/offers/{offer_id}/research/status")
 def research_status(offer_id: int):
     return research_jobs.snapshot(offer_id)
+
+
+@app.get("/api/offers/{offer_id}/research/runs")
+def research_runs(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Earlier runs for this offer's company, newest first (without their logs)."""
+    return list_runs(db, fetch_offer(db, offer_id)["company"])
+
+
+@app.get("/api/research/runs/{run_id}")
+def research_run(run_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """One run's full record: stage timeline and every DeepSeek exchange (prompt, reasoning, answer)."""
+    run = load_run(db, run_id)
+    if run is None:
+        raise HTTPException(404, detail={"code": "errors.research_run_not_found"})
+    return run
 
 
 @app.get("/api/research/batch")

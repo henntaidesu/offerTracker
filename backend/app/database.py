@@ -53,6 +53,22 @@ CREATE TABLE IF NOT EXISTS company_reports (
     created_at TEXT    NOT NULL
 );
 
+-- every company-research run, kept for review: log = JSON {stages, calls} with each DeepSeek exchange
+-- (prompt, reasoning, answer); timing = JSON {stages: {code: seconds}, summary_chars} feeds later runs' ETA
+CREATE TABLE IF NOT EXISTS research_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    company     TEXT    NOT NULL,
+    offer_id    INTEGER,
+    model       TEXT    NOT NULL DEFAULT '',
+    ok          INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,                          -- JSON {code, params} when the run failed
+    seconds     REAL,
+    timing      TEXT    NOT NULL DEFAULT '{}',
+    log         TEXT    NOT NULL DEFAULT '{}',
+    started_at  TEXT    NOT NULL,
+    finished_at TEXT
+);
+
 -- job postings (募集要項) fetched from a site; data is the site's raw JSON
 CREATE TABLE IF NOT EXISTS job_postings (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -183,6 +199,7 @@ CREATE INDEX IF NOT EXISTS idx_es_versions_sheet ON es_versions(sheet_id);
 CREATE INDEX IF NOT EXISTS idx_es_cards_sheet ON es_cards(sheet_id, position);
 CREATE INDEX IF NOT EXISTS idx_es_versions_offer ON es_versions(offer_id);
 CREATE INDEX IF NOT EXISTS idx_es_snapshots ON es_snapshots(version_id, id);
+CREATE INDEX IF NOT EXISTS idx_research_runs_company ON research_runs(company, id);
 """
 
 

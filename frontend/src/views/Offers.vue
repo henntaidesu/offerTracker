@@ -199,7 +199,7 @@ function deadlineClass(o) {
 </script>
 
 <template>
-  <div class="page wide">
+  <div class="page">
     <div class="page-head">
       <div>
         <h1>{{ $t('offers.title') }}</h1>

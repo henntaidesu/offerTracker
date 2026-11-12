@@ -116,7 +116,7 @@ async function askNotify() {
 </script>
 
 <template>
-  <div class="page wide">
+  <div class="page">
     <div class="page-head">
       <div>
         <h1>{{ $t('schedule.calendarTitle') }}</h1>

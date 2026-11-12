@@ -43,8 +43,7 @@ h2 { font-size: 15px; }
 .text-2 { color: var(--text-2); }
 
 /* ---------- layout pieces ---------- */
-.page { padding: 28px 32px 48px; max-width: 1400px; margin: 0 auto; }
-.page.wide { max-width: none; }
+.page { padding: 28px 32px 48px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
 .page-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 

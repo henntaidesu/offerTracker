@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -535,12 +536,89 @@ def _parse_json(text: str) -> dict:
         raise
 
 
-def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature: float = 0.3) -> dict:
-    """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out."""
+class Trace:
+    """One research run as it happens: the stage timeline and every DeepSeek exchange (prompt, reasoning, answer).
+    The page reads it while the run is going (the answer streams in); it is saved to research_runs afterwards."""
+
+    def __init__(self):
+        self.t0 = time.time()
+        self.stages: list[dict] = []  # {code, start, end}: seconds from the start of the run
+        self.calls: list[dict] = []
+        self._lock = threading.Lock()
+
+    def now(self) -> float:
+        return round(time.time() - self.t0, 2)
+
+    def stage(self, code: str):
+        with self._lock:
+            if self.stages and self.stages[-1]["code"] == code:
+                return
+            t = self.now()
+            if self.stages:
+                self.stages[-1]["end"] = t
+            self.stages.append({"code": code, "start": t, "end": None})
+
+    def call(self, stage: str, label: str, model: str, messages: list[dict]) -> dict:
+        with self._lock:
+            call = {"id": len(self.calls) + 1, "stage": stage, "label": label, "model": model, "messages": messages,
+                    "reasoning": "", "content": "", "finish_reason": None, "usage": None, "error": None,
+                    "start": self.now(), "seconds": None}
+            self.calls.append(call)
+        return call
+
+    def end(self):
+        with self._lock:
+            if self.stages and self.stages[-1]["end"] is None:
+                self.stages[-1]["end"] = self.now()
+
+    def timing(self) -> dict:
+        stages = {}
+        for s in self.stages:
+            if s["end"] is not None:
+                stages[s["code"]] = round(stages.get(s["code"], 0) + s["end"] - s["start"], 1)
+        summary = next((c for c in reversed(self.calls) if c["stage"] == "research.stage_summarize"), None)
+        return {"stages": stages, "summary_chars": len(summary["reasoning"]) + len(summary["content"]) if summary else None}
+
+    def dump(self) -> dict:
+        with self._lock:
+            return {"stages": [dict(s) for s in self.stages], "calls": [dict(c) for c in self.calls]}
+
+
+def _stream(req: urllib.request.Request, call: dict):
+    """Read a streamed chat completion (SSE) into call: reasoning (thinking models only), content, usage."""
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+        for raw in res:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue  # blank separators and ': keep-alive' comments
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if chunk.get("usage"):
+                call["usage"] = chunk["usage"]
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                if delta.get("reasoning_content"):
+                    call["reasoning"] += delta["reasoning_content"]
+                if delta.get("content"):
+                    call["content"] += delta["content"]
+                if choice.get("finish_reason"):
+                    call["finish_reason"] = choice["finish_reason"]
+
+
+def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature: float = 0.3, call: dict | None = None) -> dict:
+    """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out.
+    The answer is streamed into call (a Trace call) so the page can show the reasoning while it is written."""
     key = api_key()
     if not key:
         raise ResearchError("research.no_api_key")
-    body = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    call = call if call is not None else {"reasoning": "", "content": ""}
+    body = {"model": model, "messages": messages, "max_tokens": max_tokens,
+            "stream": True, "stream_options": {"include_usage": True}}
     if model == "deepseek-reasoner":
         body["max_tokens"] = max(max_tokens, 16384)  # reasoning tokens count toward max_tokens
     else:
@@ -551,18 +629,24 @@ def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature:
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
     )
+    started = time.time()
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
-            data = json.load(res)
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:300]
-        raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
-    try:
-        return _parse_json(data["choices"][0]["message"]["content"])
-    except (KeyError, IndexError, json.JSONDecodeError) as e:
-        raise ResearchError("research.deepseek_bad_json") from e
+        try:
+            _stream(req, call)
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:300]
+            raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
+        try:
+            return _parse_json(call["content"])
+        except json.JSONDecodeError as e:
+            raise ResearchError("research.deepseek_bad_json") from e
+    except ResearchError as e:
+        call["error"] = {"code": e.code, "params": e.params}
+        raise
+    finally:
+        call["seconds"] = round(time.time() - started, 1)
 
 
 def _page_key(out: dict, page: dict) -> str:
@@ -574,14 +658,16 @@ def _page_key(out: dict, page: dict) -> str:
     return "other" if key == "official" else key
 
 
-def extract_page(company: str, page: dict, model: str) -> dict:
+def extract_page(company: str, page: dict, model: str, trace: Trace | None = None) -> dict:
     """Facts of one fetched page; a failed call just yields no facts."""
     kind = "公司官网" if page["official"] else page["url"]
+    messages = [
+        {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind)},
+        {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
+    ]
+    call = trace.call("research.stage_extract", f"[{page['n']}] {page['title'] or page['url']}", model, messages) if trace else None
     try:
-        out = _chat([
-            {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind)},
-            {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
-        ], model, max_tokens=3000, temperature=0.1)
+        out = _chat(messages, model, max_tokens=3000, temperature=0.1, call=call)
     except ResearchError as e:
         if e.code == "research.no_api_key":
             raise
@@ -604,14 +690,17 @@ def _web_text(pages: list[dict]) -> str:
     return "\n".join(lines) if len(lines) > 1 else "【网络资料】没有找到这家公司的相关网页。"
 
 
-def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", lang: str = "zh") -> dict:
+def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", lang: str = "zh",
+                  trace: Trace | None = None) -> dict:
     words = RESULT_WORDS.get(lang, RESULT_WORDS["zh"])
     system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"],
                                   output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]))
-    return _chat([
+    messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text()]))},
-    ], model)
+    ]
+    call = trace.call("research.stage_summarize", offer["company"], model, messages) if trace else None
+    return _chat(messages, model, call=call)
 
 
 CITE = re.compile(r"\[(\d+)\]")
@@ -706,10 +795,124 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
     return {"company": row["company"], "model": row["model"], "created_at": row["created_at"], **json.loads(row["report"])}
 
 
-def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str = "zh") -> dict:
-    say = progress or (lambda *_: None)
+RUNS_KEPT = 10  # research_runs rows kept per company (each holds every prompt, so they are large)
+# stages in run order and their duration when there is no earlier run to learn from (seconds)
+STAGE_ORDER = ["research.stage_prepare", "research.stage_search", "research.stage_crawl_site",
+               "research.stage_fetch_pages", "research.stage_extract", "research.stage_summarize"]
+DEFAULT_TIMING = {
+    "stages": {"research.stage_prepare": 1, "research.stage_search": 40, "research.stage_crawl_site": 25,
+               "research.stage_fetch_pages": 20, "research.stage_extract": 60, "research.stage_summarize": 120},
+    "summary_chars": 9000,  # reasoning + answer of the summary call
+}
+
+
+def expected_timing(db: sqlite3.Connection, model: str) -> dict:
+    """Average stage durations of the latest successful runs (same model first), for the progress bar / ETA."""
+    rows = db.execute("SELECT timing FROM research_runs WHERE ok = 1 AND model = ? ORDER BY id DESC LIMIT 8", (model,)).fetchall()
+    if not rows:
+        rows = db.execute("SELECT timing FROM research_runs WHERE ok = 1 ORDER BY id DESC LIMIT 8").fetchall()
+    timings = [json.loads(r["timing"]) for r in rows]
+    stages = {}
+    for code, default in DEFAULT_TIMING["stages"].items():
+        seen = [t["stages"][code] for t in timings if code in (t.get("stages") or {})]
+        stages[code] = sum(seen) / len(seen) if seen else default
+    chars = [t["summary_chars"] for t in timings if t.get("summary_chars")]
+    return {"stages": stages, "summary_chars": sum(chars) / len(chars) if chars else DEFAULT_TIMING["summary_chars"]}
+
+
+def estimate(trace: Trace, expected: dict, done: int, total: int) -> dict:
+    """-> {progress 0-1, eta seconds, elapsed}. The current stage's rest comes from its own pace once it is under way,
+    later stages from earlier runs' averages."""
+    elapsed = trace.now()
+    stages = expected["stages"]
+    if not trace.stages:
+        return {"progress": 0, "eta": round(sum(stages.values())), "elapsed": elapsed}
+    cur = trace.stages[-1]
+    code = cur["code"]
+    if code == "research.stage_summarize":
+        call = next((c for c in reversed(trace.calls) if c["stage"] == code), None)
+        written = len(call["reasoning"]) + len(call["content"]) if call else 0
+        frac = min(0.95, written / expected["summary_chars"])
+    else:
+        frac = min(1.0, done / total) if total else 0.0
+    in_stage = elapsed - cur["start"]
+    planned = stages.get(code, 0)
+    if frac >= 0.15 and in_stage > 3:
+        rest = in_stage * (1 - frac) / frac
+    else:
+        rest = max(planned - in_stage, planned * (1 - frac))
+    idx = STAGE_ORDER.index(code) if code in STAGE_ORDER else len(STAGE_ORDER)
+    rest += sum(stages[s] for s in STAGE_ORDER[idx + 1:])
+    return {"progress": round(elapsed / (elapsed + rest), 3) if elapsed + rest else 0, "eta": round(rest), "elapsed": round(elapsed)}
+
+
+def _start_run(db: sqlite3.Connection, offer: dict, model: str) -> int:
+    run_id = db.execute(
+        "INSERT INTO research_runs (company, offer_id, model, started_at) VALUES (?, ?, ?, ?)",
+        (offer["company"], offer["id"], model, now_iso()),
+    ).lastrowid
+    db.execute(
+        "DELETE FROM research_runs WHERE company = ? AND id NOT IN"
+        " (SELECT id FROM research_runs WHERE company = ? ORDER BY id DESC LIMIT ?)",
+        (offer["company"], offer["company"], RUNS_KEPT),
+    )
+    db.commit()
+    return run_id
+
+
+def _finish_run(db: sqlite3.Connection, run_id: int, trace: Trace, error: dict | None):
+    trace.end()
+    db.execute(
+        "UPDATE research_runs SET ok = ?, error = ?, seconds = ?, timing = ?, log = ?, finished_at = ? WHERE id = ?",
+        (error is None, json.dumps(error, ensure_ascii=False) if error else None, trace.now(),
+         json.dumps(trace.timing()), json.dumps(trace.dump(), ensure_ascii=False), now_iso(), run_id),
+    )
+    db.commit()
+
+
+def list_runs(db: sqlite3.Connection, company: str) -> list[dict]:
+    rows = db.execute(
+        "SELECT id, model, ok, error, seconds, started_at, finished_at, json_array_length(log, '$.calls') AS calls"
+        " FROM research_runs WHERE company = ? ORDER BY id DESC", (company,),
+    )
+    return [{**dict(r), "ok": bool(r["ok"]), "error": json.loads(r["error"]) if r["error"] else None} for r in rows]
+
+
+def load_run(db: sqlite3.Connection, run_id: int) -> dict | None:
+    row = db.execute("SELECT * FROM research_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    out = {k: row[k] for k in row.keys() if k not in ("log", "timing", "error")}
+    return {**out, "ok": bool(row["ok"]), "error": json.loads(row["error"]) if row["error"] else None, **json.loads(row["log"])}
+
+
+def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str = "zh", trace: Trace | None = None) -> dict:
+    """Runs the research and records it (stages + every DeepSeek exchange) in research_runs, also when it fails."""
     if not api_key():
         raise ResearchError("research.no_api_key")
+    trace = trace or Trace()
+    # one model for the whole run, so every stage of a report comes from the same model
+    model = get_settings(db)["deepseek_model"]
+    run_id = _start_run(db, offer, model)
+    error = None
+    try:
+        return _research(db, offer, model, run_id, progress, lang, trace)
+    except ResearchError as e:
+        error = {"code": e.code, "params": e.params}
+        raise
+    except Exception as e:
+        error = {"code": "research.failed", "params": {"detail": str(e)}}
+        raise
+    finally:
+        _finish_run(db, run_id, trace, error)
+
+
+def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, progress, lang: str, trace: Trace) -> dict:
+    def say(code, done, total):
+        trace.stage(code)
+        if progress:
+            progress(code, done, total)
+
     try:
         pages = gather(offer["company"], say)
     except SearchUnavailable as e:
@@ -718,18 +921,18 @@ def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str
         # no web material at all: a report built on nothing would look like a real assessment, so don't save it
         raise ResearchError("research.no_pages")
 
-    # one model for the whole run, so every stage of a report comes from the same model
-    model = get_settings(db)["deepseek_model"]
     say("research.stage_extract", 0, len(pages))
     with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
-        for i, (page, got) in enumerate(zip(pages, pool.map(lambda p: extract_page(offer["company"], p, model), pages)), 1):
+        got_all = pool.map(lambda p: extract_page(offer["company"], p, model, trace), pages)
+        for i, (page, got) in enumerate(zip(pages, got_all), 1):
             page.update(got)
             say("research.stage_extract", i, len(pages))
 
     say("research.stage_summarize", 0, 1)
     postings = _postings(db, offer["id"])
     degree = get_settings(db)["degree"]
-    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang)
+    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang, trace)
+    report["run_id"] = run_id
     used = {p["n"] for p in pages if p["facts"]}
     report["sources"] = [
         {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
@@ -770,10 +973,28 @@ class ResearchJobs:
     def __init__(self):
         self._lock = threading.Lock()
         self._jobs: dict[int, dict] = {}
+        self._traces: dict[int, tuple[Trace, dict]] = {}  # running offer -> (its trace, expected timing)
 
     def snapshot(self, offer_id: int) -> dict:
         with self._lock:
-            return dict(self._jobs.get(offer_id) or {"running": False, "code": "", "params": {}})
+            job = dict(self._jobs.get(offer_id) or {"running": False, "code": "", "params": {}})
+            trace, expected = self._traces.get(offer_id) or (None, None)
+        if job["running"] and trace:
+            job.update(estimate(trace, expected, job.get("done", 0), job.get("total", 0)))
+            job["live"] = self._live(trace)
+        return job
+
+    @staticmethod
+    def _live(trace: Trace) -> dict | None:
+        """The exchange worth watching: the summary call once it started, else the latest unfinished page extraction."""
+        calls = list(trace.calls)
+        call = next((c for c in reversed(calls) if c["stage"] == "research.stage_summarize"), None) \
+            or next((c for c in reversed(calls) if c["seconds"] is None), None)
+        if not call:
+            return None
+        return {"id": call["id"], "stage": call["stage"], "label": call["label"], "model": call["model"],
+                "reasoning": call["reasoning"], "content": call["content"], "done": call["seconds"] is not None,
+                "calls_done": sum(c["seconds"] is not None for c in calls), "calls": len(calls)}
 
     def _set(self, offer_id: int, **kw):
         with self._lock:
@@ -790,15 +1011,21 @@ class ResearchJobs:
 
     def _run(self, offer: dict, lang: str):
         db = connect()
+        trace = Trace()
+        trace.stage("research.stage_prepare")
+        with self._lock:
+            self._traces[offer["id"]] = (trace, expected_timing(db, model_name()))
         try:
             research_offer(db, offer,
-                           lambda code, done, total: self._set(offer["id"], code=code, done=done, total=total), lang)
+                           lambda code, done, total: self._set(offer["id"], code=code, done=done, total=total), lang, trace)
         except ResearchError as e:
             self._set(offer["id"], error={"code": e.code, "params": e.params})
         except Exception as e:  # keep the job state consistent on unexpected failures
             self._set(offer["id"], error={"code": "research.failed", "params": {"detail": str(e)}})
         finally:
             db.close()
+            with self._lock:
+                self._traces.pop(offer["id"], None)
             self._set(offer["id"], running=False, finished_at=now_iso())
 
 

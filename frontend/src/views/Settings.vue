@@ -137,7 +137,7 @@ async function saveKey(key) {
 </template>
 
 <style scoped>
-.card { max-width: 640px; margin-bottom: 16px; }
+.card { margin-bottom: 16px; }
 .key-row { display: flex; gap: 8px; }
 .key-row .input { flex: 1; }
 .desc { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.7; }

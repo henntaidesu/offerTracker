@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { formatDateTime, formatSalary, scoreColor } from '../constants'
 import CiteText from './CiteText.vue'
+import ResearchLog from './ResearchLog.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 const { t, te } = useI18n()
@@ -13,6 +14,10 @@ const meta = ref(null)
 const report = ref(null)
 const running = ref(false)
 const job = ref(null)
+const runs = ref([])
+const logRun = ref(null) // run id shown in the log dialog; null = closed
+const progress = ref(0) // never moves backwards, though the backend estimate can
+const thinking = ref(null) // the summary call behind the current report, loaded when its section is opened
 let poller
 
 // status text comes from the backend as a code + params; without a translation the bare code is shown (as in api.js)
@@ -30,11 +35,14 @@ async function load() {
   clearTimeout(poller)
   try {
     let status
-    ;[meta.value, report.value, status] = await Promise.all([
+    ;[meta.value, report.value, status, runs.value] = await Promise.all([
       meta.value ?? api.researchMeta(),
       api.getResearch(props.offer.id),
       api.researchStatus(props.offer.id),
+      api.researchRuns(props.offer.id),
     ])
+    thinking.value = null
+    progress.value = 0
     if (status.running) follow(status)
   } catch (e) {
     toast(e.message, 'err')
@@ -48,14 +56,17 @@ function follow(status) {
   job.value = status
   running.value = status.running
   if (!status.running) return
+  progress.value = Math.max(progress.value, status.progress ?? 0)
   poller = setTimeout(async () => {
     try {
       const next = await api.researchStatus(props.offer.id)
       if (!next.running) {
         running.value = false
         job.value = null
+        runs.value = await api.researchRuns(props.offer.id)
         if (next.error) return toast(backendText(next.error.code, next.error.params), 'err')
         report.value = await api.getResearch(props.offer.id)
+        thinking.value = null
         toast(t('researchCard.done'))
       } else {
         follow(next)
@@ -64,10 +75,11 @@ function follow(status) {
       running.value = false
       toast(e.message, 'err')
     }
-  }, 2000)
+  }, 1500)
 }
 
 async function run() {
+  progress.value = 0
   try {
     follow(await api.runResearch(props.offer.id))
   } catch (e) {
@@ -81,6 +93,29 @@ const jobText = computed(() => {
   const stage = backendText(j.code, j.params) || t('researchCard.investigating')
   return j.total ? `${stage} ${j.done}/${j.total}` : stage
 })
+// m:ss
+const clock = (s) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
+const live = computed(() => job.value?.live ?? null)
+const SUMMARY = 'research.stage_summarize'
+// keep the reasoning box scrolled to the newest text unless the user scrolled up to read
+const thinkBox = ref(null)
+watch(() => live.value?.reasoning, async () => {
+  const el = thinkBox.value
+  const atBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40
+  await nextTick()
+  if (atBottom && thinkBox.value) thinkBox.value.scrollTop = thinkBox.value.scrollHeight
+})
+
+async function loadThinking(e) {
+  if (!e.target.open || thinking.value || !report.value?.run_id) return
+  try {
+    const r = await api.researchRun(report.value.run_id)
+    thinking.value = r.calls.find((c) => c.stage === SUMMARY) ?? { reasoning: '' }
+  } catch (err) {
+    toast(err.message, 'err')
+  }
+}
+
 const sources = computed(() => report.value?.sources ?? [])
 const usedSources = computed(() => sources.value.filter((s) => s.used))
 const housingRows = computed(() => rows(meta.value?.housing_fields, report.value?.housing, t('researchCard.housingMissing')))
@@ -200,17 +235,50 @@ const texts = computed(() => [
   <div class="card research">
     <div class="card-head">
       <h2>{{ $t('researchCard.title') }}</h2>
-      <button class="btn sm" :disabled="running || meta?.configured === false" @click="run">
-        {{ running ? jobText : report ? $t('researchCard.button.rerun') : $t('researchCard.button.start') }}
-      </button>
+      <div class="head-actions">
+        <button v-if="runs.length" class="btn sm ghost" @click="logRun = report?.run_id ?? runs[0].id">
+          {{ $t('researchCard.log.button', { n: runs.length }) }}
+        </button>
+        <button class="btn sm" :disabled="running || meta?.configured === false" @click="run">
+          {{ running ? $t('researchCard.investigating') : report ? $t('researchCard.button.rerun') : $t('researchCard.button.start') }}
+        </button>
+      </div>
+    </div>
+
+    <div v-if="running" class="card-body run">
+      <div class="phead">
+        <span>{{ jobText }}</span>
+        <span class="muted small num">
+          {{ Math.round(progress * 100) }}%
+          <template v-if="job?.elapsed != null"> · {{ $t('researchCard.progress.elapsed', { t: clock(job.elapsed) }) }}</template>
+          <template v-if="job?.eta != null"> · {{ $t('researchCard.progress.eta', { t: clock(job.eta) }) }}</template>
+        </span>
+      </div>
+      <div class="pbar"><i :style="{ width: progress * 100 + '%' }" /></div>
+
+      <div v-if="live" class="live">
+        <div class="lhead small">
+          <span class="dot" :class="{ idle: live.done }" />
+          <span v-if="live.stage === SUMMARY">{{ live.done ? $t('researchCard.live.summaryDone') : $t('researchCard.live.summary', { model: live.model }) }}</span>
+          <span v-else class="ellipsis">{{ $t('researchCard.live.extract', { label: live.label }) }}</span>
+          <span class="muted">{{ $t('researchCard.live.calls', { done: live.calls_done, total: live.calls }) }}</span>
+        </div>
+        <template v-if="live.reasoning">
+          <div class="ltitle small muted">{{ $t('researchCard.live.reasoning', { n: live.reasoning.length }) }}</div>
+          <pre ref="thinkBox" class="think">{{ live.reasoning }}</pre>
+        </template>
+        <p v-else-if="live.stage === SUMMARY && live.content" class="small muted">{{ $t('researchCard.live.noReasoning') }}</p>
+        <details v-if="live.content" class="lout">
+          <summary class="small muted">{{ $t('researchCard.live.output', { n: live.content.length }) }}</summary>
+          <pre>{{ live.content }}</pre>
+        </details>
+      </div>
     </div>
 
     <div v-if="meta?.configured === false" class="card-body muted">
       {{ $t('researchCard.noKey.before') }}<RouterLink to="/settings" class="link">{{ $t('researchCard.noKey.link') }}</RouterLink>{{ $t('researchCard.noKey.middle') }}<code>DEEPSEEK_API_KEY</code>{{ $t('researchCard.noKey.after') }}
     </div>
-    <div v-else-if="!report" class="card-body muted">
-      {{ running ? $t('researchCard.running', { job: jobText }) : $t('researchCard.empty') }}
-    </div>
+    <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty') }}</div>
 
     <template v-else>
       <div class="card-body score-row">
@@ -306,6 +374,17 @@ const texts = computed(() => [
         </section>
       </div>
 
+      <div v-if="report.run_id" class="card-body">
+        <details class="thinking" @toggle="loadThinking">
+          <summary><h3>{{ $t('researchCard.section.thinking') }} <span class="muted small">{{ $t('researchCard.section.thinkingHint') }}</span></h3></summary>
+          <template v-if="thinking">
+            <pre v-if="thinking.reasoning" class="think">{{ thinking.reasoning }}</pre>
+            <p v-else class="muted small">{{ $t('researchCard.live.noReasoning') }}</p>
+            <button class="btn sm ghost" @click="logRun = report.run_id">{{ $t('researchCard.section.thinkingFull') }}</button>
+          </template>
+        </details>
+      </div>
+
       <div v-if="sources.length" class="card-body">
         <h3>{{ $t('researchCard.section.sources') }} <span class="muted small">{{ $t('researchCard.section.sourcesHint') }}</span></h3>
         <ol class="sources">
@@ -322,6 +401,7 @@ const texts = computed(() => [
         <template v-else>{{ $t('researchCard.disclaimer.legacy') }}</template>
       </p>
     </template>
+    <ResearchLog v-if="logRun != null" :runs="runs" :run-id="logRun" @close="logRun = null" />
   </div>
 </template>
 
@@ -330,6 +410,32 @@ const texts = computed(() => [
 .link:hover { text-decoration: underline; }
 .research code { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
 .small { font-size: 12px; }
+.head-actions { display: flex; gap: 8px; }
+
+.run { border-bottom: 1px solid var(--border); }
+.phead { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+.pbar { height: 8px; border-radius: 4px; background: var(--surface-3); margin: 8px 0 4px; overflow: hidden; }
+.pbar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width 1.2s linear; }
+.live { margin-top: 12px; }
+.lhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+.dot.idle { animation: none; background: var(--ok); }
+@keyframes pulse { 50% { opacity: .3; } }
+.ltitle { margin: 8px 0 4px; }
+.research pre {
+  margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; border-radius: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono); font-size: 12px;
+  line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--text-2);
+}
+.research pre.think { font-family: inherit; color: var(--muted); }
+.lout { margin-top: 8px; }
+.lout summary, .thinking summary { cursor: pointer; }
+.thinking summary { list-style: none; }
+.thinking summary h3 { display: inline; }
+.thinking summary::before { content: '▸ '; color: var(--muted); }
+.thinking[open] summary::before { content: '▾ '; }
+.thinking pre { max-height: 480px; margin: 8px 0; }
 h3 { margin: 14px 0 8px; font-size: 13px; color: var(--text-2); font-weight: 600; }
 h3:first-child { margin-top: 0; }
 
@@ -358,7 +464,6 @@ h3:first-child { margin-top: 0; }
 .sn { flex: none; min-width: 20px; height: 18px; padding: 0 4px; border-radius: 4px; text-align: center; font-size: 11px; line-height: 18px; background: var(--accent-soft); color: var(--accent); }
 .sn.official { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .unused .sn { background: var(--surface-3); color: var(--muted); }
-.summary { max-width: 980px; }
 .summary p { margin: 4px 0 6px; line-height: 1.7; color: var(--text-2); }
 
 .money { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }

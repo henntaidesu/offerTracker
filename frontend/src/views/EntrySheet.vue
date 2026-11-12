@@ -446,7 +446,7 @@ async function removeSheet() {
 </script>
 
 <template>
-  <div class="page wide es-page">
+  <div class="page">
     <div class="page-head">
       <div>
         <RouterLink to="/entry-sheets" class="back">{{ $t('entrySheet.backLink') }}</RouterLink>
@@ -655,7 +655,6 @@ async function removeSheet() {
 .head-right { display: flex; align-items: center; gap: 12px; }
 .hint { margin: 0 0 12px; }
 .sec { margin: 22px 0 12px; padding: 8px 12px; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px; font-size: 14px; }
-.es-page { max-width: 1280px; }
 .es-body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
 .sidenav { position: sticky; top: 12px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .sidenav nav { display: flex; flex-direction: column; gap: 2px; }
@@ -668,7 +667,7 @@ async function removeSheet() {
 .status { color: var(--muted); }
 .status.err { color: var(--danger); }
 .navfoot { display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 4px; border-top: 1px solid var(--border); }
-.content { min-width: 0; max-width: 1000px; }
+.content { min-width: 0; }
 .part { padding: 12px 14px 14px; }
 .sec { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
 .blocks { display: flex; flex-direction: column; gap: 12px; }
