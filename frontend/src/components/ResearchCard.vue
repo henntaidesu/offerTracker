@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { formatDateTime, formatSalary, scoreColor } from '../constants'
 import CiteText from './CiteText.vue'
+import ResearchChat from './ResearchChat.vue'
 import ResearchLog from './ResearchLog.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
@@ -13,11 +14,13 @@ const { t, te } = useI18n()
 const meta = ref(null)
 const report = ref(null)
 const running = ref(false)
+const loaded = ref(false) // the button stays disabled until we know whether a run is already going
 const job = ref(null)
 const runs = ref([])
 const logRun = ref(null) // run id shown in the log dialog; null = closed
 const progress = ref(0) // never moves backwards, though the backend estimate can
-const thinking = ref(null) // the summary call behind the current report, loaded when its section is opened
+const runCalls = ref(null) // AI calls of the run behind the current report, loaded when its section is opened
+const liveCalls = ref([]) // AI calls of the running job, merged across polls (finished ones are sent in full once)
 let poller
 
 // status text comes from the backend as a code + params; without a translation the bare code is shown (as in api.js)
@@ -33,17 +36,22 @@ const UNKNOWN_VALUES = ['未知', 'Unknown', '不明']
 
 async function load() {
   clearTimeout(poller)
+  loaded.value = false
+  running.value = false
   try {
     let status
     ;[meta.value, report.value, status, runs.value] = await Promise.all([
       meta.value ?? api.researchMeta(),
       api.getResearch(props.offer.id),
       api.researchStatus(props.offer.id),
-      api.researchRuns(props.offer.id),
+      // the log list is optional: its failure must not hide a running job
+      api.researchRuns(props.offer.id).catch(() => []),
     ])
-    thinking.value = null
+    runCalls.value = null
+    liveCalls.value = []
     progress.value = 0
     if (status.running) follow(status)
+    loaded.value = true
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -52,21 +60,31 @@ watch(() => [props.offer.id, props.offer.company], load, { immediate: true })
 onUnmounted(() => clearTimeout(poller))
 
 // research runs in the background for a few minutes; poll its stage until it ends
+function mergeCalls(calls) {
+  if (!calls) return
+  const old = new Map(liveCalls.value.map((c) => [c.id, c]))
+  // calls the page already holds in full come back without reasoning / content: keep ours
+  liveCalls.value = calls.map((c) => ('content' in c ? c : { ...old.get(c.id), ...c }))
+}
+
 function follow(status) {
   job.value = status
   running.value = status.running
   if (!status.running) return
+  mergeCalls(status.calls)
   progress.value = Math.max(progress.value, status.progress ?? 0)
   poller = setTimeout(async () => {
     try {
-      const next = await api.researchStatus(props.offer.id)
+      const known = liveCalls.value.filter((c) => c.done && 'content' in c).map((c) => c.id)
+      const next = await api.researchStatus(props.offer.id, known)
       if (!next.running) {
         running.value = false
         job.value = null
-        runs.value = await api.researchRuns(props.offer.id)
+        liveCalls.value = []
+        runs.value = await api.researchRuns(props.offer.id).catch(() => runs.value)
         if (next.error) return toast(backendText(next.error.code, next.error.params), 'err')
         report.value = await api.getResearch(props.offer.id)
-        thinking.value = null
+        runCalls.value = null
         toast(t('researchCard.done'))
       } else {
         follow(next)
@@ -79,10 +97,17 @@ function follow(status) {
 }
 
 async function run() {
+  if (running.value) return
+  running.value = true // disable the button at once, before the server answers
+  job.value = null
+  liveCalls.value = []
   progress.value = 0
   try {
     follow(await api.runResearch(props.offer.id))
   } catch (e) {
+    // already running (started in another tab, or before a reload): show that run's progress instead
+    if (e.status === 409) return follow(await api.researchStatus(props.offer.id).catch(() => ({ running: false })))
+    running.value = false
     toast(e.message, 'err')
   }
 }
@@ -95,22 +120,13 @@ const jobText = computed(() => {
 })
 // m:ss
 const clock = (s) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
-const live = computed(() => job.value?.live ?? null)
-const SUMMARY = 'research.stage_summarize'
-// keep the reasoning box scrolled to the newest text unless the user scrolled up to read
-const thinkBox = ref(null)
-watch(() => live.value?.reasoning, async () => {
-  const el = thinkBox.value
-  const atBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40
-  await nextTick()
-  if (atBottom && thinkBox.value) thinkBox.value.scrollTop = thinkBox.value.scrollHeight
-})
+const liveDone = computed(() => liveCalls.value.filter((c) => c.done).length)
+const loadLivePrompt = async (c) => (await api.researchLiveCall(props.offer.id, c.id)).messages
 
-async function loadThinking(e) {
-  if (!e.target.open || thinking.value || !report.value?.run_id) return
+async function loadRunCalls(e) {
+  if (!e.target.open || runCalls.value || !report.value?.run_id) return
   try {
-    const r = await api.researchRun(report.value.run_id)
-    thinking.value = r.calls.find((c) => c.stage === SUMMARY) ?? { reasoning: '' }
+    runCalls.value = (await api.researchRun(report.value.run_id)).calls
   } catch (err) {
     toast(err.message, 'err')
   }
@@ -239,7 +255,7 @@ const texts = computed(() => [
         <button v-if="runs.length" class="btn sm ghost" @click="logRun = report?.run_id ?? runs[0].id">
           {{ $t('researchCard.log.button', { n: runs.length }) }}
         </button>
-        <button class="btn sm" :disabled="running || meta?.configured === false" @click="run">
+        <button class="btn sm" :disabled="running || !loaded || meta?.configured === false" @click="run">
           {{ running ? $t('researchCard.investigating') : report ? $t('researchCard.button.rerun') : $t('researchCard.button.start') }}
         </button>
       </div>
@@ -256,22 +272,9 @@ const texts = computed(() => [
       </div>
       <div class="pbar"><i :style="{ width: progress * 100 + '%' }" /></div>
 
-      <div v-if="live" class="live">
-        <div class="lhead small">
-          <span class="dot" :class="{ idle: live.done }" />
-          <span v-if="live.stage === SUMMARY">{{ live.done ? $t('researchCard.live.summaryDone') : $t('researchCard.live.summary', { model: live.model }) }}</span>
-          <span v-else class="ellipsis">{{ $t('researchCard.live.extract', { label: live.label }) }}</span>
-          <span class="muted">{{ $t('researchCard.live.calls', { done: live.calls_done, total: live.calls }) }}</span>
-        </div>
-        <template v-if="live.reasoning">
-          <div class="ltitle small muted">{{ $t('researchCard.live.reasoning', { n: live.reasoning.length }) }}</div>
-          <pre ref="thinkBox" class="think">{{ live.reasoning }}</pre>
-        </template>
-        <p v-else-if="live.stage === SUMMARY && live.content" class="small muted">{{ $t('researchCard.live.noReasoning') }}</p>
-        <details v-if="live.content" class="lout">
-          <summary class="small muted">{{ $t('researchCard.live.output', { n: live.content.length }) }}</summary>
-          <pre>{{ live.content }}</pre>
-        </details>
+      <div v-if="liveCalls.length" class="live">
+        <h3>{{ $t('researchCard.chat.title') }} <span class="muted small">{{ $t('researchCard.live.calls', { done: liveDone, total: liveCalls.length }) }}</span></h3>
+        <ResearchChat :calls="liveCalls" :load-prompt="loadLivePrompt" follow max-height="560px" />
       </div>
     </div>
 
@@ -280,7 +283,7 @@ const texts = computed(() => [
     </div>
     <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty') }}</div>
 
-    <template v-else>
+    <template v-else-if="report">
       <div class="card-body score-row">
         <div class="total" :style="{ '--c': scoreColor(report.total) }">
           <span class="num big">{{ report.total ?? '—' }}</span>
@@ -375,13 +378,13 @@ const texts = computed(() => [
       </div>
 
       <div v-if="report.run_id" class="card-body">
-        <details class="thinking" @toggle="loadThinking">
+        <details class="thinking" @toggle="loadRunCalls">
           <summary><h3>{{ $t('researchCard.section.thinking') }} <span class="muted small">{{ $t('researchCard.section.thinkingHint') }}</span></h3></summary>
-          <template v-if="thinking">
-            <pre v-if="thinking.reasoning" class="think">{{ thinking.reasoning }}</pre>
-            <p v-else class="muted small">{{ $t('researchCard.live.noReasoning') }}</p>
+          <div v-if="runCalls" class="run-chat">
+            <ResearchChat :calls="runCalls" />
             <button class="btn sm ghost" @click="logRun = report.run_id">{{ $t('researchCard.section.thinkingFull') }}</button>
-          </template>
+          </div>
+          <div v-else class="muted small">{{ $t('researchCard.log.loading') }}</div>
         </details>
       </div>
 
@@ -416,26 +419,13 @@ const texts = computed(() => [
 .phead { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
 .pbar { height: 8px; border-radius: 4px; background: var(--surface-3); margin: 8px 0 4px; overflow: hidden; }
 .pbar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width 1.2s linear; }
-.live { margin-top: 12px; }
-.lhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
-.dot.idle { animation: none; background: var(--ok); }
-@keyframes pulse { 50% { opacity: .3; } }
-.ltitle { margin: 8px 0 4px; }
-.research pre {
-  margin: 0; padding: 8px 10px; max-height: 280px; overflow: auto; border-radius: 6px;
-  background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono); font-size: 12px;
-  line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--text-2);
-}
-.research pre.think { font-family: inherit; color: var(--muted); }
-.lout { margin-top: 8px; }
-.lout summary, .thinking summary { cursor: pointer; }
-.thinking summary { list-style: none; }
+.live { margin-top: 14px; }
+.thinking summary { cursor: pointer; list-style: none; }
 .thinking summary h3 { display: inline; }
 .thinking summary::before { content: '▸ '; color: var(--muted); }
 .thinking[open] summary::before { content: '▾ '; }
-.thinking pre { max-height: 480px; margin: 8px 0; }
+.run-chat { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.run-chat > :first-child { align-self: stretch; }
 h3 { margin: 14px 0 8px; font-size: 13px; color: var(--text-2); font-weight: 600; }
 h3:first-child { margin-top: 0; }
 

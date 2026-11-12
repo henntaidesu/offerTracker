@@ -41,7 +41,9 @@ async function request(method, url, body, { keepalive = false } = {}) {
     try {
       msg = errorMessage(res, await res.json())
     } catch {}
-    throw new Error(msg)
+    const err = new Error(msg)
+    err.status = res.status
+    throw err
   }
   return res.status === 204 ? null : res.json()
 }
@@ -90,7 +92,8 @@ export const api = {
   researchModels: () => request('GET', '/research/models'),
   getResearch: (id) => request('GET', `/offers/${id}/research`),
   runResearch: (id) => request('POST', `/offers/${id}/research`),
-  researchStatus: (id) => request('GET', `/offers/${id}/research/status`),
+  researchStatus: (id, known = []) => request('GET', `/offers/${id}/research/status` + query({ known: known.join(',') })),
+  researchLiveCall: (id, callId) => request('GET', `/offers/${id}/research/live/${callId}`),
   researchRuns: (id) => request('GET', `/offers/${id}/research/runs`),
   researchRun: (runId) => request('GET', `/research/runs/${runId}`),
   batchResearchStatus: () => request('GET', '/research/batch'),

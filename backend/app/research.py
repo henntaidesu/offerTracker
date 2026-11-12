@@ -21,6 +21,7 @@ from .webresearch import SearchUnavailable, gather
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 TIMEOUT = 300
+CALL_DEADLINE = 900  # one streamed call may not run longer than this: keep-alive lines would otherwise hold it open forever
 EXTRACT_WORKERS = 6
 
 # (key, label, weight, rubric for the model)
@@ -586,8 +587,11 @@ class Trace:
 
 def _stream(req: urllib.request.Request, call: dict):
     """Read a streamed chat completion (SSE) into call: reasoning (thinking models only), content, usage."""
+    deadline = time.time() + CALL_DEADLINE
     with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
         for raw in res:
+            if time.time() > deadline:
+                raise TimeoutError(f"no complete answer after {CALL_DEADLINE}s")
             line = raw.decode("utf-8", "replace").strip()
             if not line.startswith("data:"):
                 continue  # blank separators and ': keep-alive' comments
@@ -967,6 +971,21 @@ def meta() -> dict:
     }
 
 
+PROMPT_PREVIEW = 300
+
+
+def call_view(call: dict, full: bool = True) -> dict:
+    """A Trace call for the live chat: the prompt only as a preview; reasoning / answer left out when not full."""
+    user = next((m["content"] for m in call["messages"] if m["role"] == "user"), "")
+    view = {k: call[k] for k in ("id", "stage", "label", "model", "start", "seconds", "error", "usage", "finish_reason")}
+    view["done"] = call["seconds"] is not None
+    view["prompt_preview"] = user[:PROMPT_PREVIEW]
+    view["prompt_chars"] = sum(len(m["content"]) for m in call["messages"])
+    if full:
+        view["reasoning"], view["content"] = call["reasoning"], call["content"]
+    return view
+
+
 class ResearchJobs:
     """Single-offer research runs in the background (it takes a few minutes); the page polls the stage."""
 
@@ -975,26 +994,22 @@ class ResearchJobs:
         self._jobs: dict[int, dict] = {}
         self._traces: dict[int, tuple[Trace, dict]] = {}  # running offer -> (its trace, expected timing)
 
-    def snapshot(self, offer_id: int) -> dict:
+    def snapshot(self, offer_id: int, known: set[int] = frozenset()) -> dict:
+        """known = ids of finished calls the page already holds in full; they come back without their text."""
         with self._lock:
             job = dict(self._jobs.get(offer_id) or {"running": False, "code": "", "params": {}})
             trace, expected = self._traces.get(offer_id) or (None, None)
         if job["running"] and trace:
             job.update(estimate(trace, expected, job.get("done", 0), job.get("total", 0)))
-            job["live"] = self._live(trace)
+            job["calls"] = [call_view(c, full=not (c["seconds"] is not None and c["id"] in known)) for c in list(trace.calls)]
         return job
 
-    @staticmethod
-    def _live(trace: Trace) -> dict | None:
-        """The exchange worth watching: the summary call once it started, else the latest unfinished page extraction."""
-        calls = list(trace.calls)
-        call = next((c for c in reversed(calls) if c["stage"] == "research.stage_summarize"), None) \
-            or next((c for c in reversed(calls) if c["seconds"] is None), None)
-        if not call:
-            return None
-        return {"id": call["id"], "stage": call["stage"], "label": call["label"], "model": call["model"],
-                "reasoning": call["reasoning"], "content": call["content"], "done": call["seconds"] is not None,
-                "calls_done": sum(c["seconds"] is not None for c in calls), "calls": len(calls)}
+    def call_messages(self, offer_id: int, call_id: int) -> list[dict] | None:
+        """The full prompt of one call of the running job (the live view only carries a preview)."""
+        with self._lock:
+            trace, _ = self._traces.get(offer_id) or (None, None)
+        call = next((c for c in trace.calls if c["id"] == call_id), None) if trace else None
+        return call["messages"] if call else None
 
     def _set(self, offer_id: int, **kw):
         with self._lock:
@@ -1002,9 +1017,11 @@ class ResearchJobs:
 
     def start(self, offer: dict, lang: str = "zh") -> bool:
         with self._lock:
-            if (self._jobs.get(offer["id"]) or {}).get("running"):
+            # one run per company: offers of the same company share a report
+            if any(j.get("running") and j.get("company") == offer["company"] for j in self._jobs.values()):
                 return False
-            self._jobs[offer["id"]] = {"running": True, "code": "research.stage_prepare", "params": {}, "done": 0, "total": 0,
+            self._jobs[offer["id"]] = {"running": True, "company": offer["company"], "code": "research.stage_prepare",
+                                       "params": {}, "done": 0, "total": 0,
                                        "error": None, "started_at": now_iso(), "finished_at": None}
         threading.Thread(target=self._run, args=(offer, lang), daemon=True).start()
         return True

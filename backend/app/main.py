@@ -308,8 +308,18 @@ def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: 
 
 
 @app.get("/api/offers/{offer_id}/research/status")
-def research_status(offer_id: int):
-    return research_jobs.snapshot(offer_id)
+def research_status(offer_id: int, known: str = ""):
+    """known = comma-separated ids of finished AI calls the page already has; they are sent without their text."""
+    return research_jobs.snapshot(offer_id, {int(x) for x in known.split(",") if x.strip().isdigit()})
+
+
+@app.get("/api/offers/{offer_id}/research/live/{call_id}")
+def research_live_call(offer_id: int, call_id: int):
+    """Full prompt of one AI call of the running research."""
+    messages = research_jobs.call_messages(offer_id, call_id)
+    if messages is None:
+        raise HTTPException(404, detail={"code": "errors.research_run_not_found"})
+    return {"messages": messages}
 
 
 @app.get("/api/offers/{offer_id}/research/runs")
