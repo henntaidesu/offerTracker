@@ -9,7 +9,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { ACTIVE_STATUSES, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
+import { ACTIVE_STATUSES, EVENT_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, eventTitle, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -183,6 +183,14 @@ async function cancelBatch() {
 api.batchResearchStatus().then((s) => { batch.value = s; if (s.running) pollBatch() }).catch(() => {})
 onUnmounted(() => clearTimeout(poller))
 
+// latest progress record as "<kind> · <title>", the same wording as the detail timeline
+function latestEventText(o) {
+  const e = o.latest_event
+  if (!e) return ''
+  const kind = e.title_params?.kind || EVENT_MAP[e.type]?.label || e.type
+  return [kind, eventTitle(e)].filter(Boolean).join(' · ')
+}
+
 function deadlineClass(o) {
   const n = daysUntil(o.deadline)
   if (n == null || !ACTIVE_STATUSES.includes(o.status)) return ''
@@ -248,6 +256,7 @@ function deadlineClass(o) {
             <th>{{ $t('offers.col.deadline') }}</th>
             <th>{{ $t('offers.col.rating') }}</th>
             <th class="r">{{ $t('offers.col.research') }}</th>
+            <th>{{ $t('offers.col.progress') }}</th>
             <th>{{ $t('offers.col.next') }}</th>
           </tr>
         </thead>
@@ -275,6 +284,7 @@ function deadlineClass(o) {
               <span v-if="o.research_dispatch === 1" class="dispatch-tag" :title="$t('offers.dispatchTitle')">{{ $t('offers.dispatch') }}</span>
               {{ o.research_score ?? '—' }}
             </td>
+            <td class="progress text-2" :title="latestEventText(o) && `${formatDate(o.latest_event.happened_at)} ${latestEventText(o)}`">{{ latestEventText(o) || '—' }}</td>
             <td class="next text-2">{{ o.next_action || '—' }}</td>
           </tr>
         </tbody>
@@ -336,7 +346,7 @@ function deadlineClass(o) {
 .r { text-align: right !important; }
 .co { max-width: 260px; }
 .company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.next { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.next, .progress { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 

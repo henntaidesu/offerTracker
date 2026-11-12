@@ -14,18 +14,17 @@ function option(group, key, extra = {}) {
 export const STATUSES = [
   option('status', 'reviewing', { color: '#a78bfa' }),
   option('status', 'casual', { color: '#38bdf8' }),
-  option('status', 'es', { color: '#2dd4bf' }),
   option('status', 'interviewing', { color: '#f5a524' }),
   option('status', 'offered', { color: '#34d399' }),
   option('status', 'accepted', { color: '#22c55e' }),
   option('status', 'declined', { color: '#f472b6' }),
   option('status', 'closed', { color: '#5b6472' }),
 ]
-// 'new' (新收到) was merged into reviewing; kept in the map so old status-change events still get a label
-export const STATUS_MAP = Object.fromEntries([...STATUSES, option('status', 'new', { color: '#8b95a7' })].map((s) => [s.key, s]))
-export const ACTIVE_STATUSES = ['reviewing', 'casual', 'es', 'interviewing', 'offered']
+// 'new' (新收到) was merged into reviewing and 'es' (ES提出) into interviewing; kept in the map so old status-change events still get a label
+export const STATUS_MAP = Object.fromEntries([...STATUSES, option('status', 'new', { color: '#8b95a7' }), option('status', 'es', { color: '#2dd4bf' })].map((s) => [s.key, s]))
+export const ACTIVE_STATUSES = ['reviewing', 'casual', 'interviewing', 'offered']
 // status only moves forward (mirrors schemas.can_move); accepted / declined / closed end an open offer
-export const STATUS_FLOW = ['reviewing', 'casual', 'es', 'interviewing', 'offered']
+export const STATUS_FLOW = ['reviewing', 'casual', 'interviewing', 'offered']
 export const FINAL_STATUSES = ['accepted', 'declined', 'closed']
 
 /** The status the 下一步 button moves to, or null when the offer is finished. */

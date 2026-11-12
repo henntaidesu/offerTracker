@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
+import ComboInput from '../components/ComboInput.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
@@ -13,7 +14,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  ES_STATUS_MAP, EVENT_MAP, FINAL_STATUSES, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
+  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
   SOURCES, WORK_STYLES, daysUntil, scheduleTime, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
 } from '../constants'
 
@@ -26,8 +27,14 @@ const offer = ref(null)
 const INFO_FIELDS = ['company', 'position', 'source', 'source_url', 'salary_min', 'salary_max', 'location', 'work_style', 'contact', 'received_at', 'deadline', 'tags']
 const infoForm = ref(null)
 const today = () => localNow().slice(0, 10)
-const emptyNext = () => ({ next_action: '', next_action_at: today(), next_action_note: '' })
+const emptyNext = () => ({ next_action_type: '', next_action: '', next_action_at: today(), next_action_note: '' })
 const nextForm = reactive(emptyNext())
+// the record type is typed freely; suggest the built-in event types plus every type used before on this offer
+const typeSuggestions = computed(() => [...new Set([
+  ...EVENT_TYPES.filter((e) => !['status', 'next'].includes(e.key)).map((e) => e.label),
+  t('offerDetail.typeEs'), t('offerDetail.typeAptitude'),
+  ...offer.value.events.map((e) => e.title_params?.kind).filter(Boolean),
+])])
 const nextInput = ref(null)
 const saving = ref(false)
 
@@ -149,14 +156,20 @@ async function saveInfo() {
 /** ✎ / + on the 下一步行动 card: load the current one into the 进展记录 form. */
 function editNext() {
   const o = offer.value
-  Object.assign(nextForm, { next_action: o.next_action, next_action_at: o.next_action_at ?? today(), next_action_note: o.next_action_note ?? '' })
+  Object.assign(nextForm, {
+    next_action_type: o.next_action_type ?? '', next_action: o.next_action,
+    next_action_at: o.next_action_at ?? today(), next_action_note: o.next_action_note ?? '',
+  })
   nextInput.value?.focus()
 }
 
 async function saveNext() {
   const text = nextForm.next_action.trim()
   if (!text) return toast(t('offerDetail.nextRequired'), 'err')
-  const changes = { next_action: text, next_action_at: nextForm.next_action_at || null, next_action_note: nextForm.next_action_note.trim() }
+  const changes = {
+    next_action_type: nextForm.next_action_type.trim(), next_action: text,
+    next_action_at: nextForm.next_action_at || null, next_action_note: nextForm.next_action_note.trim(),
+  }
   if (await patch(changes)) {
     Object.assign(nextForm, emptyNext())
     toast(t('offerDetail.nextSaved'))
@@ -164,7 +177,7 @@ async function saveNext() {
 }
 
 async function finishNext() {
-  if (await patch({ next_action: '', next_action_at: null, next_action_note: '' })) toast(t('offerDetail.nextDoneToast'))
+  if (await patch({ next_action: '', next_action_at: null, next_action_note: '', next_action_type: '' })) toast(t('offerDetail.nextDoneToast'))
 }
 
 async function toggleFavorite() {
@@ -361,10 +374,14 @@ async function removeEvent(e) {
                 <button class="btn ghost sm" :disabled="saving" @click="finishNext">✓ {{ $t('offerDetail.nextDone') }}</button>
               </template>
             </div>
-            <div v-if="offer.next_action" class="next-text">
-              {{ offer.next_action }}
-              <span v-if="offer.next_action_at" class="num muted">· {{ formatDate(offer.next_action_at) }}</span>
-            </div>
+            <template v-if="offer.next_action">
+              <div class="next-text">
+                <span v-if="offer.next_action_type" class="tag">{{ offer.next_action_type }}</span>
+                {{ offer.next_action }}
+                <span v-if="offer.next_action_at" class="num muted">· {{ formatDate(offer.next_action_at) }}</span>
+              </div>
+              <div v-if="offer.next_action_note" class="next-note">{{ offer.next_action_note }}</div>
+            </template>
             <div v-else class="next-empty">
               <span class="muted">{{ $t('offerDetail.nextUnset') }}</span>
               <button class="btn sm" @click="editNext">+ {{ $t('offerDetail.nextAdd') }}</button>
@@ -404,18 +421,27 @@ async function removeEvent(e) {
         <div class="card-head"><h2>{{ $t('offerDetail.events') }}</h2><span class="muted num">{{ offer.events.length }}</span></div>
         <form class="card-body evform" @submit.prevent="saveNext">
           <div class="row">
-            <input ref="nextInput" v-model="nextForm.next_action" class="input" :placeholder="$t('offerForm.placeholder.nextAction')" />
-            <input v-model="nextForm.next_action_at" type="date" class="input" />
+            <label class="field"><span>{{ $t('offerDetail.nextType') }}</span>
+              <ComboInput v-model="nextForm.next_action_type" :options="typeSuggestions" />
+            </label>
+            <label class="field"><span>{{ $t('offerDetail.nextTodo') }}</span>
+              <input ref="nextInput" v-model="nextForm.next_action" class="input" />
+            </label>
+            <label class="field"><span>{{ $t('offerDetail.nextDate') }}</span>
+              <input v-model="nextForm.next_action_at" type="date" class="input" />
+            </label>
             <button class="btn primary" :disabled="saving">{{ $t('common.save') }}</button>
           </div>
-          <textarea v-model="nextForm.next_action_note" class="textarea" rows="2" :placeholder="$t('offerDetail.evNotePlaceholder')" />
+          <label class="field"><span>{{ $t('offerDetail.nextNote') }}</span>
+            <textarea v-model="nextForm.next_action_note" class="textarea" rows="2" />
+          </label>
         </form>
 
         <ol class="timeline">
           <li v-for="e in offer.events" :key="e.id" :class="[e.type, { future: isFuture(e) }]">
             <span class="dot" />
             <div class="ehead">
-              <span class="etype">{{ EVENT_MAP[e.type]?.label ?? e.type }}</span>
+              <span class="etype">{{ e.title_params?.kind || (EVENT_MAP[e.type]?.label ?? e.type) }}</span>
               <span class="num muted">{{ formatDateTime(e.happened_at) }}</span>
               <span v-if="isFuture(e)" class="soon">{{ $t('offerDetail.upcoming') }}</span>
               <button class="btn ghost sm del" :title="$t('common.delete')" @click="removeEvent(e)">✕</button>
@@ -498,7 +524,7 @@ async function removeEvent(e) {
 .notes-actions .muted { margin-right: auto; }
 
 .evform { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
-.evform .row { display: grid; grid-template-columns: 1fr 160px auto; gap: 8px; }
+.evform .row { display: grid; grid-template-columns: 120px 1fr 150px auto; gap: 8px; align-items: end; }
 .next-note { margin-top: 4px; color: var(--text-2); font-size: 13px; white-space: pre-wrap; }
 .evform .btn { align-self: flex-start; }
 .hint { margin: 0; font-size: 12px; }

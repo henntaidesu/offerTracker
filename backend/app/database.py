@@ -341,6 +341,8 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
         # 新收到 was merged into 考虑中
         conn.execute("UPDATE offers SET status = 'reviewing' WHERE status = 'new'")
+        # ES提出 was merged into 选考中
+        conn.execute("UPDATE offers SET status = 'interviewing' WHERE status = 'es'")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
             "WHERE external_id IS NOT NULL"

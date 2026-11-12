@@ -24,7 +24,7 @@ const kpis = computed(() => {
   const b = s.by_status
   return [
     { label: t('dashboard.kpiAll'), value: s.total, to: '/offers' },
-    { label: t('dashboard.kpiActive'), value: s.active, to: '/offers?status=reviewing,casual,es,interviewing,offered' },
+    { label: t('dashboard.kpiActive'), value: s.active, to: '/offers?status=reviewing,casual,interviewing,offered' },
     { label: t('dashboard.kpiInterview'), value: b.casual + b.es + b.interviewing, to: '/offers?status=casual,es,interviewing' },
     { label: t('dashboard.kpiOffered'), value: b.offered + b.accepted, to: '/offers?status=offered,accepted', hl: true },
     { label: t('dashboard.kpiWeek'), value: s.new_this_week, to: '/offers?sort=received' },

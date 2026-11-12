@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import sys
 from contextlib import asynccontextmanager
@@ -107,10 +108,15 @@ def list_offers(
         "SELECT o.*, (SELECT COUNT(*) FROM events e WHERE e.offer_id = o.id) AS event_count,"
         " (SELECT r.score FROM company_reports r WHERE r.company = o.company) AS research_score,"
         " (SELECT json_extract(r.report, '$.dispatch.is_dispatch') FROM company_reports r"
-        "  WHERE r.company = o.company) AS research_dispatch"
+        "  WHERE r.company = o.company) AS research_dispatch,"
+        # latest past progress record; status / next events are left out since their own columns show them
+        " (SELECT json_object('type', e.type, 'title', e.title, 'title_code', e.title_code,"
+        "   'title_params', json(e.title_params), 'happened_at', e.happened_at)"
+        "  FROM events e WHERE e.offer_id = o.id AND e.type NOT IN ('status', 'next') AND e.happened_at <= ?"
+        "  ORDER BY e.happened_at DESC, e.id DESC LIMIT 1) AS latest_event"
         " FROM offers o WHERE 1=1"
     )
-    params: list = []
+    params: list = [now_iso()]
     if status:
         statuses = [s for s in status.split(",") if s]
         sql += f" AND o.status IN ({','.join('?' * len(statuses))})"
@@ -124,7 +130,10 @@ def list_offers(
         sql += " AND (o.company LIKE ? OR o.position LIKE ? OR o.tags LIKE ? OR o.notes LIKE ? OR o.location LIKE ?)"
         params += [f"%{q}%"] * 5
     sql += f" ORDER BY {SORTS.get(sort, SORTS['received'])}"
-    return [dict(r) for r in db.execute(sql, params)]
+    rows = [dict(r) for r in db.execute(sql, params)]
+    for r in rows:
+        r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
+    return rows
 
 
 @app.get("/api/offers/{offer_id}")
@@ -335,7 +344,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         dict(r)
         for r in db.execute(
             """SELECT source, COUNT(*) AS total,
-                      SUM(status IN ('casual','es','interviewing','offered','accepted')) AS progressed,
+                      SUM(status IN ('casual','interviewing','offered','accepted')) AS progressed,
                       SUM(status IN ('offered','accepted')) AS offered
                FROM offers GROUP BY source ORDER BY total DESC"""
         )
