@@ -38,9 +38,10 @@ CARD_FIELDS: dict[str, list[tuple[str, str]]] = {  # (label, kind)
     "research": [("タイトル", "text"), ("概要", "textarea")],
     "motivation": [("本文", "textarea")],
     "skills": [("内容", "textarea")],
+    "custom": [("本文", "textarea")],  # what the 添加模块 card creates: the user writes the name, then the body
 }
 PR_SECTION = "自己PR・志望動機"
-CARD_SECTION = {"education": "学歴", "pr": PR_SECTION, "research": PR_SECTION, "motivation": PR_SECTION, "skills": PR_SECTION}
+CARD_SECTION = {"education": "学歴", "pr": PR_SECTION, "research": PR_SECTION, "motivation": PR_SECTION, "skills": PR_SECTION, "custom": PR_SECTION}
 
 RESEARCH = "研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"
 # the cards in the 自己PR・志望動機 section that a new sheet starts with: (type, name)

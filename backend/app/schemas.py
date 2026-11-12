@@ -3,22 +3,22 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-Status = Literal["new", "reviewing", "casual", "interviewing", "offered", "accepted", "declined", "closed"]
+Status = Literal["reviewing", "casual", "es", "interviewing", "offered", "accepted", "declined", "closed"]
 EventType = Literal["message", "casual", "interview", "test", "offer", "note", "status"]
 
 STATUS_LABELS = {
-    "new": "新收到",
     "reviewing": "考虑中",
-    "casual": "面谈",
+    "casual": "说明会/面谈",
+    "es": "ES提出",
     "interviewing": "选考中",
     "offered": "内定",
     "accepted": "已接受",
     "declined": "已拒绝",
     "closed": "已结束",
 }
-ACTIVE_STATUSES = ("new", "reviewing", "casual", "interviewing", "offered")
-# status only moves forward along FLOW (skipping is fine); declined / closed end it from any open state
-STATUS_FLOW = ("new", "reviewing", "casual", "interviewing", "offered", "accepted")
+ACTIVE_STATUSES = ("reviewing", "casual", "es", "interviewing", "offered")
+# status only moves forward along FLOW (skipping is fine); accepted / declined / closed end it from any open state
+STATUS_FLOW = ("reviewing", "casual", "es", "interviewing", "offered")
 FINAL_STATUSES = ("accepted", "declined", "closed")
 
 
@@ -27,7 +27,7 @@ def can_move(current: str, new: str) -> bool:
         return True
     if current in FINAL_STATUSES:
         return False
-    if new in ("declined", "closed"):
+    if new in FINAL_STATUSES:
         return True
     return STATUS_FLOW.index(new) > STATUS_FLOW.index(current)
 
@@ -37,7 +37,7 @@ class OfferIn(BaseModel):
     position: str = ""
     source: str = "其他"
     source_url: str = ""
-    status: Status = "new"
+    status: Status = "reviewing"
     salary_min: int | None = Field(None, ge=0)
     salary_max: int | None = Field(None, ge=0)
     location: str = ""
@@ -125,7 +125,7 @@ class EsVersionPatch(BaseModel):
 
 class EsCardIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["education", "pr", "research", "motivation", "skills"] = "education"  # only used when creating
+    kind: Literal["education", "pr", "research", "motivation", "skills", "custom"] = "education"  # only used when creating
 
 
 class EsCardOrder(BaseModel):

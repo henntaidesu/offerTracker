@@ -53,7 +53,6 @@ export default {
     },
     module: {
       add: '＋ 添加模块',
-      pickType: '类型',
       namePlaceholder: '名称',
       confirm: '添加',
       nameRequired: '请填写名称',
@@ -141,7 +140,6 @@ export default {
     },
     module: {
       add: '+ Add module',
-      pickType: 'Type',
       namePlaceholder: 'Name',
       confirm: 'Add',
       nameRequired: 'Please enter a name',
@@ -229,7 +227,6 @@ export default {
     },
     module: {
       add: '＋ モジュールを追加',
-      pickType: '種類',
       namePlaceholder: '名称',
       confirm: '追加',
       nameRequired: '名称を入力してください',

@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS offers (
     position       TEXT    NOT NULL DEFAULT '',
     source         TEXT    NOT NULL DEFAULT '其他',
     source_url     TEXT    NOT NULL DEFAULT '',
-    status         TEXT    NOT NULL DEFAULT 'new',
+    status         TEXT    NOT NULL DEFAULT 'reviewing',
     salary_min     INTEGER,
     salary_max     INTEGER,
     location       TEXT    NOT NULL DEFAULT '',
@@ -316,6 +316,8 @@ def init_db() -> None:
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+        # 新收到 was merged into 考虑中
+        conn.execute("UPDATE offers SET status = 'reviewing' WHERE status = 'new'")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
             "WHERE external_id IS NOT NULL"

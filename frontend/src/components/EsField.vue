@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 
 // One answer box of an エントリーシート. The parent owns the text and saves it automatically; this only draws it.
 const props = defineProps({
@@ -18,6 +18,22 @@ function toggle(option) {
   if (!set.delete(option)) set.add(option)
   emit('input', props.q.options.filter((o) => set.has(o)).join('\n'))
 }
+
+// 长文本 grows with its content: never shorter than the CSS min-height, never an inner scrollbar
+const area = ref(null)
+function fit() {
+  const el = area.value
+  if (!el) return
+  const borders = el.offsetHeight - el.clientHeight
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight + borders}px`
+}
+watch(() => props.text, () => nextTick(fit)) // typing, switching version, restoring a record
+onMounted(() => {
+  fit()
+  window.addEventListener('resize', fit) // a narrower box wraps into more lines
+})
+onUnmounted(() => window.removeEventListener('resize', fit))
 </script>
 
 <template>
@@ -29,7 +45,7 @@ function toggle(option) {
 
     <input v-if="q.kind === 'text'" class="input" :value="text" @input="emit('input', $event.target.value)" />
     <textarea
-      v-else-if="q.kind === 'textarea'" class="textarea" rows="7" :placeholder="$t('esField.placeholder')"
+      v-else-if="q.kind === 'textarea'" ref="area" class="textarea" :placeholder="$t('esField.placeholder')"
       :value="text" @input="emit('input', $event.target.value)"
     />
     <div v-else-if="q.kind === 'choice'" class="opts">
@@ -59,7 +75,7 @@ function toggle(option) {
 .state { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .state.error { color: var(--danger); }
 .input { height: 36px; background: var(--surface); }
-.textarea { min-height: 150px; background: var(--surface); }
+.textarea { min-height: 150px; background: var(--surface); resize: none; overflow-y: hidden; }
 .opts { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .opt { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
 .foot { display: flex; justify-content: flex-end; }

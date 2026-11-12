@@ -205,8 +205,8 @@ function rowsOf(items) {
   return rows
 }
 
-// the built-in sections that hold cards, and which card types they take
-const CARD_SECTIONS = { 学歴: ['education'], '自己PR・志望動機': ['pr', 'research', 'motivation', 'skills'] }
+// the built-in sections that hold cards, and the card type their 添加 card creates
+const CARD_SECTIONS = { 学歴: 'education', '自己PR・志望動機': 'custom' }
 
 const layout = computed(() => {
   const sections = []
@@ -582,7 +582,7 @@ async function removeSheet() {
                   </div>
                 </template>
                 <!-- one "add" module at the very bottom of a section that holds cards -->
-                <EsAddCard v-if="currentSection.cards" :kinds="currentSection.cards" :add="addCard" />
+                <EsAddCard v-if="currentSection.cards" :kind="currentSection.cards" :add="addCard" />
               </div>
             </section>
             <div v-else-if="inSection && !version" class="card empty">{{ $t('entrySheet.noVersion') }}</div>

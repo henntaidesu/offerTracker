@@ -13,7 +13,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, STATUS_FLOW, STATUS_MAP,
+  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, STATUS_FLOW, STATUS_MAP,
   daysUntil, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
 } from '../constants'
 
@@ -85,10 +85,11 @@ function dueText(d) {
 }
 
 const next = computed(() => nextStatus(offer.value.status))
-// stepper shows the main flow; a declined / closed offer additionally shows where it ended
+const open = computed(() => !FINAL_STATUSES.includes(offer.value.status))
+// stepper shows the main flow; an accepted / declined / closed offer additionally shows where it ended
 const steps = computed(() => {
   const cur = offer.value.status
-  const flow = STATUS_FLOW.includes(cur) ? STATUS_FLOW : [...STATUS_FLOW.slice(0, -1), cur]
+  const flow = STATUS_FLOW.includes(cur) ? STATUS_FLOW : [...STATUS_FLOW, cur]
   const at = flow.indexOf(cur)
   return flow.map((k, i) => ({ ...STATUS_MAP[k], done: i < at, on: i === at }))
 })
@@ -186,6 +187,10 @@ function onSaved(o) {
           {{ offer.favorite ? $t('offerDetail.favorited') : $t('offerDetail.favorite') }}
         </button>
         <button class="btn" @click="editing = true">{{ $t('common.edit') }}</button>
+        <template v-if="open">
+          <button class="btn" @click="setStatus('declined')">{{ $t('offerDetail.decline') }}</button>
+          <button class="btn" @click="setStatus('closed')">{{ $t('offerDetail.end') }}</button>
+        </template>
         <button class="btn danger" @click="remove">{{ $t('common.delete') }}</button>
       </div>
     </div>
@@ -199,8 +204,6 @@ function onSaved(o) {
       </div>
       <div v-if="next" class="step-actions">
         <button class="btn primary" @click="setStatus(next)">{{ $t('offerDetail.nextStep', { status: STATUS_MAP[next].label }) }}</button>
-        <button class="btn ghost" @click="setStatus('declined')">{{ $t('offerDetail.decline') }}</button>
-        <button class="btn ghost" @click="setStatus('closed')">{{ $t('offerDetail.end') }}</button>
       </div>
     </div>
 

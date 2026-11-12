@@ -9,7 +9,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
+import { ACTIVE_STATUSES, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -185,7 +185,7 @@ onUnmounted(() => clearTimeout(poller))
 
 function deadlineClass(o) {
   const n = daysUntil(o.deadline)
-  if (n == null || !['new', 'reviewing', 'casual', 'interviewing', 'offered'].includes(o.status)) return ''
+  if (n == null || !ACTIVE_STATUSES.includes(o.status)) return ''
   return n < 0 ? 'overdue' : n <= 3 ? 'soon' : ''
 }
 </script>

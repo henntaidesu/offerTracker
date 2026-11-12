@@ -14,7 +14,7 @@ RUNNING = ("starting", "waiting_login", "fetching", "saving")
 SALARY_MARK = "【初任給・待遇】"  # salary_note header; notes are appended to only once
 
 
-def map_status(label: str, status_map: list[tuple[str, str]], default: str = "new") -> str:
+def map_status(label: str, status_map: list[tuple[str, str]], default: str = "reviewing") -> str:
     """First (substring, status) pair whose substring occurs in the site's label wins."""
     for needle, status in status_map:
         if needle in (label or ""):

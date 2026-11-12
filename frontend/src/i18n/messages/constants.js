@@ -4,7 +4,8 @@ export default {
     status: {
       new: '新收到',
       reviewing: '考虑中',
-      casual: '面谈',
+      casual: '说明会/面谈',
+      es: 'ES提出',
       interviewing: '选考中',
       offered: '内定',
       accepted: '已接受',
@@ -47,7 +48,8 @@ export default {
     status: {
       new: 'New',
       reviewing: 'Reviewing',
-      casual: 'Casual talk',
+      casual: 'Info session / Casual talk',
+      es: 'ES submitted',
       interviewing: 'In selection',
       offered: 'Offered',
       accepted: 'Accepted',
@@ -90,7 +92,8 @@ export default {
     status: {
       new: '新着',
       reviewing: '検討中',
-      casual: 'カジュアル面談',
+      casual: '説明会・面談',
+      es: 'ES提出',
       interviewing: '選考中',
       offered: '内定',
       accepted: '承諾',
