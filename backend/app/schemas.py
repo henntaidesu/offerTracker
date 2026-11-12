@@ -123,6 +123,15 @@ class EsVersionPatch(BaseModel):
     deadline: date | None = None
 
 
+class EsCardIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["education", "pr"] = "education"  # only used when creating
+
+
+class EsCardOrder(BaseModel):
+    ids: list[int] = Field(max_length=100)  # card ids in the wanted order
+
+
 class EsAnswerIn(BaseModel):
     text: str = Field("", max_length=20000)
 

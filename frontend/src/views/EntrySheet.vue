@@ -4,6 +4,7 @@ import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
 import EsSnapshots from '../components/EsSnapshots.vue'
 import { confirmDialog } from '../confirm'
@@ -41,7 +42,7 @@ function applyDetail(detail) {
   sheet.value = detail
   form.title = detail.title
   stdForm.value = detail.questions.filter((q) => q.builtin).map(toForm)
-  qform.value = detail.questions.filter((q) => !q.builtin).map(toForm)
+  qform.value = detail.questions.filter((q) => !q.builtin && !q.card_id).map(toForm) // 学歴 cards are edited on their own
   if (!detail.versions.some((v) => v.id === versionId.value)) {
     const wanted = Number(route.query.version)
     versionId.value = (detail.versions.find((v) => v.id === wanted) ?? detail.versions[0])?.id ?? null
@@ -210,17 +211,106 @@ const layout = computed(() => {
   sections.push(cur)
   for (const q of sheet.value?.questions ?? []) {
     if (q.kind === 'section') {
-      cur = { title: q.question, blocks: [] }
+      cur = { title: q.question, blocks: [], edu: q.builtin && q.question === '学歴' } // edu: holds the 学歴 cards
       sections.push(cur)
       continue
     }
     const type = q.group ? 'group' : q.kind === 'textarea' ? 'areas' : 'fields'
     const last = cur.blocks.at(-1)
-    if (last && last.type === type && last.group === q.group) last.items.push(q)
-    else cur.blocks.push({ type, group: q.group, items: [q] })
+    if (last && last.type === type && last.group === q.group && last.card === q.card_id) last.items.push(q)
+    else cur.blocks.push({ type, group: q.group, card: q.card_id, cardKind: q.card_kind, items: [q] })
   }
-  return sections.filter((x) => x.blocks.length)
+  return sections.filter((x) => x.blocks.length || x.edu)
 })
+
+// ---------- cards (学歴 entries, extra 自己PR entries): add, rename, delete, drag to reorder ----------
+
+const armedId = ref(null) // card whose handle is held down; only then is the card draggable (its inputs stay selectable)
+const dragId = ref(null)
+const overId = ref(null)
+const disarm = () => (armedId.value = null)
+onMounted(() => window.addEventListener('mouseup', disarm))
+onUnmounted(() => window.removeEventListener('mouseup', disarm))
+
+// every card call answers with the sheet's full question list in display order
+async function applyCards(call) {
+  try {
+    sheet.value.questions = (await call).questions
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
+function addCard(kind, name) {
+  if (!name.trim()) {
+    toast(t(`entrySheet.${kind}.nameRequired`), 'err')
+    return false
+  }
+  return applyCards(api.createEsCard(sheet.value.id, name.trim(), kind))
+}
+
+async function renameCard(b, e) {
+  const name = e.target.value.trim()
+  if (!name) return (e.target.value = b.group)
+  if (name === b.group) return
+  if (!(await applyCards(api.renameEsCard(sheet.value.id, b.card, name)))) e.target.value = b.group
+}
+
+async function removeCard(b) {
+  const message = t(`entrySheet.${b.cardKind}.removeMessage`, { name: b.group })
+  const title = t(`entrySheet.${b.cardKind}.removeTitle`)
+  if (!(await confirmDialog(message, { title, okText: t('common.delete'), danger: true }))) return
+  const gone = new Set(b.items.map((q) => q.id))
+  if (!(await applyCards(api.deleteEsCard(sheet.value.id, b.card)))) return
+  for (const k of [...Object.keys(drafts), ...Object.keys(status)]) {
+    if (!gone.has(Number(k.split(':')[1]))) continue
+    clearTimeout(timers[k])
+    delete drafts[k]
+    delete status[k]
+  }
+}
+
+function onDragStart(b, e) {
+  dragId.value = b.card
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', String(b.card))
+}
+
+function onDragOver(b, e) {
+  if (dragId.value == null) return
+  e.preventDefault()
+  overId.value = b.card
+}
+
+function onDragEnd() {
+  dragId.value = null
+  overId.value = null
+  armedId.value = null
+}
+
+// the dragged card takes the place of the one it is dropped on
+async function onDrop(b) {
+  const from = dragId.value
+  onDragEnd()
+  if (from == null || from === b.card) return
+  const ids = currentSection.value.blocks.filter((x) => x.card).map((x) => x.card)
+  const fromAt = ids.indexOf(from)
+  const toAt = ids.indexOf(b.card)
+  ids.splice(fromAt, 1)
+  ids.splice(toAt, 0, from)
+  await applyCards(api.orderEsCards(sheet.value.id, ids))
+}
+
+// where an "add" control goes: after the last card of a kind, or, while there are no 自己PR cards, under the built-in 自己PR
+const PR_GROUP = '自己PR'
+function addKindAfter(section, i) {
+  const b = section.blocks[i]
+  if (b.card) return section.blocks[i + 1]?.card ? null : b.cardKind
+  if (b.group === PR_GROUP && !section.blocks.some((x) => x.cardKind === 'pr')) return 'pr'
+  return null
+}
 
 // the left navigation picks one section (index into layout), the 保存记录 list, or the question setup
 const active = ref(0)
@@ -335,7 +425,7 @@ async function renameSheet() {
   if (!title) return (form.title = sheet.value.title)
   if (title === sheet.value.title) return
   try {
-    const questions = sheet.value.questions.map(toForm).map(questionPayload)
+    const questions = sheet.value.questions.filter((q) => !q.card_id).map(toForm).map(questionPayload)
     sheet.value.title = (await api.updateEntrySheet(sheet.value.id, { title, questions })).title
     toast(t('entrySheet.renamed'))
   } catch (e) {
@@ -457,17 +547,43 @@ async function removeSheet() {
             <section v-if="inSection && version && currentSection" class="card part">
               <h3 class="sec">{{ currentSection.title || $t('common.other') }}</h3>
               <div class="blocks">
-                <div v-for="(b, bi) in currentSection.blocks" :key="bi" class="blockrow" :class="b.type">
-                  <div v-if="b.type === 'group'" class="grouplabel">{{ b.group }}</div>
-                  <div class="tiles">
-                    <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">
-                      <EsField
-                        v-for="q in row" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
-                        @input="(t) => setDraft(q, t)"
-                      />
+                <EsAddCard
+                  v-if="currentSection.edu && !currentSection.blocks.some((x) => x.card)" kind="education"
+                  :add="(name) => addCard('education', name)"
+                />
+                <template v-for="(b, bi) in currentSection.blocks" :key="bi">
+                  <div
+                    class="blockrow"
+                    :class="[b.type, { card: b.card, dragging: b.card && dragId === b.card, over: b.card && overId === b.card && dragId !== b.card }]"
+                    :draggable="!!b.card && armedId === b.card"
+                    @dragstart="b.card && onDragStart(b, $event)" @dragover="b.card && onDragOver(b, $event)"
+                    @drop.prevent="b.card && onDrop(b)" @dragend="onDragEnd"
+                  >
+                    <div v-if="b.type === 'group'" class="grouplabel" :class="{ cardhead: b.card }">
+                      <template v-if="b.card">
+                        <span class="handle" :title="$t(`entrySheet.${b.cardKind}.dragTitle`)" @mousedown="armedId = b.card">⋮⋮</span>
+                        <input
+                          class="input cardname" :value="b.group" :aria-label="$t(`entrySheet.${b.cardKind}.nameAria`)"
+                          maxlength="100" @change="renameCard(b, $event)"
+                        />
+                        <button class="btn ghost sm danger-text" type="button" @click="removeCard(b)">✕</button>
+                      </template>
+                      <template v-else>{{ b.group }}</template>
+                    </div>
+                    <div class="tiles">
+                      <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">
+                        <EsField
+                          v-for="q in row" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
+                          @input="(t) => setDraft(q, t)"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
+                  <EsAddCard
+                    v-if="addKindAfter(currentSection, bi)" :kind="addKindAfter(currentSection, bi)"
+                    :add="(name) => addCard(addKindAfter(currentSection, bi), name)"
+                  />
+                </template>
               </div>
             </section>
             <div v-else-if="inSection && !version" class="card empty">{{ $t('entrySheet.noVersion') }}</div>
@@ -565,6 +681,16 @@ async function removeSheet() {
   .fieldrow.pair { grid-template-columns: 1fr; }
 }
 .blockrow.group .tiles { padding-left: 14px; border-left: 2px solid var(--border); }
+.blockrow.card { padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.blockrow.card .tiles { padding-left: 0; border-left: 0; }
+.blockrow.card.dragging { opacity: .45; }
+.blockrow.card.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.cardhead { display: flex; align-items: center; gap: 8px; }
+.handle { padding: 2px 4px; color: var(--muted); letter-spacing: -2px; cursor: grab; user-select: none; }
+.handle:active { cursor: grabbing; }
+.cardname { max-width: 320px; height: 30px; padding: 0 8px; font-weight: 600; background: transparent; border-color: transparent; }
+.cardname:hover { border-color: var(--border-strong); }
+.cardname:focus { background: var(--bg); }
 .qedit { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 8px; background: var(--bg); }
 .qedit.section { border-left: 3px solid var(--accent); }
 .qedit-row { display: flex; align-items: center; gap: 8px; }

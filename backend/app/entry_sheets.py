@@ -4,12 +4,16 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .database import get_db, now_iso
-from .es_standard import STANDARD_QUESTIONS
-from .schemas import EntrySheetIn, EsAnswerIn, EsVersionIn, EsVersionPatch
+from .es_standard import CARD_FIELDS, DEFAULT_EDUCATION, LEGACY_EDUCATION_KEYS, STANDARD_QUESTIONS
+from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsVersionIn, EsVersionPatch
 
 router = APIRouter(prefix="/api/entry-sheets")
 
 SHEET_FIELDS = {"title"}
+# the built-in "学歴" section heading: the 学歴 cards are listed right after it
+EDUCATION_HEADING = next(q["std"] for q in STANDARD_QUESTIONS if q["kind"] == "section" and q["question"] == "学歴")
+# ... and "pr" cards come right after the built-in 自己PR body
+PR_ANCHOR = next(q["std"] for q in STANDARD_QUESTIONS if q["group"] == "自己PR" and q["question"] == "本文")
 VERSION_SELECT = (
     "SELECT v.*, o.company AS offer_company, o.position AS offer_position"
     " FROM es_versions v LEFT JOIN offers o ON o.id = v.offer_id"
@@ -47,21 +51,85 @@ def version_detail(db: sqlite3.Connection, sheet_id: int, version_id: int) -> di
     return version
 
 
-def sheet_detail(db: sqlite3.Connection, sheet_id: int) -> dict:
-    sheet = get_sheet(db, sheet_id)
-    sheet["questions"] = [
-        {**dict(r), "options": json.loads(r["options"]), "builtin": bool(r["builtin"])}
+def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
+    """All questions of a sheet in display order. The fields of the cards follow their anchor question (学歴 cards the
+    学歴 heading, 自己PR cards the built-in 自己PR body), cards in their own order, so reordering cards never touches
+    the positions of the other questions."""
+    rows = [
+        {**dict(r), "options": json.loads(r["options"]), "builtin": bool(r["std"]), "card_id": None, "card_kind": None}
         for r in db.execute(
-            'SELECT id, kind, grp AS "group", question, options, std != \'\' AS builtin'
-            " FROM es_questions WHERE sheet_id = ? ORDER BY position, id",
+            'SELECT id, kind, grp AS "group", question, options, std FROM es_questions'
+            " WHERE sheet_id = ? AND card_id IS NULL ORDER BY position, id",
             (sheet_id,),
         )
     ]
+    cards: dict[str, list[dict]] = {"education": [], "pr": []}
+    for card in db.execute("SELECT id, name, kind FROM es_cards WHERE sheet_id = ? ORDER BY position, id", (sheet_id,)).fetchall():
+        for r in db.execute(
+            "SELECT id, kind, question, options FROM es_questions WHERE card_id = ? ORDER BY position, id", (card["id"],)
+        ):
+            cards[card["kind"]].append({
+                "id": r["id"], "kind": r["kind"], "group": card["name"], "question": r["question"],
+                "options": json.loads(r["options"]), "builtin": False, "card_id": card["id"], "card_kind": card["kind"],
+                "std": "",
+            })
+    anchors = {"education": EDUCATION_HEADING, "pr": PR_ANCHOR}
+    # insert behind the later anchor first so the earlier index stays valid; a missing anchor means "at the end"
+    spots = sorted(
+        ((next((i for i, q in enumerate(rows) if q["std"] == key), len(rows) - 1) + 1, kind) for kind, key in anchors.items()),
+        reverse=True,
+    )
+    for at, kind in spots:
+        rows[at:at] = cards[kind]
+    for q in rows:
+        del q["std"]
+    return rows
+
+
+def sheet_detail(db: sqlite3.Connection, sheet_id: int) -> dict:
+    sheet = get_sheet(db, sheet_id)
+    sheet["questions"] = question_list(db, sheet_id)
     sheet["versions"] = [
         version_detail(db, sheet_id, r["id"])
         for r in db.execute("SELECT id FROM es_versions WHERE sheet_id = ? ORDER BY id", (sheet_id,))
     ]
     return sheet
+
+
+def add_card(db: sqlite3.Connection, sheet_id: int, name: str, kind: str, fields: list[tuple[str, str]], position: int) -> None:
+    card_id = db.execute(
+        "INSERT INTO es_cards (sheet_id, name, position, kind) VALUES (?, ?, ?, ?)", (sheet_id, name, position, kind)
+    ).lastrowid
+    db.executemany(
+        "INSERT INTO es_questions (sheet_id, position, kind, grp, question, card_id) VALUES (?, ?, ?, ?, ?, ?)",
+        [(sheet_id, pos, field_kind, name, label, card_id) for pos, (label, field_kind) in enumerate(fields)],
+    )
+
+
+def seed_education(db: sqlite3.Connection, sheet_id: int) -> None:
+    for position, (name, fields) in enumerate(DEFAULT_EDUCATION):
+        add_card(db, sheet_id, name, "education", [(field, "text") for field in fields], position)
+
+
+def migrate_education(db: sqlite3.Connection, sheet_id: int) -> None:
+    """Earlier releases kept 小学校〜博士 as locked built-in questions. Turn them into cards (answers stay attached
+    to the same question rows), which makes them editable and stops ensure_standard from putting them back."""
+    marks = ",".join("?" * len(LEGACY_EDUCATION_KEYS))
+    rows = db.execute(
+        f"SELECT id, grp FROM es_questions WHERE sheet_id = ? AND card_id IS NULL AND std IN ({marks})"
+        " ORDER BY position, id",
+        (sheet_id, *LEGACY_EDUCATION_KEYS),
+    ).fetchall()
+    cards: dict[str, list[int]] = {}
+    for r in rows:
+        cards.setdefault(r["grp"], []).append(r["id"])
+    offset = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_cards WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
+    for i, (name, ids) in enumerate(cards.items()):
+        card_id = db.execute(
+            "INSERT INTO es_cards (sheet_id, name, position) VALUES (?, ?, ?)", (sheet_id, name, offset + i)
+        ).lastrowid
+        for pos, question_id in enumerate(ids):
+            db.execute("UPDATE es_questions SET card_id = ?, std = '', position = ? WHERE id = ?", (card_id, pos, question_id))
 
 
 def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
@@ -70,7 +138,9 @@ def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
     A custom question that already matches a built-in one (same group, wording and kind) is adopted, so its
     answers are kept. Built-in rows are reset to their canonical wording.
     """
-    rows = db.execute("SELECT id, std, grp, question, kind FROM es_questions WHERE sheet_id = ?", (sheet_id,)).fetchall()
+    rows = db.execute(
+        "SELECT id, std, grp, question, kind FROM es_questions WHERE sheet_id = ? AND card_id IS NULL", (sheet_id,)
+    ).fetchall()
     by_key = {r["std"]: r["id"] for r in rows if r["std"]}
     plain = {(r["grp"], r["question"], r["kind"]): r["id"] for r in rows if not r["std"]}
     for i, q in enumerate(STANDARD_QUESTIONS):
@@ -92,6 +162,7 @@ def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
 
 def ensure_all_standard(db: sqlite3.Connection) -> None:
     for r in db.execute("SELECT id FROM entry_sheets").fetchall():
+        migrate_education(db, r["id"])
         ensure_standard(db, r["id"])
     db.commit()
 
@@ -99,8 +170,12 @@ def ensure_all_standard(db: sqlite3.Connection) -> None:
 def sync_questions(db: sqlite3.Connection, sheet_id: int, questions) -> None:
     """Custom questions keep their id (and so their saved answers); ones missing from the list are deleted.
     Built-in questions are never deleted or reworded, whatever the list says about them."""
-    rows = {r["id"]: r["std"] for r in db.execute("SELECT id, std FROM es_questions WHERE sheet_id = ?", (sheet_id,))}
-    custom = [q for q in questions if not rows.get(q.id)]
+    rows = {
+        r["id"]: r["std"]
+        for r in db.execute("SELECT id, std FROM es_questions WHERE sheet_id = ? AND card_id IS NULL", (sheet_id,))
+    }
+    card_fields = {r["id"] for r in db.execute("SELECT id FROM es_questions WHERE sheet_id = ? AND card_id IS NOT NULL", (sheet_id,))}
+    custom = [q for q in questions if not rows.get(q.id) and q.id not in card_fields]  # 学歴 card fields are managed by /cards
     kept = {q.id for q in custom}
     for question_id, std in rows.items():
         if not std and question_id not in kept:
@@ -153,6 +228,7 @@ def create_sheet(payload: EntrySheetIn, db: sqlite3.Connection = Depends(get_db)
         [*values.values(), now, now],
     ).lastrowid
     sync_questions(db, sheet_id, payload.questions)
+    seed_education(db, sheet_id)
     db.commit()
     return sheet_detail(db, sheet_id)
 
@@ -174,6 +250,60 @@ def delete_sheet(sheet_id: int, db: sqlite3.Connection = Depends(get_db)):
     db.execute("DELETE FROM entry_sheets WHERE id = ?", (sheet_id,))
     db.commit()
     return Response(status_code=204)
+
+
+# ---------- cards: 学歴 entries and extra 自己PR entries ----------
+
+def get_card(db: sqlite3.Connection, sheet_id: int, card_id: int) -> dict:
+    row = db.execute("SELECT * FROM es_cards WHERE id = ? AND sheet_id = ?", (card_id, sheet_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.es_card_not_found"})
+    return dict(row)
+
+
+def card_name(payload: EsCardIn) -> str:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(422, detail={"code": "errors.es_card_name_required"})
+    return name
+
+
+@router.post("/{sheet_id}/cards", status_code=201)
+def create_card(sheet_id: int, payload: EsCardIn, db: sqlite3.Connection = Depends(get_db)):
+    get_sheet(db, sheet_id)
+    name = card_name(payload)
+    position = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_cards WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
+    add_card(db, sheet_id, name, payload.kind, CARD_FIELDS[payload.kind], position)
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+@router.put("/{sheet_id}/cards/order")
+def order_cards(sheet_id: int, payload: EsCardOrder, db: sqlite3.Connection = Depends(get_db)):
+    """Unknown ids are ignored and cards missing from the list keep their relative order at the end."""
+    get_sheet(db, sheet_id)
+    current = [r["id"] for r in db.execute("SELECT id FROM es_cards WHERE sheet_id = ? ORDER BY position, id", (sheet_id,))]
+    order = [i for i in dict.fromkeys(payload.ids) if i in current] + [i for i in current if i not in payload.ids]
+    db.executemany("UPDATE es_cards SET position = ? WHERE id = ?", [(pos, card_id) for pos, card_id in enumerate(order)])
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+@router.patch("/{sheet_id}/cards/{card_id}")
+def rename_card(sheet_id: int, card_id: int, payload: EsCardIn, db: sqlite3.Connection = Depends(get_db)):
+    get_card(db, sheet_id, card_id)
+    db.execute("UPDATE es_cards SET name = ? WHERE id = ?", (card_name(payload), card_id))
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+@router.delete("/{sheet_id}/cards/{card_id}")
+def delete_card(sheet_id: int, card_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Deletes the card with its fields and every version's answers to them."""
+    get_card(db, sheet_id, card_id)
+    db.execute("DELETE FROM es_cards WHERE id = ?", (card_id,))
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
 
 
 # ---------- versions ----------

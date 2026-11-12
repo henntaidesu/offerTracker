@@ -103,6 +103,15 @@ CREATE TABLE IF NOT EXISTS entry_sheets (
     updated_at  TEXT    NOT NULL
 );
 
+-- a 学歴 entry (小学校, 大学（学部）, ...): its fields are the es_questions rows pointing at it
+CREATE TABLE IF NOT EXISTS es_cards (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet_id INTEGER NOT NULL REFERENCES entry_sheets(id) ON DELETE CASCADE,
+    name     TEXT    NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    kind     TEXT    NOT NULL DEFAULT 'education'  -- education / pr: which section the card belongs to
+);
+
 CREATE TABLE IF NOT EXISTS es_questions (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     sheet_id  INTEGER NOT NULL REFERENCES entry_sheets(id) ON DELETE CASCADE,
@@ -111,7 +120,8 @@ CREATE TABLE IF NOT EXISTS es_questions (
     kind      TEXT    NOT NULL DEFAULT 'textarea',  -- section / text / textarea / choice / multi
     grp       TEXT    NOT NULL DEFAULT '',          -- fields sharing a group are shown under one heading
     options   TEXT    NOT NULL DEFAULT '[]',        -- JSON list, for choice / multi
-    std       TEXT    NOT NULL DEFAULT ''           -- key of a built-in question (see es_standard.py); '' = custom
+    std       TEXT    NOT NULL DEFAULT '',          -- key of a built-in question (see es_standard.py); '' = custom
+    card_id   INTEGER REFERENCES es_cards(id) ON DELETE CASCADE  -- set = a field of a 学歴 card
 );
 
 -- a version is one variant of the answers (e.g. 索尼版 / 三菱版), optionally tied to an offer
@@ -150,6 +160,7 @@ CREATE INDEX IF NOT EXISTS idx_postings_offer ON job_postings(offer_id);
 CREATE INDEX IF NOT EXISTS idx_messages_offer ON messages(offer_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_es_questions_sheet ON es_questions(sheet_id, position);
 CREATE INDEX IF NOT EXISTS idx_es_versions_sheet ON es_versions(sheet_id);
+CREATE INDEX IF NOT EXISTS idx_es_cards_sheet ON es_cards(sheet_id, position);
 CREATE INDEX IF NOT EXISTS idx_es_versions_offer ON es_versions(offer_id);
 CREATE INDEX IF NOT EXISTS idx_es_snapshots ON es_snapshots(version_id, id);
 """
@@ -172,6 +183,7 @@ ES_QUESTION_MIGRATIONS = [
     ("grp", "TEXT NOT NULL DEFAULT ''"),
     ("options", "TEXT NOT NULL DEFAULT '[]'"),
     ("std", "TEXT NOT NULL DEFAULT ''"),
+    ("card_id", "INTEGER REFERENCES es_cards(id) ON DELETE CASCADE"),
 ]
 
 # events columns added later: system events store a code (events.*) + params instead of Chinese text
@@ -298,6 +310,8 @@ def init_db() -> None:
         for name, definition in ES_QUESTION_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE es_questions ADD COLUMN {name} {definition}")
+        if "kind" not in {r["name"] for r in conn.execute("PRAGMA table_info(es_cards)")}:
+            conn.execute("ALTER TABLE es_cards ADD COLUMN kind TEXT NOT NULL DEFAULT 'education'")
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:

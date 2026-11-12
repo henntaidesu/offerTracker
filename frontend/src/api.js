@@ -77,6 +77,10 @@ export const api = {
   restoreEsSnapshot: (sheetId, versionId, id) =>
     request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}/restore`, {}),
   deleteEsSnapshot: (sheetId, versionId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}`),
+  createEsCard: (sheetId, name, kind = 'education') => request('POST', `/entry-sheets/${sheetId}/cards`, { name, kind }),
+  renameEsCard: (sheetId, id, name) => request('PATCH', `/entry-sheets/${sheetId}/cards/${id}`, { name }),
+  deleteEsCard: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/cards/${id}`),
+  orderEsCards: (sheetId, ids) => request('PUT', `/entry-sheets/${sheetId}/cards/order`, { ids }),
   researchMeta: () => request('GET', '/research/meta'),
   researchModels: () => request('GET', '/research/models'),
   getResearch: (id) => request('GET', `/offers/${id}/research`),

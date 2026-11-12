@@ -18,11 +18,26 @@ def _area(question: str) -> dict:
     return {"kind": "textarea", "group": "", "question": question, "options": []}
 
 
-def _school(group: str, name: str, field: str | None, end: str = "卒業年月") -> list[dict]:
-    return [_text(q, group) for q in (name, *([field] if field else []), "入学年月", end)]
-
-
 OVERSEAS = "日本以外の海外居住経験（複数ある場合は最も長いもの）"
+# 学歴 cards. New sheets start with these; the user may rename, delete, reorder and add cards (table es_cards), so
+# unlike STANDARD_QUESTIONS they are seeded once and never put back.
+DEFAULT_EDUCATION: list[tuple[str, list[str]]] = [
+    ("小学校", ["学校名", "入学年月", "卒業年月"]),
+    ("中学校", ["学校名", "入学年月", "卒業年月"]),
+    ("高等学校", ["学校名", "学科", "入学年月", "卒業年月"]),
+    ("大学（専科）", ["大学名", "専攻・学科名", "入学年月", "卒業年月"]),
+    ("大学（学部）", ["大学名", "学部・学科名", "入学年月", "卒業年月"]),
+    ("大学院（修士）", ["大学院名", "研究科・専攻名", "入学年月", "卒業（予定）年月"]),
+    ("大学院（博士）", ["大学院名", "研究科・専攻名", "入学年月", "卒業（予定）年月"]),
+]
+# fields (label, kind) of a card the user adds; a "pr" card sits right below the built-in 自己PR
+CARD_FIELDS: dict[str, list[tuple[str, str]]] = {
+    "education": [(field, "text") for field in ["学校名", "専攻・学科名", "入学年月", "卒業年月"]],
+    "pr": [("タイトル", "text"), ("本文", "textarea")],
+}
+# earlier releases stored the default cards as locked built-in questions under these keys; they are converted to cards
+LEGACY_EDUCATION_KEYS = {f"{group}/{field}" for group, fields in DEFAULT_EDUCATION for field in fields}
+
 RESEARCH = "研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"
 
 STANDARD_QUESTIONS: list[dict] = [
@@ -32,13 +47,6 @@ STANDARD_QUESTIONS: list[dict] = [
     _text("メールアドレス"),
     _text("生年月日"),
     _section("学歴"),
-    *_school("小学校", "学校名", None),
-    *_school("中学校", "学校名", None),
-    *_school("高等学校", "学校名", "学科"),
-    *_school("大学（専科）", "大学名", "専攻・学科名"),
-    *_school("大学（学部）", "大学名", "学部・学科名"),
-    *_school("大学院（修士）", "大学院名", "研究科・専攻名", "卒業（予定）年月"),
-    *_school("大学院（博士）", "大学院名", "研究科・専攻名", "卒業（予定）年月"),
     _area("その他学歴に関する特記事項（留学経験等）"),
     _section("語学力情報"),
     _text("国名", OVERSEAS),
