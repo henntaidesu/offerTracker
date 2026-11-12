@@ -1,12 +1,25 @@
+import { currentLocale, t } from './i18n'
+
+// Option labels are getters so they follow the active locale: `.label` reads the current translation.
+function option(group, key, extra = {}) {
+  return {
+    key,
+    ...extra,
+    get label() {
+      return t(`constants.${group}.${key}`)
+    },
+  }
+}
+
 export const STATUSES = [
-  { key: 'new', label: '新收到', color: '#8b95a7' },
-  { key: 'reviewing', label: '考虑中', color: '#a78bfa' },
-  { key: 'casual', label: '面谈', color: '#38bdf8' },
-  { key: 'interviewing', label: '选考中', color: '#f5a524' },
-  { key: 'offered', label: '内定', color: '#34d399' },
-  { key: 'accepted', label: '已接受', color: '#22c55e' },
-  { key: 'declined', label: '已拒绝', color: '#f472b6' },
-  { key: 'closed', label: '已结束', color: '#5b6472' },
+  option('status', 'new', { color: '#8b95a7' }),
+  option('status', 'reviewing', { color: '#a78bfa' }),
+  option('status', 'casual', { color: '#38bdf8' }),
+  option('status', 'interviewing', { color: '#f5a524' }),
+  option('status', 'offered', { color: '#34d399' }),
+  option('status', 'accepted', { color: '#22c55e' }),
+  option('status', 'declined', { color: '#f472b6' }),
+  option('status', 'closed', { color: '#5b6472' }),
 ]
 export const STATUS_MAP = Object.fromEntries(STATUSES.map((s) => [s.key, s]))
 export const ACTIVE_STATUSES = ['new', 'reviewing', 'casual', 'interviewing', 'offered']
@@ -20,38 +33,71 @@ export function nextStatus(status) {
   return STATUS_FLOW[STATUS_FLOW.indexOf(status) + 1] ?? null
 }
 
+export const ES_STATUSES = [
+  option('esStatus', 'draft', { color: '#8b95a7' }),
+  option('esStatus', 'submitted', { color: '#38bdf8' }),
+  option('esStatus', 'passed', { color: '#34d399' }),
+  option('esStatus', 'failed', { color: '#f472b6' }),
+]
+export const ES_STATUS_MAP = Object.fromEntries(ES_STATUSES.map((s) => [s.key, s]))
+// kinds of 設問 a sheet can hold: section = heading only; choice = pick one; multi = pick several
+export const ES_KINDS = [
+  option('esKind', 'textarea'),
+  option('esKind', 'text'),
+  option('esKind', 'choice'),
+  option('esKind', 'multi'),
+  option('esKind', 'section'),
+]
+// common 設問 one click adds to a sheet (these are Japanese question texts, not UI labels)
+export const ES_PRESET_QUESTIONS = ['志望動機', '自己PR', '学生時代に力を入れたこと', '挫折経験', '将来の目標']
+
 export const SOURCES = ['TechOffer', 'OfferBox']
+// stored values stay in Chinese (existing rows depend on them); workStyleLabel() translates them for display
 export const WORK_STYLES = ['远程', '混合', '现场']
+const WORK_STYLE_KEYS = { 远程: 'remote', 混合: 'hybrid', 现场: 'onsite' }
+export function workStyleLabel(value) {
+  const key = WORK_STYLE_KEYS[value]
+  return key ? t(`constants.workStyle.${key}`) : value
+}
 
 export const EVENT_TYPES = [
-  { key: 'message', label: '消息' },
-  { key: 'casual', label: '面谈' },
-  { key: 'interview', label: '面试' },
-  { key: 'test', label: '笔试 / 编程测试' },
-  { key: 'offer', label: '内定通知' },
-  { key: 'note', label: '备注' },
-  { key: 'status', label: '状态变更' },
+  option('event', 'message'),
+  option('event', 'casual'),
+  option('event', 'interview'),
+  option('event', 'test'),
+  option('event', 'offer'),
+  option('event', 'note'),
+  option('event', 'status'),
 ]
 export const EVENT_MAP = Object.fromEntries(EVENT_TYPES.map((e) => [e.key, e]))
 
-/** Monthly salary in 円 -> "29.0万" (one decimal 万円). */
-const man = (yen) => `${(yen / 10000).toFixed(1)}万`
+/** Monthly salary in 円 -> "29.0万" (zh / ja) or "¥290K" (en). */
+function salaryAmount(yen) {
+  return currentLocale() === 'en'
+    ? t('constants.salary.k', { n: Math.round(yen / 1000) })
+    : t('constants.salary.man', { n: (yen / 10000).toFixed(1) })
+}
 
 export function formatSalary(o) {
   const { salary_min: lo, salary_max: hi } = o
   if (lo == null && hi == null) return '—'
-  if (lo != null && hi != null) return lo === hi ? man(lo) : `${man(lo)}–${man(hi)}`
-  return lo != null ? `${man(lo)}〜` : `〜${man(hi)}`
+  if (lo != null && hi != null) return lo === hi ? salaryAmount(lo) : `${salaryAmount(lo)}–${salaryAmount(hi)}`
+  return lo != null ? `${salaryAmount(lo)}〜` : `〜${salaryAmount(hi)}`
 }
 
 export function formatDate(s) {
   return s ? s.slice(0, 10) : '—'
 }
 
+/** ISO timestamp -> 2026-11-12 18:03:21 */
+export function formatFullTime(s) {
+  return s ? s.replace('T', ' ').slice(0, 19) : '—'
+}
+
 export function formatDateTime(s) {
   if (!s) return '—'
-  const [d, t = ''] = s.split('T')
-  return t && !t.startsWith('00:00') ? `${d} ${t.slice(0, 5)}` : d
+  const [d, time = ''] = s.split('T')
+  return time && !time.startsWith('00:00') ? `${d} ${time.slice(0, 5)}` : d
 }
 
 /** Days from today until an ISO date (negative = past). */

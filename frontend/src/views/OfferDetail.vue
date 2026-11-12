@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
+import { confirmDialog } from '../confirm'
 import OfferForm from '../components/OfferForm.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
@@ -11,7 +12,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  EVENT_MAP, EVENT_TYPES, STATUS_FLOW, STATUS_MAP,
+  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, STATUS_FLOW, STATUS_MAP,
   daysUntil, nextStatus, formatDate, formatDateTime, formatSalary, localNow,
 } from '../constants'
 
@@ -92,7 +93,7 @@ const steps = computed(() => {
 
 async function setStatus(status) {
   const label = STATUS_MAP[status].label
-  if (!confirm(`将状态推进到「${label}」？推进后不能退回。`)) return
+  if (!(await confirmDialog(`将状态推进到「${label}」？推进后不能退回。`, { title: '推进状态', okText: '推进' }))) return
   try {
     offer.value = await api.updateOffer(offer.value.id, { status })
     toast(`状态已更新为「${STATUS_MAP[status].label}」`)
@@ -119,7 +120,7 @@ async function setRating(rating) {
 }
 
 async function remove() {
-  if (!confirm(`确定删除「${offer.value.company}」？此操作不可撤销。`)) return
+  if (!(await confirmDialog(`确定删除「${offer.value.company}」？此操作不可撤销。`, { title: '删除 Offer', okText: '删除', danger: true }))) return
   try {
     await api.deleteOffer(offer.value.id)
     toast('已删除')
@@ -144,7 +145,7 @@ async function addEvent() {
 }
 
 async function removeEvent(e) {
-  if (!confirm('删除这条记录？')) return
+  if (!(await confirmDialog('删除这条记录？', { title: '删除记录', okText: '删除', danger: true }))) return
   try {
     await api.deleteEvent(e.id)
     offer.value.events = offer.value.events.filter((x) => x.id !== e.id)
@@ -261,6 +262,19 @@ function onSaved(o) {
 
         <PostingsCard v-if="offer.postings?.length" :postings="offer.postings" />
 
+        <div v-if="offer.entry_versions?.length" class="card">
+          <div class="card-head"><h2>エントリーシート</h2><span class="muted num">{{ offer.entry_versions.length }}</span></div>
+          <ul class="card-body es-list">
+            <li v-for="v in offer.entry_versions" :key="v.id">
+              <RouterLink :to="`/entry-sheets/${v.sheet_id}?version=${v.id}`" class="es-link">
+                <span class="badge" :style="{ '--c': ES_STATUS_MAP[v.status].color }">{{ ES_STATUS_MAP[v.status].label }}</span>
+                <span>{{ v.sheet_title }} · {{ v.name }}</span>
+                <span v-if="v.deadline" class="muted num es-dl">{{ formatDate(v.deadline) }}</span>
+              </RouterLink>
+            </li>
+          </ul>
+        </div>
+
       </div>
 
       <div class="card right">
@@ -300,6 +314,10 @@ function onSaved(o) {
 </template>
 
 <style scoped>
+.es-list { list-style: none; margin: 0; padding: 14px 8px 8px; }
+.es-link { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-sm); }
+.es-link:hover { background: var(--surface-2); }
+.es-dl { margin-left: auto; font-size: 12px; }
 .back { display: inline-block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
 .back:hover { color: var(--text); }
 .t1 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

@@ -1,7 +1,9 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import OfferForm from './components/OfferForm.vue'
+import { confirmState } from './confirm'
 import { toasts } from './toast'
 
 const SIDE_KEY = 'side-collapsed'
@@ -42,34 +44,38 @@ function onCreated(offer) {
         </div>
         <button
           class="toggle"
-          :title="collapsed ? '展开导航' : '收起导航'"
-          :aria-label="collapsed ? '展开导航' : '收起导航'"
+          :title="collapsed ? $t('nav.expand') : $t('nav.collapse')"
+          :aria-label="collapsed ? $t('nav.expand') : $t('nav.collapse')"
           :aria-expanded="!collapsed"
           @click="collapsed = !collapsed"
         >{{ collapsed ? '»' : '«' }}</button>
       </div>
       <nav>
-        <RouterLink to="/" class="nav" exact-active-class="on" :title="collapsed ? '概览' : null">
-          <span class="ico">▦</span><span class="label">概览</span>
+        <RouterLink to="/" class="nav" exact-active-class="on" :title="collapsed ? $t('nav.overview') : null">
+          <span class="ico">▦</span><span class="label">{{ $t('nav.overview') }}</span>
         </RouterLink>
-        <RouterLink to="/offers" class="nav" active-class="on" :title="collapsed ? 'Offer 列表' : null">
-          <span class="ico">☰</span><span class="label">Offer 列表</span>
+        <RouterLink to="/offers" class="nav" active-class="on" :title="collapsed ? $t('nav.offers') : null">
+          <span class="ico">☰</span><span class="label">{{ $t('nav.offers') }}</span>
         </RouterLink>
-        <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? '设置' : null">
-          <span class="ico">⚙</span><span class="label">设置</span>
+        <RouterLink to="/entry-sheets" class="nav" active-class="on" :title="collapsed ? $t('nav.entrySheets') : null">
+          <span class="ico">✎</span><span class="label">{{ $t('nav.entrySheets') }}</span>
+        </RouterLink>
+        <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
+          <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
         </RouterLink>
       </nav>
       <button
         class="btn primary new"
-        :title="collapsed ? '新增 Offer' : null"
+        :title="collapsed ? $t('nav.newOffer') : null"
         @click="showNew = true"
-      >＋ <span class="label">新增 Offer</span></button>
+      >＋ <span class="label">{{ $t('nav.newOffer') }}</span></button>
     </aside>
 
     <main class="main">
       <RouterView />
     </main>
 
+    <ConfirmDialog v-if="confirmState.open" />
     <OfferForm v-if="showNew" @close="showNew = false" @saved="onCreated" />
 
     <div class="toasts">

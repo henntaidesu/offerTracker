@@ -88,6 +88,45 @@ class SettingsPatch(BaseModel):
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
 
 
+EsStatus = Literal["draft", "submitted", "passed", "failed"]
+
+
+EsKind = Literal["section", "text", "textarea", "choice", "multi"]
+
+
+class EsQuestionIn(BaseModel):
+    id: int | None = None  # existing question: keeps its saved answers; omitted = new question
+    kind: EsKind = "textarea"  # section = heading only; choice = pick one; multi = pick several
+    group: str = Field("", max_length=300)  # fields with the same group sit under one heading
+    question: str = Field("", max_length=500)
+    options: list[str] = Field(default_factory=list, max_length=30)
+
+
+class EntrySheetIn(BaseModel):
+    """Title plus the question list shared by every version of the sheet (built-in questions come with it)."""
+    title: str = Field(min_length=1, max_length=200)
+    questions: list[EsQuestionIn] = Field(default_factory=list, max_length=80)
+
+
+class EsVersionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    offer_id: int | None = None
+    status: EsStatus = "draft"
+    deadline: date | None = None
+    copy_from: int | None = None  # version whose current answers seed the new one
+
+
+class EsVersionPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    offer_id: int | None = None  # sent as null = unlink
+    status: EsStatus | None = None
+    deadline: date | None = None
+
+
+class EsAnswerIn(BaseModel):
+    text: str = Field("", max_length=20000)
+
+
 class EventIn(BaseModel):
     type: EventType = "note"
     title: str = Field(min_length=1, max_length=300)

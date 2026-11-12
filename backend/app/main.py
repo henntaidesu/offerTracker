@@ -9,10 +9,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .database import add_event, get_db, get_settings, init_db, now_iso, save_settings
+from .database import add_event, connect, get_db, get_settings, init_db, now_iso, save_settings
 from .research import ResearchError, batch_research, key_status, list_models, load_report, research_jobs, save_api_key
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
+from .entry_sheets import ensure_all_standard
+from .entry_sheets import router as entry_sheets_router
 from .sync import JOBS
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
@@ -30,10 +32,13 @@ SORTS = {
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with connect() as conn:
+        ensure_all_standard(conn)  # every sheet carries the built-in questions, including ones made before they existed
     yield
 
 
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
+app.include_router(entry_sheets_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],
@@ -69,6 +74,14 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
         for r in db.execute(
             "SELECT id, direction, sender, category, body, sent_at FROM messages WHERE offer_id = ? "
             "ORDER BY sent_at, id", (offer_id,)
+        )
+    ]
+    offer["entry_versions"] = [  # エントリーシート versions tied to this offer
+        dict(r)
+        for r in db.execute(
+            "SELECT v.id, v.name, v.status, v.deadline, s.id AS sheet_id, s.title AS sheet_title "
+            "FROM es_versions v JOIN entry_sheets s ON s.id = v.sheet_id WHERE v.offer_id = ? ORDER BY v.id",
+            (offer_id,),
         )
     ]
     return offer

@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
+import { confirmDialog } from '../confirm'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
@@ -85,7 +86,8 @@ function resetFilters() {
 
 async function changeStatus(offer, status) {
   if (offer.status === status) return
-  if (!confirm(`${offer.company}：推进到「${STATUS_MAP[status].label}」？推进后不能退回。`)) return
+  const message = `${offer.company}：推进到「${STATUS_MAP[status].label}」？推进后不能退回。`
+  if (!(await confirmDialog(message, { title: '推进状态', okText: '推进' }))) return
   const prev = offer.status
   offer.status = status
   try {

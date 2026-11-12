@@ -15,7 +15,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
       <div class="dialog" :style="{ maxWidth: width }" role="dialog" aria-modal="true">
         <header>
           <h2>{{ title }}</h2>
-          <button class="btn ghost sm" aria-label="关闭" @click="emit('close')">✕</button>
+          <button class="btn ghost sm" :aria-label="$t('common.close')" @click="emit('close')">✕</button>
         </header>
         <div class="content"><slot /></div>
         <footer v-if="$slots.footer"><slot name="footer" /></footer>

@@ -1,15 +1,32 @@
-async function request(method, url, body) {
+import { currentLocale, t, te } from './i18n'
+
+// The backend sends codes, not prose: {code, params} for errors, and validator messages are codes too.
+// Text comes from messages/backend.js, so errors show in the active locale.
+function codeMessage(code, params) {
+  return te(`backend.${code}`) ? t(`backend.${code}`, params) : code
+}
+
+function errorMessage(res, data) {
+  const { detail } = data
+  if (detail && typeof detail === 'object' && detail.code) return codeMessage(detail.code, detail.params)
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) return detail.map((d) => codeMessage(d.msg.replace(/^Value error, /, ''))).join('；')
+  return `${res.status} ${res.statusText}`
+}
+
+async function request(method, url, body, { keepalive = false } = {}) {
+  const headers = { 'Accept-Language': currentLocale() }
+  if (body) headers['Content-Type'] = 'application/json'
   const res = await fetch('/api' + url, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
+    keepalive, // lets the last auto-save finish while the tab is closing
   })
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`
     try {
-      const data = await res.json()
-      if (typeof data.detail === 'string') msg = data.detail
-      else if (Array.isArray(data.detail)) msg = data.detail.map((d) => d.msg.replace(/^Value error, /, '')).join('；')
+      msg = errorMessage(res, await res.json())
     } catch {}
     throw new Error(msg)
   }
@@ -31,6 +48,22 @@ export const api = {
   addEvent: (id, data) => request('POST', `/offers/${id}/events`, data),
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   stats: () => request('GET', '/stats'),
+  listEntrySheets: () => request('GET', '/entry-sheets'),
+  getEntrySheet: (id) => request('GET', `/entry-sheets/${id}`),
+  createEntrySheet: (data) => request('POST', '/entry-sheets', data),
+  updateEntrySheet: (id, data) => request('PUT', `/entry-sheets/${id}`, data),
+  deleteEntrySheet: (id) => request('DELETE', `/entry-sheets/${id}`),
+  createEsVersion: (sheetId, data) => request('POST', `/entry-sheets/${sheetId}/versions`, data),
+  updateEsVersion: (sheetId, id, data) => request('PATCH', `/entry-sheets/${sheetId}/versions/${id}`, data),
+  deleteEsVersion: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${id}`),
+  saveEsAnswer: (sheetId, versionId, questionId, text, keepalive = false) =>
+    request('PUT', `/entry-sheets/${sheetId}/versions/${versionId}/answers/${questionId}`, { text }, { keepalive }),
+  createEsSnapshot: (sheetId, versionId) => request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots`, {}),
+  listEsSnapshots: (sheetId, versionId) => request('GET', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots`),
+  getEsSnapshot: (sheetId, versionId, id) => request('GET', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}`),
+  restoreEsSnapshot: (sheetId, versionId, id) =>
+    request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}/restore`, {}),
+  deleteEsSnapshot: (sheetId, versionId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}`),
   researchMeta: () => request('GET', '/research/meta'),
   researchModels: () => request('GET', '/research/models'),
   getResearch: (id) => request('GET', `/offers/${id}/research`),

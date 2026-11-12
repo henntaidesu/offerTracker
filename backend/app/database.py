@@ -90,10 +90,68 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- エントリーシート: one sheet = basic info + the question list shared by all its versions
+CREATE TABLE IF NOT EXISTS entry_sheets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT    NOT NULL,
+    name        TEXT    NOT NULL DEFAULT '',
+    university  TEXT    NOT NULL DEFAULT '',
+    faculty     TEXT    NOT NULL DEFAULT '',
+    graduation  TEXT    NOT NULL DEFAULT '',
+    contact     TEXT    NOT NULL DEFAULT '',
+    created_at  TEXT    NOT NULL,
+    updated_at  TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS es_questions (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet_id  INTEGER NOT NULL REFERENCES entry_sheets(id) ON DELETE CASCADE,
+    position  INTEGER NOT NULL DEFAULT 0,
+    question  TEXT    NOT NULL DEFAULT '',
+    kind      TEXT    NOT NULL DEFAULT 'textarea',  -- section / text / textarea / choice / multi
+    grp       TEXT    NOT NULL DEFAULT '',          -- fields sharing a group are shown under one heading
+    options   TEXT    NOT NULL DEFAULT '[]',        -- JSON list, for choice / multi
+    std       TEXT    NOT NULL DEFAULT ''           -- key of a built-in question (see es_standard.py); '' = custom
+);
+
+-- a version is one variant of the answers (e.g. 索尼版 / 三菱版), optionally tied to an offer
+CREATE TABLE IF NOT EXISTS es_versions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    sheet_id   INTEGER NOT NULL REFERENCES entry_sheets(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    offer_id   INTEGER REFERENCES offers(id) ON DELETE SET NULL,
+    status     TEXT    NOT NULL DEFAULT 'draft',
+    deadline   TEXT,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+);
+
+-- the current text of every answer box; written automatically while typing
+CREATE TABLE IF NOT EXISTS es_answers (
+    version_id  INTEGER NOT NULL REFERENCES es_versions(id) ON DELETE CASCADE,
+    question_id INTEGER NOT NULL REFERENCES es_questions(id) ON DELETE CASCADE,
+    text        TEXT    NOT NULL DEFAULT '',
+    updated_at  TEXT    NOT NULL,
+    PRIMARY KEY (version_id, question_id)
+);
+
+-- 保存全部修改: a timestamped copy of one version's answers (data = JSON {question_id: text})
+CREATE TABLE IF NOT EXISTS es_snapshots (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    version_id INTEGER NOT NULL REFERENCES es_versions(id) ON DELETE CASCADE,
+    note       TEXT    NOT NULL DEFAULT '',
+    data       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_events_offer ON events(offer_id, happened_at);
 CREATE INDEX IF NOT EXISTS idx_postings_offer ON job_postings(offer_id);
 CREATE INDEX IF NOT EXISTS idx_messages_offer ON messages(offer_id, sent_at);
+CREATE INDEX IF NOT EXISTS idx_es_questions_sheet ON es_questions(sheet_id, position);
+CREATE INDEX IF NOT EXISTS idx_es_versions_sheet ON es_versions(sheet_id);
+CREATE INDEX IF NOT EXISTS idx_es_versions_offer ON es_versions(offer_id);
+CREATE INDEX IF NOT EXISTS idx_es_snapshots ON es_snapshots(version_id, id);
 """
 
 
@@ -105,6 +163,15 @@ MIGRATIONS = [
     ("postings_checked_at", "TEXT"),  # when the site's 募集要項 list was last read; set -> skipped on sync
     ("messages_synced_at", "TEXT"),   # when the message thread was last read
     ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # 关注: companies I especially like
+]
+
+
+# es_questions columns added after the first ES release: (name, definition)
+ES_QUESTION_MIGRATIONS = [
+    ("kind", "TEXT NOT NULL DEFAULT 'textarea'"),
+    ("grp", "TEXT NOT NULL DEFAULT ''"),
+    ("options", "TEXT NOT NULL DEFAULT '[]'"),
+    ("std", "TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -138,6 +205,45 @@ def save_settings(db: sqlite3.Connection, values: dict) -> None:
         )
 
 
+def read_legacy_entry_sheets(conn: sqlite3.Connection):
+    """First ES release stored one company per sheet with answers inline; read it out and drop the old tables."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(entry_sheets)")}
+    if "company" not in cols:
+        return None
+    sheets = [dict(r) for r in conn.execute("SELECT * FROM entry_sheets ORDER BY id")]
+    questions = [dict(r) for r in conn.execute("SELECT * FROM es_questions ORDER BY sheet_id, position, id")]
+    conn.execute("DROP TABLE es_questions")
+    conn.execute("DROP TABLE entry_sheets")
+    return sheets, questions
+
+
+def import_legacy_entry_sheets(conn: sqlite3.Connection, legacy) -> None:
+    """Each old sheet becomes a sheet with one version named after the company; its answers become iteration 1."""
+    sheets, questions = legacy
+    for s in sheets:
+        title = s["company"] + (f"（{s['position']}）" if s["position"] else "")
+        sheet_id = conn.execute(
+            "INSERT INTO entry_sheets (title, name, university, faculty, graduation, contact, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (title, s["name"], s["university"], s["faculty"], s["graduation"], s["contact"], s["created_at"], s["updated_at"]),
+        ).lastrowid
+        version_id = conn.execute(
+            "INSERT INTO es_versions (sheet_id, name, offer_id, status, deadline, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (sheet_id, s["company"], s["offer_id"], s["status"], s["deadline"], s["created_at"], s["updated_at"]),
+        ).lastrowid
+        for pos, q in enumerate(x for x in questions if x["sheet_id"] == s["id"]):
+            question_id = conn.execute(
+                "INSERT INTO es_questions (sheet_id, position, question) VALUES (?, ?, ?)",
+                (sheet_id, pos, q["question"]),
+            ).lastrowid
+            if q["answer"]:
+                conn.execute(
+                    "INSERT INTO es_answers (version_id, question_id, text, updated_at) VALUES (?, ?, ?, ?)",
+                    (version_id, question_id, q["answer"], s["updated_at"]),
+                )
+
+
 def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -148,11 +254,27 @@ def connect() -> sqlite3.Connection:
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
+        legacy = read_legacy_entry_sheets(conn)
+        had_answers = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'es_answers'").fetchone())
         conn.executescript(SCHEMA)
+        if not had_answers and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'es_iterations'").fetchone():
+            # the previous design appended an iteration per saved box: its newest row is now the current answer.
+            # The old table is left in place, unused, so no history is destroyed.
+            conn.execute(
+                "INSERT OR IGNORE INTO es_answers (version_id, question_id, text, updated_at)"
+                " SELECT version_id, question_id, text, created_at FROM es_iterations"
+                " WHERE id IN (SELECT MAX(id) FROM es_iterations GROUP BY version_id, question_id)"
+            )
+        if legacy:
+            import_legacy_entry_sheets(conn, legacy)
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(offers)")}
         for name, definition in MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE offers ADD COLUMN {name} {definition}")
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(es_questions)")}
+        for name, definition in ES_QUESTION_MIGRATIONS:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE es_questions ADD COLUMN {name} {definition}")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
             "WHERE external_id IS NOT NULL"

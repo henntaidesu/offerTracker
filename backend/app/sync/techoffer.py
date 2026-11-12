@@ -12,7 +12,7 @@ import time
 import unicodedata
 from datetime import date, timedelta
 
-from .browser import LOGIN_TIMEOUT, emit, known, main, settings
+from .browser import LOGIN_TIMEOUT, SyncError, emit, known, main, settings
 
 BASE = "https://app.techoffer.jp"
 OFFER_URL = f"{BASE}/offer?type=unanswered"
@@ -178,15 +178,15 @@ def capture_lists(page) -> dict[str, list]:
         if len(captured) == len(paths) or (first_at and time.time() - first_at > EXTRA_WAIT):
             break
         if time.time() > deadline:
-            raise RuntimeError("超时：未能读取到 TechOffer Offer 列表")
+            raise SyncError("sync.list_timeout")
         if page.is_closed():
-            raise RuntimeError("Chrome 窗口已关闭")
+            raise SyncError("sync.window_closed")
         url = page.url
         now = time.time()
         if any(k in url for k in LOGIN_MARKERS):
-            emit("waiting_login", message="请在弹出的 Chrome 窗口中登录 TechOffer")
+            emit("waiting_login", "sync.waiting_login", {"site": "TechOffer"})
         elif first_at is None and now - last_goto > 3 and (not url.startswith(OFFER_URL) or now - last_goto > 20):
-            emit("fetching", message="已登录，正在读取 Offer 列表…")
+            emit("fetching", "sync.logged_in")
             page.goto(OFFER_URL, wait_until="load", timeout=45000)
             last_goto = time.time()
         page.wait_for_timeout(1000)
@@ -211,7 +211,8 @@ def read_offers(page) -> list[dict]:
                 offers[item["external_id"]] = item
     if lists.get("unanswered"):  # field names are reverse-engineered; log them for future fixes
         print(f"techoffer item keys: {sorted(lists['unanswered'][0])}", file=sys.stderr, flush=True)
-    emit("fetching", message=f"已读取 {len(offers)} 条 Offer（{', '.join(f'{k} {len(v)}' for k, v in lists.items())}）")
+    breakdown = ", ".join(f"{k} {len(v)}" for k, v in lists.items())
+    emit("fetching", "sync.offers_loaded", {"count": len(offers), "breakdown": breakdown})
 
     degree = settings().get("degree", "master")
     seen = known()
@@ -224,11 +225,11 @@ def read_offers(page) -> list[dict]:
         if not state.get("postings_checked") or (newer and not (finished and state.get("messages_synced"))):
             todo.append(o)
     for i, item in enumerate(todo, 1):
-        emit("fetching", message=f"正在读取 Offer 详情（待遇・消息）… {i}/{len(todo)} {item['company']}")
+        emit("fetching", "sync.reading_details", {"index": i, "total": len(todo), "company": item["company"]})
         try:
             detail = read_detail(page, item["external_id"])
         except Exception as e:  # one offer failing shouldn't lose the whole sync
-            emit("fetching", message=f"{item['company']} 详情读取失败：{e}")
+            emit("fetching", "sync.detail_failed", {"company": item["company"], "error": str(e)})
             continue
         posting = posting_from_detail(item["external_id"], detail, degree)
         item.update(

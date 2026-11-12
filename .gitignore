@@ -6,3 +6,12 @@ __pycache__/
 backend/data/
 Releases/
 build/
+.env
+.env.*
+*.db
+*.sqlite3
+*.log
+.idea/
+.vscode/
+*.spec
+.DS_Store

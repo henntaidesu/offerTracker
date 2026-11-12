@@ -6,8 +6,8 @@ import sys
 import threading
 from pathlib import Path
 
-from ..database import DATA_DIR, add_event, connect, get_settings, now_iso
-from ..schemas import STATUS_LABELS, can_move
+from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso
+from ..schemas import can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
@@ -30,7 +30,7 @@ class SyncJob:
         self.status_map = status_map
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
-        self._state = {"state": "idle", "message": "", "result": None, "started_at": None, "finished_at": None}
+        self._state = {"state": "idle", "code": "", "params": {}, "result": None, "started_at": None, "finished_at": None}
 
     # ---- public API ----
 
@@ -42,7 +42,7 @@ class SyncJob:
         with self._lock:
             if self._state["state"] in RUNNING:
                 return False
-            self._state = {"state": "starting", "message": "正在打开 Chrome…", "result": None,
+            self._state = {"state": "starting", "code": "sync.opening_chrome", "params": {}, "result": None,
                            "started_at": now_iso(), "finished_at": None}
         threading.Thread(target=self._run, daemon=True).start()
         return True
@@ -50,7 +50,7 @@ class SyncJob:
     def cancel(self) -> None:
         if self._state["state"] not in RUNNING:
             return
-        self._set(state="cancelled", message="已取消", finished_at=now_iso())
+        self._set(state="cancelled", code="sync.cancelled", params={}, finished_at=now_iso())
         proc = self._proc
         if proc and proc.poll() is None:
             proc.kill()  # closes the Chrome window with it
@@ -91,23 +91,22 @@ class SyncJob:
                         break
                     if ev.get("state") == "result":
                         got_result = True
-                        self._set(state="saving", message="正在保存…")
+                        self._set(state="saving", code="sync.saving", params={})
                         result = self._upsert(ev.get("offers") or [])
-                        self._set(state="done", result=result, finished_at=now_iso(),
-                                  message=f"完成：新增 {result['created']} 条，更新 {result['updated']} 条，"
-                                          f"共读取 {result['total']} 条；新募集要項 {result['postings']} 个，"
-                                          f"新消息 {result['messages']} 条")
+                        self._set(state="done", result=result, finished_at=now_iso(), code="sync.done",
+                                  params={k: result[k] for k in ("created", "updated", "total", "postings", "messages")})
                     else:
-                        self._set(state=ev.get("state", "fetching"), message=ev.get("message", ""))
+                        self._set(state=ev.get("state", "fetching"), code=ev.get("code") or "",
+                                  params=ev.get("params") or {})
                 self._proc.wait()
         except Exception as e:
-            self._set(state="error", message=f"同步失败：{e}", finished_at=now_iso())
+            self._set(state="error", code="sync.failed", params={"error": str(e)}, finished_at=now_iso())
             return
         finally:
             self._proc = None
         if not got_result and self._state["state"] in RUNNING:
             self._set(state="error", finished_at=now_iso(),
-                      message=f"同步进程异常退出，详见 {log_path.name}")
+                      code="sync.process_exited", params={"log": log_path.name})
 
     def _known(self, db) -> dict:
         """Per external_id: what is already stored, so the scraper can skip it (see browser.known)."""
@@ -180,8 +179,8 @@ class SyncJob:
                 new_in.append(m)
         if new_in:  # one timeline entry per sync, not one per message
             latest = max(new_in, key=lambda m: m.get("sent_at") or "")
-            add_event(db, offer_id, "message", f"{self.label} 新消息 {len(new_in)} 条",
-                      latest.get("sent_at") or now, (latest.get("body") or "")[:300])
+            add_coded_event(db, offer_id, "message", "sync.event_new_messages", latest.get("sent_at") or now,
+                            {"source": self.label, "count": len(new_in), "note": (latest.get("body") or "")[:300]})
         if it.get("messages_checked"):
             db.execute("UPDATE offers SET messages_synced_at = ? WHERE id = ?", (now, offer_id))
         return added
@@ -210,8 +209,12 @@ class SyncJob:
                  received[:10] if received else None, it.get("deadline"), it.get("tags") or "", notes,
                  self.source, ext_id, label, now, now),
             ).lastrowid
-            add_event(db, offer_id, "message", f"收到 {self.label} Offer" + (f"（{label}）" if label else ""),
-                      received or now, it.get("position") or "")
+            if label:
+                add_coded_event(db, offer_id, "message", "sync.event_new_offer_external", received or now,
+                                {"source": self.label, "external": label, "note": it.get("position") or ""})
+            else:
+                add_coded_event(db, offer_id, "message", "sync.event_new_offer", received or now,
+                                {"source": self.label, "note": it.get("position") or ""})
             return True, offer_id
 
         changes: dict = {}
@@ -221,7 +224,8 @@ class SyncJob:
             changes["source_url"] = it["url"]
         if label and label != row["external_status"]:
             changes["external_status"] = label
-            add_event(db, row["id"], "message", f"{self.label} 状态：{row['external_status'] or '—'} → {label}", now)
+            add_coded_event(db, row["id"], "message", "sync.event_external_status", now,
+                            {"source": self.label, "previous": row["external_status"] or "—", "external": label})
             # follow the site's status only while the user hasn't moved the offer themselves, and never backwards
             auto_prev = map_status(row["external_status"], self.status_map)
             new_status = map_status(label, self.status_map)

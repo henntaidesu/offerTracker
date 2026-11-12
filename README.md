@@ -1,5 +1,7 @@
 # Offer Tracker
 
+**语言 / Language / 言語:** 中文 · [English](README.en.md) · [日本語](README.ja.md)
+
 个人 Offer 管理系统，用于追踪从 TechOffer、OfferBox 等平台收到的 Offer。
 
 - 前端：Vue 3 + Vite + Vue Router（黑色主题，无 UI 库依赖）
@@ -11,6 +13,7 @@
 - **概览**：Offer 总数 / 进行中 / 选考中 / 内定、状态分布、每月收到数、来源效果（各平台内定率）、即将到来的日程、回复截止、待办行动
 - **Offer 列表**：表格视图（搜索、按状态 / 来源筛选、排序、行内改状态）和看板视图（拖拽卡片切换状态）
 - **Offer 详情**：基本信息、意向度评分、一键切换状态、进展时间线（消息、面谈、面试、笔试、内定通知、备注）；状态变更会自动写入时间线；未来时间的记录作为日程显示在概览页
+- **エントリーシート**：参照索尼等公司的表单，**每份 ES 自带一套标准内容**（基本信息、学历（小学、中学、高中、大学专科、大学学部、硕士、博士）、语言能力、自己PR / 研究 / 志望动机、编程与资格、备注，全部非必填，定义在 `backend/app/es_standard.py`），已有 ES 启动时自动补齐；标准内容不能删除或改措辞，没有字数限制，另可添加各公司特有的自定义设问（单行 / 长文本 / 单选 / 多选 / 分区标题 / 分组）。按公司建立**版本**（如「索尼版」「三菱版」，可从已有版本复制起步），每个版本有自己的状态、提出期限，并可**关联 Offer**（Offer 详情页会列出关联的版本）。所有回答框**输入后自动保存**（显示字数，不设上限）；点「保存全部修改」会给当前版本留下一条带时间的**保存记录**，可在「保存记录」里查看、恢复（恢复前自动备份当前内容）或删除
 
 - **公司背调（DeepSeek）**：详情页「公司背调」卡片一键生成报告；列表页「批量背调」会对进行中、尚未背调的公司逐个调查，表格中显示背调评分并可按其排序
   - 就职信息：平均年收、职位年收、月薪 / 初任给、奖金、月均加班、有休取得率、离职率 / 勤续年数、平均年龄、远程制度、福利
@@ -70,3 +73,11 @@ API 文档：http://localhost:10011/docs
 | GET | `/api/research/meta` | 背调配置状态、评分维度与权重 |
 | GET / POST | `/api/offers/{id}/research` | 读取 / 生成该 Offer 公司的背调报告 |
 | GET / POST / DELETE | `/api/research/batch?refresh=` | 批量背调：进度 / 开始（refresh=true 重做已有报告）/ 停止 |
+| GET / POST | `/api/entry-sheets` | ES 列表（含各版本概要）/ 新建（基本信息 + 设问） |
+| GET / PUT / DELETE | `/api/entry-sheets/{id}` | 详情（设问、版本、各版本当前回答）/ 更新标题与设问（带 id 的设问保留已有回答；标准设问不可修改）/ 删除 |
+| POST | `/api/entry-sheets/{id}/versions` | 新建版本（`copy_from` 可复制另一版本的当前回答） |
+| PATCH / DELETE | `/api/entry-sheets/{id}/versions/{vid}` | 改名 / 关联 Offer（`offer_id`）/ 状态 / 期限；删除版本 |
+| PUT | `/api/entry-sheets/{id}/versions/{vid}/answers/{qid}` | 保存某设问的回答（自动保存，直接覆盖当前内容） |
+| GET / POST | `/api/entry-sheets/{id}/versions/{vid}/snapshots` | 保存记录列表 / 新建（保存全部修改，内容无变化则拒绝） |
+| GET / DELETE | `/api/entry-sheets/{id}/versions/{vid}/snapshots/{sid}` | 查看某条记录的全部回答 / 删除 |
+| POST | `/api/entry-sheets/{id}/versions/{vid}/snapshots/{sid}/restore` | 恢复为该记录（先把当前内容备份成一条记录） |

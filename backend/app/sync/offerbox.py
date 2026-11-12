@@ -259,7 +259,7 @@ def read_offers(page) -> list[dict]:
                     for k, v in item.items():
                         if v and not prev.get(k):
                             prev[k] = v
-            emit("fetching", message=f"正在读取 Offer 列表（{tab}）… 已读取 {len(offers)} 条")
+            emit("fetching", "sync.fetching_list", {"tab": tab, "count": len(offers)})
             url = page.evaluate(NEXT_PAGE_JS)
             if not url:
                 break
@@ -272,20 +272,20 @@ def read_offers(page) -> list[dict]:
     # 募集要項: once per company — companies already read are skipped
     todo = [o for o in offers.values() if not finished(o) and not state(o).get("postings_checked")]
     for i, item in enumerate(todo, 1):
-        emit("fetching", message=f"正在读取募集要項… {i}/{len(todo)} {item['company']}")
+        emit("fetching", "sync.reading_postings", {"index": i, "total": len(todo), "company": item["company"]})
         try:
             item.update(read_postings(page, item["external_id"], degree))
         except Exception as e:  # one company's page failing shouldn't lose the whole sync
-            emit("fetching", message=f"{item['company']} 募集要項读取失败：{e}")
+            emit("fetching", "sync.posting_failed", {"company": item["company"], "error": str(e)})
 
     # messages: active threads every sync (only new messages are kept); finished threads only once
     todo = [o for o in offers.values() if not finished(o) or not state(o).get("messages_synced")]
     for i, item in enumerate(todo, 1):
-        emit("fetching", message=f"正在读取消息… {i}/{len(todo)} {item['company']}")
+        emit("fetching", "sync.reading_messages", {"index": i, "total": len(todo), "company": item["company"]})
         try:
             item.update(read_messages(page, item["external_id"], set(state(item).get("message_ids") or [])))
         except Exception as e:
-            emit("fetching", message=f"{item['company']} 消息读取失败：{e}")
+            emit("fetching", "sync.message_failed", {"company": item["company"], "error": str(e)})
     return list(offers.values())
 
 
