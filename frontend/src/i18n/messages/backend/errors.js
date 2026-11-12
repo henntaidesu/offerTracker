@@ -23,6 +23,8 @@ export default {
     section_no_answer: '分区标题不需要回答',
     snapshot_not_found: '保存记录不存在',
     snapshot_unchanged: '内容自上次保存以来没有变化',
+    schedule_not_found: '日程不存在',
+    schedule_end_before_start: '结束时间不能早于开始时间',
   },
   en: {
     offer_not_found: 'Offer not found',
@@ -45,6 +47,8 @@ export default {
     section_no_answer: 'Section headings do not take an answer',
     snapshot_not_found: 'Saved copy not found',
     snapshot_unchanged: 'Nothing has changed since the last save',
+    schedule_not_found: 'Schedule not found',
+    schedule_end_before_start: 'The end time cannot be earlier than the start time',
   },
   ja: {
     offer_not_found: 'Offer が見つかりません',
@@ -67,5 +71,7 @@ export default {
     section_no_answer: 'セクション見出しには回答を入力できません',
     snapshot_not_found: '保存履歴が存在しません',
     snapshot_unchanged: '前回の保存から変更がありません',
+    schedule_not_found: '日程が見つかりません',
+    schedule_end_before_start: '終了時刻は開始時刻より前にできません',
   },
 };

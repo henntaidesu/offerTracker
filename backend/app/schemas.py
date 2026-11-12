@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 Status = Literal["reviewing", "casual", "es", "interviewing", "offered", "accepted", "declined", "closed"]
-EventType = Literal["message", "casual", "interview", "test", "offer", "note", "status"]
+EventType = Literal["message", "casual", "interview", "test", "offer", "note", "next", "status"]
 
 STATUS_LABELS = {
     "reviewing": "考虑中",
@@ -47,6 +47,8 @@ class OfferIn(BaseModel):
     deadline: date | None = None
     next_action: str = ""
     next_action_at: date | None = None
+    next_action_note: str = ""
+    next_action_type: str = Field("", max_length=50)
     rating: int = Field(0, ge=0, le=5)
     favorite: bool = False
     tags: str = ""
@@ -75,6 +77,8 @@ class OfferPatch(BaseModel):
     deadline: date | None = None
     next_action: str | None = None
     next_action_at: date | None = None
+    next_action_note: str | None = None
+    next_action_type: str | None = Field(None, max_length=50)
     rating: int | None = Field(None, ge=0, le=5)
     favorite: bool | None = None
     tags: str | None = None
@@ -141,3 +145,39 @@ class EventIn(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     happened_at: datetime
     note: str = ""
+
+
+ScheduleType = Literal["briefing", "casual", "interview", "test", "deadline", "other"]
+
+
+class ScheduleIn(BaseModel):
+    type: ScheduleType = "interview"
+    title: str = Field(min_length=1, max_length=300)
+    start_at: datetime
+    end_at: datetime | None = None
+    all_day: bool = False
+    location: str = Field("", max_length=300)
+    url: str = Field("", max_length=1000)
+    note: str = Field("", max_length=5000)
+    remind_minutes: int | None = Field(60, ge=0, le=60 * 24 * 14)  # null = no reminder
+    done: bool = False
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if self.end_at is not None and self.end_at.replace(tzinfo=None) < self.start_at.replace(tzinfo=None):
+            raise ValueError("errors.schedule_end_before_start")
+        return self
+
+
+class SchedulePatch(BaseModel):
+    """Partial update (e.g. only done); only fields that are sent get written."""
+    type: ScheduleType | None = None
+    title: str | None = Field(None, min_length=1, max_length=300)
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    all_day: bool | None = None
+    location: str | None = Field(None, max_length=300)
+    url: str | None = Field(None, max_length=1000)
+    note: str | None = Field(None, max_length=5000)
+    remind_minutes: int | None = Field(None, ge=0, le=60 * 24 * 14)
+    done: bool | None = None

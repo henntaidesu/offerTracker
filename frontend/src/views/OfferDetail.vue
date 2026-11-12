@@ -5,16 +5,16 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
-import OfferForm from '../components/OfferForm.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
+import SchedulesCard from '../components/SchedulesCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, STATUS_FLOW, STATUS_MAP,
-  daysUntil, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
+  ES_STATUS_MAP, EVENT_MAP, FINAL_STATUSES, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
+  SOURCES, WORK_STYLES, daysUntil, scheduleTime, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
 } from '../constants'
 
 const props = defineProps({ id: { type: String, required: true }, tab: { type: String, default: '' } })
@@ -22,9 +22,14 @@ const router = useRouter()
 const { t, te } = useI18n()
 
 const offer = ref(null)
-const editing = ref(false)
-const ev = reactive({ type: 'interview', title: '', happened_at: localNow(), note: '' })
-const addingEvent = ref(false)
+// 基本信息 is edited in place (pencil); the 进展记录 form saves the 下一步行动 (the backend logs it in the timeline)
+const INFO_FIELDS = ['company', 'position', 'source', 'source_url', 'salary_min', 'salary_max', 'location', 'work_style', 'contact', 'received_at', 'deadline', 'tags']
+const infoForm = ref(null)
+const today = () => localNow().slice(0, 10)
+const emptyNext = () => ({ next_action: '', next_action_at: today(), next_action_note: '' })
+const nextForm = reactive(emptyNext())
+const nextInput = ref(null)
+const saving = ref(false)
 
 const notesDraft = ref('')
 const savingNotes = ref(false)
@@ -42,10 +47,17 @@ watch(() => props.id, load, { immediate: true })
 
 const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },
+  { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
   { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0 },
 ])
+// the tab counts schedules still ahead, so a finished one stops drawing attention
+const upcomingSchedules = computed(() => {
+  const today = localNow().slice(0, 10)
+  return (offer.value.schedules ?? []).filter((s) => !s.done && s.start_at.slice(0, 10) >= today)
+})
+const upcomingCount = computed(() => upcomingSchedules.value.length)
 const tabTo = (key) => `/offers/${props.id}${key ? '/' + key : ''}`
 
 async function saveNotes() {
@@ -68,6 +80,7 @@ const isFuture = (e) => e.happened_at.slice(0, 16) > now
 const info = computed(() => {
   const o = offer.value
   return [
+    [t('offerDetail.info.source'), o.source || '—'],
     [t('offerDetail.info.salary'), formatSalary(o)],
     [t('offerDetail.info.location'), o.location || '—'],
     [t('offerDetail.info.workStyle'), o.work_style ? workStyleLabel(o.work_style) : '—'],
@@ -105,6 +118,55 @@ async function setStatus(status) {
   }
 }
 
+async function patch(changes) {
+  saving.value = true
+  try {
+    offer.value = await api.updateOffer(offer.value.id, changes)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  } finally {
+    saving.value = false
+  }
+}
+
+function editInfo() {
+  infoForm.value = Object.fromEntries(INFO_FIELDS.map((k) => [k, offer.value[k] ?? '']))
+}
+
+async function saveInfo() {
+  const f = { ...infoForm.value }
+  if (!f.company.trim()) return toast(t('offerForm.needCompany'), 'err')
+  for (const k of ['salary_min', 'salary_max']) f[k] = f[k] === '' || f[k] == null ? null : Number(f[k])
+  for (const k of ['received_at', 'deadline']) f[k] = f[k] || null
+  if (await patch(f)) {
+    infoForm.value = null
+    toast(t('offerForm.saved'))
+  }
+}
+
+/** ✎ / + on the 下一步行动 card: load the current one into the 进展记录 form. */
+function editNext() {
+  const o = offer.value
+  Object.assign(nextForm, { next_action: o.next_action, next_action_at: o.next_action_at ?? today(), next_action_note: o.next_action_note ?? '' })
+  nextInput.value?.focus()
+}
+
+async function saveNext() {
+  const text = nextForm.next_action.trim()
+  if (!text) return toast(t('offerDetail.nextRequired'), 'err')
+  const changes = { next_action: text, next_action_at: nextForm.next_action_at || null, next_action_note: nextForm.next_action_note.trim() }
+  if (await patch(changes)) {
+    Object.assign(nextForm, emptyNext())
+    toast(t('offerDetail.nextSaved'))
+  }
+}
+
+async function finishNext() {
+  if (await patch({ next_action: '', next_action_at: null, next_action_note: '' })) toast(t('offerDetail.nextDoneToast'))
+}
+
 async function toggleFavorite() {
   try {
     offer.value = await api.updateOffer(offer.value.id, { favorite: !offer.value.favorite })
@@ -133,20 +195,6 @@ async function remove() {
   }
 }
 
-async function addEvent() {
-  if (!ev.title.trim()) return toast(t('offerDetail.titleRequired'), 'err')
-  addingEvent.value = true
-  try {
-    offer.value = await api.addEvent(offer.value.id, { ...ev })
-    Object.assign(ev, { title: '', note: '', happened_at: localNow() })
-    toast(t('offerDetail.recordAdded'))
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    addingEvent.value = false
-  }
-}
-
 async function removeEvent(e) {
   if (!(await confirmDialog(t('offerDetail.deleteRecordConfirm'), { title: t('offerDetail.deleteRecordTitle'), okText: t('common.delete'), danger: true }))) return
   try {
@@ -157,11 +205,6 @@ async function removeEvent(e) {
   }
 }
 
-function onSaved(o) {
-  offer.value = o
-  notesDraft.value = o.notes
-  editing.value = false
-}
 </script>
 
 <template>
@@ -186,7 +229,6 @@ function onSaved(o) {
         <button class="btn fav" :class="{ on: offer.favorite }" @click="toggleFavorite">
           {{ offer.favorite ? $t('offerDetail.favorited') : $t('offerDetail.favorite') }}
         </button>
-        <button class="btn" @click="editing = true">{{ $t('common.edit') }}</button>
         <template v-if="open">
           <button class="btn" @click="setStatus('declined')">{{ $t('offerDetail.decline') }}</button>
           <button class="btn" @click="setStatus('closed')">{{ $t('offerDetail.end') }}</button>
@@ -217,7 +259,9 @@ function onSaved(o) {
       </RouterLink>
     </nav>
 
-    <ResearchCard v-if="tab === 'research'" :offer="offer" />
+    <SchedulesCard v-if="tab === 'schedule'" :offer="offer" />
+
+    <ResearchCard v-else-if="tab === 'research'" :offer="offer" />
 
     <div v-else-if="tab === 'notes'" class="card">
       <div class="card-head">
@@ -245,25 +289,99 @@ function onSaved(o) {
     <div v-else class="layout">
       <div class="left">
         <div class="card">
-          <div class="card-head"><h2>{{ $t('offerDetail.basics') }}</h2><Stars :model-value="offer.rating" editable @update:model-value="setRating" /></div>
-          <dl class="card-body info">
-            <div v-for="[k, v] in info" :key="k"><dt>{{ k }}</dt><dd class="num">{{ v }}</dd></div>
-          </dl>
-          <div v-if="tags.length" class="card-body tags">
-            <span v-for="tg in tags" :key="tg" class="tag">{{ tg }}</span>
+          <div class="card-head">
+            <h2>{{ $t('offerDetail.basics') }}</h2>
+            <div class="head-tools">
+              <Stars :model-value="offer.rating" editable @update:model-value="setRating" />
+              <button v-if="!infoForm" class="btn ghost sm pen" :title="$t('offerDetail.editInfo')" @click="editInfo">✎</button>
+            </div>
           </div>
+          <form v-if="infoForm" class="card-body info-form" @submit.prevent="saveInfo">
+            <label class="field span2"><span>{{ $t('offerForm.label.company') }}<em>*</em></span>
+              <input v-model="infoForm.company" class="input" autofocus />
+            </label>
+            <label class="field span2"><span>{{ $t('offerForm.label.position') }}</span>
+              <input v-model="infoForm.position" class="input" :placeholder="$t('offerForm.placeholder.position')" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.source') }}</span>
+              <input v-model="infoForm.source" class="input" list="detail-source-list" />
+              <datalist id="detail-source-list"><option v-for="s in SOURCES" :key="s" :value="s" /></datalist>
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.sourceUrl') }}</span>
+              <input v-model="infoForm.source_url" class="input" placeholder="https://" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.salaryMin') }}</span>
+              <input v-model="infoForm.salary_min" class="input" type="number" min="0" step="1000" :placeholder="$t('offerForm.placeholder.salary')" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.salaryMax') }}</span>
+              <input v-model="infoForm.salary_max" class="input" type="number" min="0" step="1000" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.location') }}</span>
+              <input v-model="infoForm.location" class="input" :placeholder="$t('offerForm.placeholder.location')" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.workStyle') }}</span>
+              <select v-model="infoForm.work_style" class="select">
+                <option value="">{{ $t('offerForm.undecided') }}</option>
+                <option v-for="w in WORK_STYLES" :key="w" :value="w">{{ workStyleLabel(w) }}</option>
+              </select>
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.received') }}</span>
+              <input v-model="infoForm.received_at" class="input" type="date" />
+            </label>
+            <label class="field"><span>{{ $t('offerForm.label.deadline') }}</span>
+              <input v-model="infoForm.deadline" class="input" type="date" />
+            </label>
+            <label class="field span2"><span>{{ $t('offerForm.label.contact') }}</span>
+              <input v-model="infoForm.contact" class="input" :placeholder="$t('offerForm.placeholder.contact')" />
+            </label>
+            <label class="field span2"><span>{{ $t('offerForm.label.tags') }}</span>
+              <input v-model="infoForm.tags" class="input" :placeholder="$t('offerForm.placeholder.tags')" />
+            </label>
+            <div class="form-actions span2">
+              <button class="btn" type="button" @click="infoForm = null">{{ $t('common.cancel') }}</button>
+              <button class="btn primary" :disabled="saving">{{ $t('common.save') }}</button>
+            </div>
+          </form>
+          <template v-else>
+            <dl class="card-body info">
+              <div v-for="[k, v] in info" :key="k"><dt>{{ k }}</dt><dd class="num">{{ v }}</dd></div>
+            </dl>
+            <div v-if="tags.length" class="card-body tags">
+              <span v-for="tg in tags" :key="tg" class="tag">{{ tg }}</span>
+            </div>
+          </template>
         </div>
 
         <div class="card next" :class="{ unset: !offer.next_action }">
           <div class="card-body">
-            <div class="label">{{ $t('offerDetail.nextAction') }}</div>
+            <div class="next-head">
+              <div class="label">{{ $t('offerDetail.nextAction') }}</div>
+              <template v-if="offer.next_action">
+                <button class="btn ghost sm" :title="$t('offerDetail.editInfo')" @click="editNext">✎</button>
+                <button class="btn ghost sm" :disabled="saving" @click="finishNext">✓ {{ $t('offerDetail.nextDone') }}</button>
+              </template>
+            </div>
             <div v-if="offer.next_action" class="next-text">
               {{ offer.next_action }}
               <span v-if="offer.next_action_at" class="num muted">· {{ formatDate(offer.next_action_at) }}</span>
             </div>
-            <div v-else class="muted">{{ $t('offerDetail.nextUnset') }}</div>
+            <div v-else class="next-empty">
+              <span class="muted">{{ $t('offerDetail.nextUnset') }}</span>
+              <button class="btn sm" @click="editNext">+ {{ $t('offerDetail.nextAdd') }}</button>
+            </div>
           </div>
         </div>
+
+        <RouterLink v-if="upcomingSchedules.length" :to="tabTo('schedule')" replace class="card sched">
+          <div class="card-body">
+            <div class="label">{{ $t('offerDetail.nextSchedule') }}</div>
+            <div v-for="s in upcomingSchedules.slice(0, 3)" :key="s.id" class="sched-row" :style="{ '--c': SCHEDULE_MAP[s.type].color }">
+              <span class="num">{{ formatDate(s.start_at) }} {{ scheduleTime(s) }}</span>
+              <span class="badge">{{ SCHEDULE_MAP[s.type].label }}</span>
+              <span class="sched-t">{{ s.title }}</span>
+            </div>
+          </div>
+        </RouterLink>
 
         <PostingsCard v-if="offer.postings?.length" :postings="offer.postings" />
 
@@ -284,17 +402,13 @@ function onSaved(o) {
 
       <div class="card right">
         <div class="card-head"><h2>{{ $t('offerDetail.events') }}</h2><span class="muted num">{{ offer.events.length }}</span></div>
-        <form class="card-body evform" @submit.prevent="addEvent">
+        <form class="card-body evform" @submit.prevent="saveNext">
           <div class="row">
-            <select v-model="ev.type" class="select">
-              <option v-for="et in EVENT_TYPES.filter((x) => x.key !== 'status')" :key="et.key" :value="et.key">{{ et.label }}</option>
-            </select>
-            <input v-model="ev.happened_at" type="datetime-local" class="input" />
+            <input ref="nextInput" v-model="nextForm.next_action" class="input" :placeholder="$t('offerForm.placeholder.nextAction')" />
+            <input v-model="nextForm.next_action_at" type="date" class="input" />
+            <button class="btn primary" :disabled="saving">{{ $t('common.save') }}</button>
           </div>
-          <input v-model="ev.title" class="input" :placeholder="$t('offerDetail.evTitlePlaceholder')" />
-          <textarea v-model="ev.note" class="textarea" rows="2" :placeholder="$t('offerDetail.evNotePlaceholder')" />
-          <button class="btn primary" :disabled="addingEvent">{{ $t('offerDetail.addEvent') }}</button>
-          <p class="hint muted">{{ $t('offerDetail.evHint') }}</p>
+          <textarea v-model="nextForm.next_action_note" class="textarea" rows="2" :placeholder="$t('offerDetail.evNotePlaceholder')" />
         </form>
 
         <ol class="timeline">
@@ -313,7 +427,6 @@ function onSaved(o) {
       </div>
     </div>
 
-    <OfferForm v-if="editing" :offer="offer" @close="editing = false" @saved="onSaved" />
   </div>
   <div v-else class="page"><div class="empty">{{ $t('common.loading') }}</div></div>
 </template>
@@ -351,8 +464,21 @@ function onSaved(o) {
 
 .next { border-left: 3px solid var(--accent); }
 .next.unset { border-left-color: var(--border-strong); }
-.next .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.next .label { font-size: 12px; color: var(--muted); margin-right: auto; }
+.next-head { display: flex; align-items: center; gap: 4px; min-height: 24px; margin-bottom: 4px; }
+.next-form { display: grid; grid-template-columns: 1fr 150px auto auto; gap: 8px; }
+.next-empty { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.head-tools { display: flex; align-items: center; gap: 8px; }
+.pen { height: 26px; padding: 0 8px; }
+.info-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.info-form .span2 { grid-column: span 2; }
+.form-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .next-text { font-size: 15px; font-weight: 500; }
+.sched { display: block; border-left: 3px solid var(--warn); }
+.sched:hover { border-color: var(--border-strong); border-left-color: var(--warn); }
+.sched .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.sched-row { display: flex; align-items: center; gap: 10px; padding: 2px 0; font-size: 13px; min-width: 0; }
+.sched-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .small { font-size: 12px; }
 
@@ -372,7 +498,8 @@ function onSaved(o) {
 .notes-actions .muted { margin-right: auto; }
 
 .evform { display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
-.evform .row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; }
+.evform .row { display: grid; grid-template-columns: 1fr 160px auto; gap: 8px; }
+.next-note { margin-top: 4px; color: var(--text-2); font-size: 13px; white-space: pre-wrap; }
 .evform .btn { align-self: flex-start; }
 .hint { margin: 0; font-size: 12px; }
 
@@ -382,6 +509,7 @@ function onSaved(o) {
 .dot { position: absolute; left: -18px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px var(--surface); }
 li.interview .dot, li.casual .dot, li.test .dot { background: var(--accent); }
 li.offer .dot { background: var(--ok); }
+li.next .dot { background: var(--accent); }
 li.status .dot { background: var(--surface-3); border: 1px solid var(--border-strong); }
 li.future .dot { background: var(--warn); }
 .ehead { display: flex; align-items: center; gap: 10px; font-size: 12px; }

@@ -68,9 +68,43 @@ export const EVENT_TYPES = [
   option('event', 'test'),
   option('event', 'offer'),
   option('event', 'note'),
+  option('event', 'next'),
   option('event', 'status'),
 ]
 export const EVENT_MAP = Object.fromEntries(EVENT_TYPES.map((e) => [e.key, e]))
+
+// 日程 kinds (mirrors schemas.ScheduleType); the color marks them on the calendar
+export const SCHEDULE_TYPES = [
+  option('scheduleType', 'interview', { color: '#f5a524' }),
+  option('scheduleType', 'casual', { color: '#38bdf8' }),
+  option('scheduleType', 'briefing', { color: '#a78bfa' }),
+  option('scheduleType', 'test', { color: '#2dd4bf' }),
+  option('scheduleType', 'deadline', { color: '#f05d6c' }),
+  option('scheduleType', 'other', { color: '#8b95a7' }),
+]
+export const SCHEDULE_MAP = Object.fromEntries(SCHEDULE_TYPES.map((s) => [s.key, s]))
+// minutes before the start a reminder pops up; null = no reminder
+export const REMIND_OPTIONS = [null, 0, 10, 30, 60, 180, 1440, 4320]
+
+export function remindLabel(minutes) {
+  if (minutes == null) return t('schedule.remind.none')
+  if (minutes === 0) return t('schedule.remind.atStart')
+  if (minutes % 1440 === 0) return t('schedule.remind.days', { n: minutes / 1440 })
+  if (minutes % 60 === 0) return t('schedule.remind.hours', { n: minutes / 60 })
+  return t('schedule.remind.minutes', { n: minutes })
+}
+
+/** "10:00–11:00", "10:00" or 全天 */
+export function scheduleTime(s) {
+  if (s.all_day) return t('schedule.allDay')
+  const start = s.start_at.slice(11, 16)
+  return s.end_at ? `${start}–${s.end_at.slice(11, 16)}` : start
+}
+
+/** Local Date -> "2026-11-12" (no UTC shift). */
+export function isoDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 /** Monthly salary in 円 -> "29.0万" (zh / ja) or "¥290K" (en). */
 function salaryAmount(yen) {

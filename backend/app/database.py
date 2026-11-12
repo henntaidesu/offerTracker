@@ -154,7 +154,27 @@ CREATE TABLE IF NOT EXISTS es_snapshots (
     created_at TEXT    NOT NULL
 );
 
+-- 日程: planned appointments of an offer (面试, 说明会, …); shown on the calendar page and reminded remind_minutes before
+CREATE TABLE IF NOT EXISTS schedules (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id       INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    type           TEXT    NOT NULL DEFAULT 'interview',
+    title          TEXT    NOT NULL,
+    start_at       TEXT    NOT NULL,          -- local time, YYYY-MM-DDTHH:MM:SS (00:00:00 when all_day)
+    end_at         TEXT,
+    all_day        INTEGER NOT NULL DEFAULT 0,
+    location       TEXT    NOT NULL DEFAULT '',
+    url            TEXT    NOT NULL DEFAULT '',  -- online meeting link
+    note           TEXT    NOT NULL DEFAULT '',
+    remind_minutes INTEGER,                   -- NULL = no reminder
+    done           INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT    NOT NULL,
+    updated_at     TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
+CREATE INDEX IF NOT EXISTS idx_schedules_start ON schedules(start_at);
+CREATE INDEX IF NOT EXISTS idx_schedules_offer ON schedules(offer_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_events_offer ON events(offer_id, happened_at);
 CREATE INDEX IF NOT EXISTS idx_postings_offer ON job_postings(offer_id);
 CREATE INDEX IF NOT EXISTS idx_messages_offer ON messages(offer_id, sent_at);
@@ -174,6 +194,8 @@ MIGRATIONS = [
     ("postings_checked_at", "TEXT"),  # when the site's 募集要項 list was last read; set -> skipped on sync
     ("messages_synced_at", "TEXT"),   # when the message thread was last read
     ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # 关注: companies I especially like
+    ("next_action_note", "TEXT NOT NULL DEFAULT ''"),  # 备注 of the 下一步行动
+    ("next_action_type", "TEXT NOT NULL DEFAULT ''"),  # its record type, typed freely (面试 / 笔试 / ...)
 ]
 
 
@@ -204,13 +226,14 @@ def add_event(db: sqlite3.Connection, offer_id: int, type_: str, title: str, hap
     )
 
 
-def add_coded_event(db: sqlite3.Connection, offer_id: int, type_: str, code: str, happened_at: str, params: dict | None = None) -> None:
+def add_coded_event(db: sqlite3.Connection, offer_id: int, type_: str, code: str, happened_at: str, params: dict | None = None,
+                    note: str = "") -> None:
     """System event: the title is a code (events.* / sync.*) translated by the frontend; title keeps the code so it is never empty."""
     db.execute(
         "INSERT INTO events (offer_id, type, title, title_code, title_params, happened_at, note, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, '', ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (offer_id, type_, code, code, json.dumps(params, ensure_ascii=False) if params is not None else None,
-         happened_at, now_iso()),
+         happened_at, note, now_iso()),
     )
 
 

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import OfferForm from './components/OfferForm.vue'
 import { confirmState } from './confirm'
+import { reminders, startReminders } from './reminders'
 import { toasts } from './toast'
 
 const SIDE_KEY = 'side-collapsed'
@@ -11,6 +12,8 @@ const SIDE_KEY = 'side-collapsed'
 const router = useRouter()
 const showNew = ref(false)
 const collapsed = ref(readCollapsed())
+
+startReminders(router)
 
 function readCollapsed() {
   try {
@@ -56,6 +59,10 @@ function onCreated(offer) {
         </RouterLink>
         <RouterLink to="/offers" class="nav" active-class="on" :title="collapsed ? $t('nav.offers') : null">
           <span class="ico">☰</span><span class="label">{{ $t('nav.offers') }}</span>
+        </RouterLink>
+        <RouterLink to="/calendar" class="nav" active-class="on" :title="collapsed ? $t('nav.calendar') : null">
+          <span class="ico">▤</span><span class="label">{{ $t('nav.calendar') }}</span>
+          <span v-if="reminders.todayCount" class="nbadge num">{{ reminders.todayCount }}</span>
         </RouterLink>
         <RouterLink to="/entry-sheets" class="nav" active-class="on" :title="collapsed ? $t('nav.entrySheets') : null">
           <span class="ico">✎</span><span class="label">{{ $t('nav.entrySheets') }}</span>
@@ -116,6 +123,11 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .nav.on { background: var(--accent-soft); color: var(--text); }
 .nav.on .ico { color: var(--accent); }
 .ico { width: 16px; text-align: center; color: var(--muted); }
+.nav { position: relative; }
+.nbadge {
+  margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: grid; place-items: center; background: var(--warn); color: #000; font-size: 11px; font-weight: 600;
+}
 .new { margin-top: auto; }
 .main { flex: 1; min-width: 0; }
 
@@ -127,6 +139,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   .side.collapsed .toggle { margin-bottom: 0; }
   .side.collapsed .label { display: none; }
   .side.collapsed .nav { justify-content: center; padding: 0; }
+  .side.collapsed .nbadge { position: absolute; top: 2px; right: 4px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 10px; }
   .side.collapsed .new { padding: 0; }
 }
 
@@ -138,6 +151,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   box-shadow: 0 10px 30px rgba(0, 0, 0, .5); font-size: 13px;
 }
 .toast.err { border-left-color: var(--danger); }
+.toast.remind { border-left-color: var(--warn); }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(8px); }
 .toast-enter-active, .toast-leave-active { transition: all .2s; }
 

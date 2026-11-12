@@ -16,10 +16,12 @@ from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .entry_sheets import ensure_all_standard
 from .entry_sheets import router as entry_sheets_router
+from .schedules import offer_schedules
+from .schedules import router as schedules_router
 from .sync import JOBS
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
-TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "tags", "notes"}
+TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes"}
 SORTS = {
     "updated": "o.updated_at DESC",
     "received": "o.received_at IS NULL, o.received_at DESC, o.id DESC",
@@ -40,6 +42,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
+app.include_router(schedules_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],
@@ -77,6 +80,7 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             "ORDER BY sent_at, id", (offer_id,)
         )
     ]
+    offer["schedules"] = offer_schedules(db, offer_id)
     offer["entry_versions"] = [  # エントリーシート versions tied to this offer
         dict(r)
         for r in db.execute(
@@ -173,6 +177,15 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
             db, offer_id, "status", "events.status_changed", changes["updated_at"],
             {"from": current["status"], "to": changes["status"]},
         )
+    # 下一步行动 goes into the timeline: a new / changed one is recorded, clearing it marks the old one done
+    keys = ("next_action", "next_action_at", "next_action_note", "next_action_type")
+    nxt, nxt_at, nxt_note, nxt_type = (merged[k] for k in keys)
+    if nxt and any(merged[k] != current[k] for k in keys):
+        # kind = the record type the user typed (面试 / 笔试 / ...), shown as the timeline label
+        add_coded_event(db, offer_id, "next", "events.next_action", changes["updated_at"],
+                        {"text": nxt, "date": nxt_at or "", "kind": nxt_type}, note=nxt_note)
+    elif not nxt and current["next_action"]:
+        add_coded_event(db, offer_id, "next", "events.next_done", changes["updated_at"], {"text": current["next_action"]})
     db.commit()
     return offer_detail(db, offer_id)
 
