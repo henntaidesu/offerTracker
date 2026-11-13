@@ -1,11 +1,12 @@
 """Web search and page fetching for company background checks.
 
-Searches DuckDuckGo (HTML endpoint) and Yahoo! JAPAN with a fixed set of Japanese queries,
+Searches Google (in Chrome via Playwright) with a fixed set of Japanese queries,
 fetches the pages that are about the company and returns their plain text. No API key needed.
 """
 import hashlib
 import html
 import json
+import random
 import re
 import threading
 import time
@@ -14,6 +15,8 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
+
+from playwright.sync_api import Error as PlaywrightError, Page, sync_playwright
 
 from .database import DATA_DIR
 
@@ -60,6 +63,9 @@ NOT_OFFICIAL = re.compile(
     r"yahoo|irbank|buffett-code|ullet|note\.com|qiita|zenn|hatena|ameblo|navitime|mapion|itp\.ne"
 )
 MAX_OFFICIAL_PAGES = 14
+# a job portal's page about one company: /job/39878/, /company/39876/, /company_info/10881.html; such a portal can
+# live on any domain (長野県就活ナビ on shinmai.co.jp), so these never count as the company's own site
+PORTAL_PAGE = re.compile(r"/(?:company|companies|corp|kigyo|job|jobs|detail)(?:_?info)?/\d{3,}", re.I)
 # official-site links worth following, matched against url + anchor text
 OFFICIAL_LINK = re.compile(
     r"会社概要|企業情報|会社情報|会社案内|事業|サービス|製品|沿革|採用|リクルート|新卒|募集要項|福利厚生|制度|"
@@ -131,65 +137,148 @@ def _get(url: str, data: bytes | None = None) -> tuple[str, str]:
         return final, raw.decode("utf-8", "replace")
 
 
-class _Engine:
-    """Serialises one search engine's requests with a minimum interval, backs off on 403 / 429 and
-    rests the engine for a while when it keeps refusing."""
+GOOGLE_PROFILE = DATA_DIR / "google_profile"  # Chrome profile for searching; keeps the cookies a passed check earns
+GOOGLE_INTERVAL = (2.0, 4.0)  # seconds between two searches, randomised
+GOTO_INTERVAL = 1.0  # seconds between resolving two result links; faster gets them answered with a delay
+VERIFY_TIMEOUT = 5 * 60  # how long the user has to pass Google's "unusual traffic" check
+_google_lock = threading.Lock()  # one Chrome per profile, so research runs search one at a time
 
-    def __init__(self, name: str, fn, interval: float):
-        self.name, self.fn, self.interval = name, fn, interval
-        self.lock, self.last, self.down_until = threading.Lock(), 0.0, 0.0
-
-    def __call__(self, query: str) -> list[tuple[str, str]] | None:
-        with self.lock:
-            for wait in (0, 8, 25):
-                if time.time() < self.down_until:
-                    return None
-                time.sleep(max(0.0, self.last + self.interval + wait - time.time()))
-                self.last = time.time()
-                try:
-                    return self.fn(query)
-                except urllib.error.HTTPError as e:
-                    if e.code not in (403, 429, 503):
-                        return None
-                except EngineBlocked:
-                    pass  # challenge page: back off and retry like a 403
-                except (urllib.error.URLError, TimeoutError, OSError):
-                    return None
-            self.down_until = time.time() + 300
-            return None
-
-
-class EngineBlocked(Exception):
-    """The engine answered 200 with a bot-challenge page instead of results."""
-
-
-def _search_ddg(query: str) -> list[tuple[str, str]]:
-    _, body = _get("https://html.duckduckgo.com/html/", urllib.parse.urlencode({"q": query, "kl": "jp-jp"}).encode())
-    results = [
-        (html.unescape(u), re.sub(r"<[^>]+>", "", html.unescape(t)).strip())
-        for u, t in re.findall(r'class="result__a" href="([^"]+)">(.*?)</a>', body, re.S)
-    ]
-    if not results and "bots use DuckDuckGo" in body:
-        raise EngineBlocked()
-    return results
-
-
-def _search_yahoo(query: str) -> list[tuple[str, str]]:
-    _, body = _get("https://search.yahoo.co.jp/search?" + urllib.parse.urlencode({"p": query}))
-    out = []
-    for m in re.finditer(r'<a href="(https?://[^"]+)" class="sw-Card__titleInner".*?<h3[^>]*>(.*?)</h3>', body, re.S):
-        out.append((html.unescape(m.group(1)), re.sub(r"<[^>]+>", "", html.unescape(m.group(2))).strip()))
-    return out
-
-
-ENGINES = [_Engine("DuckDuckGo", _search_ddg, 2.0), _Engine("Yahoo! JAPAN", _search_yahoo, 1.5)]
+# result links on a Google results page: <a href> around an <h3> title, and the shown address (<cite>, "https://host › path");
+# the href is mostly a /goto redirect
+RESULTS_JS = """() => [...document.querySelectorAll('#search a:has(h3)')]
+  .map(a => [a.href, a.querySelector('h3').innerText.trim(), a.querySelector('cite')?.innerText ?? ''])"""
 
 
 class SearchUnavailable(Exception):
-    pass
+    def __init__(self, code: str, **params):
+        super().__init__(code)
+        self.code, self.params = code, params
 
 
-def _cached(engine: _Engine, query: str) -> list[tuple[str, str]] | None:
+def _blocked(page: Page) -> bool:
+    """Google's bot check (/sorry/) or consent page instead of results."""
+    url = page.url
+    return "/sorry/" in url or "consent.google." in url or page.locator("#captcha-form, iframe[src*='recaptcha']").count() > 0
+
+
+class _Google:
+    """Google search in Chrome (Playwright, own profile; plain HTTP gets no results without JavaScript).
+    Chrome starts headless on the first search that is not cached. When Google asks for a human check, Chrome is
+    reopened as a visible window for the user to pass it, and the rest of the run keeps that window."""
+
+    name = "Google"
+
+    def __init__(self, progress):
+        self.say = progress
+        self.pw = self.ctx = self.page = None
+        self.visible = False
+        self.last = 0.0
+        self.targets: dict[tuple[str, str], str | None] = {}  # (title, cite) -> resolved url, across this run's queries
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._close()
+        if self.pw:
+            self.pw.stop()
+
+    def _close(self):
+        if self.ctx:
+            try:
+                self.ctx.close()
+            except PlaywrightError:
+                pass
+        self.ctx = self.page = None
+
+    def _open(self, visible: bool):
+        self._close()
+        GOOGLE_PROFILE.mkdir(parents=True, exist_ok=True)
+        try:
+            self.pw = self.pw or sync_playwright().start()
+            self.ctx = self.pw.chromium.launch_persistent_context(
+                str(GOOGLE_PROFILE), channel="chrome", headless=not visible, no_viewport=visible, locale="ja-JP",
+                args=["--disable-blink-features=AutomationControlled"])
+        except PlaywrightError as e:
+            raise SearchUnavailable("research.search_browser_failed", reason=str(e).strip().splitlines()[0]) from e
+        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
+        self.visible = visible
+
+    def _verify(self, url: str):
+        """Let the user pass the check in a visible window; raises when they don't within VERIFY_TIMEOUT."""
+        if not self.visible:
+            self._open(True)
+            self.page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT * 1000)
+            if not _blocked(self.page):
+                return
+        self.say("research.stage_search_verify", 0, 0)
+        self.page.bring_to_front()
+        deadline = time.time() + VERIFY_TIMEOUT
+        while time.time() < deadline:
+            self.page.wait_for_timeout(1000)  # pumps Playwright events; time.sleep() would not
+            if not _blocked(self.page):
+                return
+        raise SearchUnavailable("research.search_verify_failed")
+
+    def __call__(self, query: str) -> list[tuple[str, str]] | None:
+        if self.ctx is None:
+            self._open(False)
+        time.sleep(max(0.0, self.last + random.uniform(*GOOGLE_INTERVAL) - time.time()))
+        self.last = time.time()
+        url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "hl": "ja", "gl": "jp", "num": 10})
+        try:
+            self.page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT * 1000)
+            if _blocked(self.page):
+                self._verify(url)
+            try:
+                self.page.wait_for_selector("#search", timeout=10_000)
+            except PlaywrightError:
+                return []  # a page without results: nothing found for this query
+            rows = self.page.evaluate(RESULTS_JS)
+        except PlaywrightError as e:
+            if self.ctx is None or self.page.is_closed():
+                raise SearchUnavailable("research.search_verify_failed") from e  # the window was closed
+            return None
+        seen, out = set(), []
+        for href, title, cite in rows:
+            if BLOCKED.search(cite.split(" ")[0]):
+                continue  # not worth resolving: gather() drops these anyway
+            key = (title, cite)
+            if key not in self.targets:
+                self.targets[key] = self._target(href)
+            href = self.targets[key]
+            if not href or "google." in urllib.parse.urlsplit(href).netloc or href in seen:
+                continue
+            seen.add(href)
+            out.append((href, title))
+        return out
+
+    def _target(self, href: str) -> str | None:
+        """The page a result link leads to: Google links through /goto (opaque, answered with a redirect) or /url?q=."""
+        parts = urllib.parse.urlsplit(href)
+        if "google." not in parts.netloc:
+            return href
+        if parts.path == "/url":
+            return (urllib.parse.parse_qs(parts.query).get("q") or [None])[0]
+        if parts.path != "/goto":
+            return None
+        # resolved too fast, /goto answers 200 with a delayed meta refresh instead of the redirect: wait it out once
+        for _ in range(2):
+            time.sleep(GOTO_INTERVAL)
+            try:
+                res = self.ctx.request.get(href, max_redirects=0, timeout=TIMEOUT * 1000, headers={"Referer": self.page.url})
+                if res.headers.get("location"):
+                    return res.headers["location"]
+                m = re.search(r'content="(\d+);url=', res.text()[:2000])
+            except PlaywrightError:
+                return None
+            if not m or int(m.group(1)) > 8:
+                return None
+            time.sleep(int(m.group(1)))
+        return None
+
+
+def _cached(engine: _Google, query: str) -> list[tuple[str, str]] | None:
     path = SEARCH_CACHE / (hashlib.sha1(f"{engine.name}|{query}".encode()).hexdigest() + ".json")
     try:
         if time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
@@ -204,27 +293,18 @@ def _cached(engine: _Engine, query: str) -> list[tuple[str, str]] | None:
 
 
 def search_all(queries: list[str], progress=None) -> list[list[tuple[str, str]]]:
-    """Run every query on every engine (one thread per engine, each paced). -> results per query."""
+    """Run every query on Google, one after another. -> results per query."""
     say = progress or (lambda *_: None)
     out: list[list[tuple[str, str]]] = [[] for _ in queries]
-    answered = [0] * len(ENGINES)
-    done = [0]
-    lock = threading.Lock()
-
-    def run(i_engine: int):
-        engine = ENGINES[i_engine]
+    answered = 0
+    with _google_lock, _Google(say) as google:
         for i, q in enumerate(queries):
-            results = _cached(engine, q)
-            with lock:
-                if results is not None:
-                    answered[i_engine] += 1
-                    out[i] += results
-                done[0] += 1
-                say("research.stage_search", done[0], len(queries) * len(ENGINES))
-
-    with ThreadPoolExecutor(len(ENGINES)) as pool:
-        list(pool.map(run, range(len(ENGINES))))
-    if not any(answered):
+            results = _cached(google, q)
+            if results is not None:
+                answered += 1
+                out[i] = results
+            say("research.stage_search", i + 1, len(queries))
+    if not answered:
         raise SearchUnavailable("research.search_unavailable")
     return out
 
@@ -315,7 +395,8 @@ def find_official(company: str, results: list[tuple[int, str, str]]) -> str | No
     votes: dict[str, list[int]] = {}
     for rank, url, title in results:
         host = _host(url)
-        if not host or NOT_OFFICIAL.search(host) or BLOCKED.search(url) or not mentions(company, title):
+        if (not host or NOT_OFFICIAL.search(host) or BLOCKED.search(url) or PORTAL_PAGE.search(url)
+                or not mentions(company, title)):
             continue
         votes.setdefault(_site(host), []).append(rank)
     if not votes:
@@ -391,7 +472,7 @@ def gather(company: str, progress=None) -> list[dict]:
     core = core_name(company)
     say = progress or (lambda *_: None)
 
-    say("research.stage_search", 0, len(QUERIES) * len(ENGINES))
+    say("research.stage_search", 0, len(QUERIES))
     results = search_all([q.format(c=company) for _, q in QUERIES], progress)
     batches = [(topic, r) for (topic, _), r in zip(QUERIES, results)]
     found: dict[str, dict] = {}

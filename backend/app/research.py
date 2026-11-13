@@ -941,7 +941,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     try:
         pages = gather(offer["company"], say)
     except SearchUnavailable as e:
-        raise ResearchError(str(e)) from e
+        raise ResearchError(e.code, **e.params) from e
     if not pages:
         # no web material at all: a report built on nothing would look like a real assessment, so don't save it
         raise ResearchError("research.no_pages")
