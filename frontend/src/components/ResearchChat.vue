@@ -131,7 +131,6 @@ watch(
             <div v-if="c.error" class="err small">{{ backendText(c.error.code, c.error.params) }}</div>
             <div class="foot small muted">
               {{ c.model }}<template v-if="isDone(c)"> · {{ sec(c.seconds) }}</template>
-              <template v-if="c.usage"> · {{ $t('researchCard.chat.usage', { p: c.usage.prompt_tokens, c: c.usage.completion_tokens }) }}</template>
               <template v-if="c.finish_reason && c.finish_reason !== 'stop'"> · finish_reason: {{ c.finish_reason }}</template>
               <template v-if="!isDone(c) && c.content"> · {{ $t('researchCard.chat.writing') }}</template>
             </div>

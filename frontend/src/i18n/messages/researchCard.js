@@ -22,7 +22,6 @@ export default {
       thinking: '思考中…',
       thought: '已深度思考（用时 {t}）',
       empty: '没有返回内容',
-      usage: '输入 {p} / 输出 {c} tokens',
       writing: '输出中…',
     },
     log: {
@@ -34,7 +33,6 @@ export default {
       failed: '失败',
       duration: '耗时 {t}',
       calls: 'AI 调用 {n} 次',
-      tokens: '共 {n} tokens',
       timeline: '阶段时间线',
       filter: {
         all: '全部',
@@ -159,7 +157,6 @@ export default {
       thinking: 'Thinking…',
       thought: 'Thought for {t}',
       empty: 'No content returned',
-      usage: 'in {p} / out {c} tokens',
       writing: 'writing…',
     },
     log: {
@@ -171,7 +168,6 @@ export default {
       failed: 'Failed',
       duration: 'took {t}',
       calls: '{n} AI calls',
-      tokens: '{n} tokens in total',
       timeline: 'Stage timeline',
       filter: {
         all: 'All',
@@ -296,7 +292,6 @@ export default {
       thinking: '思考中…',
       thought: '深く思考しました（{t}）',
       empty: '応答がありませんでした',
-      usage: '入力 {p} / 出力 {c} トークン',
       writing: '出力中…',
     },
     log: {
@@ -308,7 +303,6 @@ export default {
       failed: '失敗',
       duration: '所要 {t}',
       calls: 'AI 呼び出し {n} 回',
-      tokens: '合計 {n} トークン',
       timeline: '段階のタイムライン',
       filter: {
         all: 'すべて',

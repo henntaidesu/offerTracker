@@ -37,7 +37,6 @@ watch(selected, async (id) => {
   }
 }, { immediate: true })
 
-const tokens = computed(() => (run.value?.calls ?? []).reduce((n, c) => n + (c.usage?.total_tokens ?? 0), 0))
 const stages = computed(() => {
   const list = run.value?.stages ?? []
   const total = Math.max(...list.map((s) => s.end ?? s.start), 1)
@@ -71,7 +70,6 @@ function download() {
         <span :class="run.ok ? 'ok' : 'bad'">{{ run.ok ? $t('researchCard.log.ok') : $t('researchCard.log.failed') }}</span>
         · {{ run.model }} · {{ $t('researchCard.log.duration', { t: sec(run.seconds) }) }}
         · {{ $t('researchCard.log.calls', { n: run.calls?.length ?? 0 }) }}
-        <template v-if="tokens"> · {{ $t('researchCard.log.tokens', { n: tokens.toLocaleString() }) }}</template>
       </div>
       <p v-if="run.error" class="err small">{{ backendText(run.error.code, run.error.params) }}</p>
 
