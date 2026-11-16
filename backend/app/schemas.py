@@ -53,6 +53,9 @@ class OfferIn(BaseModel):
     favorite: bool = False
     tags: str = ""
     notes: str = ""
+    mypage_url: str = Field("", max_length=2000)
+    mypage_account: str = Field("", max_length=200)
+    mypage_password: str = Field("", max_length=200)
 
     @model_validator(mode="after")
     def check_salary(self):
@@ -83,6 +86,9 @@ class OfferPatch(BaseModel):
     favorite: bool | None = None
     tags: str | None = None
     notes: str | None = None
+    mypage_url: str | None = Field(None, max_length=2000)
+    mypage_account: str | None = Field(None, max_length=200)
+    mypage_password: str | None = Field(None, max_length=200)
 
 
 Degree = Literal["bachelor", "master", "doctor"]

@@ -23,7 +23,8 @@ from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
-TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes"}
+TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
+               "mypage_url", "mypage_account", "mypage_password"}
 SORTS = {
     "updated": "o.updated_at DESC",
     "received": "o.received_at IS NULL, o.received_at DESC, o.id DESC",

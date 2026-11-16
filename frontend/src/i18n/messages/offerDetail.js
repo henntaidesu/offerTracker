@@ -3,6 +3,7 @@ export default {
   zh: {
     backToList: '← 返回列表',
     openSource: '打开原 Offer',
+    mypage: { title: '会社マイページ', url: '网址', account: '账号', password: '密码' },
     noPosition: '未填写职位',
     favorited: '♥ 已关注',
     favorite: '♡ 关注',
@@ -81,6 +82,7 @@ export default {
   en: {
     backToList: '← Back to list',
     openSource: 'Open original offer',
+    mypage: { title: 'Company My Page', url: 'URL', account: 'Account', password: 'Password' },
     noPosition: 'No position set',
     favorited: '♥ Favorited',
     favorite: '♡ Favorite',
@@ -159,6 +161,7 @@ export default {
   ja: {
     backToList: '← 一覧に戻る',
     openSource: '元のオファーを開く',
+    mypage: { title: '会社マイページ', url: 'URL', account: 'ID', password: 'パスワード' },
     noPosition: '職種未入力',
     favorited: '♥ 気になる',
     favorite: '♡ 気になる',

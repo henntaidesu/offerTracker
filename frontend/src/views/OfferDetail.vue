@@ -80,6 +80,19 @@ async function saveNotes() {
   }
 }
 
+// 会社マイページ card: edited in place (pencil) like 基本信息
+const MYPAGE_FIELDS = ['mypage_url', 'mypage_account', 'mypage_password']
+const mypageForm = ref(null)
+function editMypage() {
+  mypageForm.value = Object.fromEntries(MYPAGE_FIELDS.map((k) => [k, offer.value[k] ?? '']))
+}
+async function saveMypage() {
+  const f = Object.fromEntries(MYPAGE_FIELDS.map((k) => [k, mypageForm.value[k].trim()]))
+  if (await patch(f)) {
+    mypageForm.value = null
+    toast(t('offerForm.saved'))
+  }
+}
 const tags = computed(() => (offer.value?.tags || '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean))
 const now = localNow()
 const isFuture = (e) => e.happened_at.slice(0, 16) > now
@@ -365,6 +378,35 @@ async function removeEvent(e) {
           </template>
         </div>
 
+        <div class="card">
+          <div class="card-head">
+            <h2>{{ $t('offerDetail.mypage.title') }}</h2>
+            <button v-if="!mypageForm" class="btn ghost sm pen" :title="$t('offerDetail.editInfo')" @click="editMypage">✎</button>
+          </div>
+          <form v-if="mypageForm" class="card-body mypage-form" @submit.prevent="saveMypage">
+            <label class="field span2"><span>{{ $t('offerDetail.mypage.url') }}</span>
+              <input v-model="mypageForm.mypage_url" class="input" type="url" placeholder="https://" autofocus />
+            </label>
+            <label class="field"><span>{{ $t('offerDetail.mypage.account') }}</span>
+              <input v-model="mypageForm.mypage_account" class="input" autocomplete="off" />
+            </label>
+            <label class="field"><span>{{ $t('offerDetail.mypage.password') }}</span>
+              <input v-model="mypageForm.mypage_password" class="input" autocomplete="off" />
+            </label>
+            <div class="form-actions span2">
+              <button class="btn" type="button" @click="mypageForm = null">{{ $t('common.cancel') }}</button>
+              <button class="btn primary" :disabled="saving">{{ $t('common.save') }}</button>
+            </div>
+          </form>
+          <dl v-else class="card-body info mypage">
+            <div class="span2"><dt>{{ $t('offerDetail.mypage.url') }}</dt>
+              <dd><a v-if="offer.mypage_url" :href="offer.mypage_url" target="_blank" rel="noopener" class="mp-link">{{ offer.mypage_url }} ↗</a><template v-else>—</template></dd>
+            </div>
+            <div><dt>{{ $t('offerDetail.mypage.account') }}</dt><dd class="num">{{ offer.mypage_account || '—' }}</dd></div>
+            <div><dt>{{ $t('offerDetail.mypage.password') }}</dt><dd class="num">{{ offer.mypage_password || '—' }}</dd></div>
+          </dl>
+        </div>
+
         <div class="card next" :class="{ unset: !offer.next_action }">
           <div class="card-body">
             <div class="next-head">
@@ -487,6 +529,10 @@ async function removeEvent(e) {
 .info dt { font-size: 12px; color: var(--muted); }
 .info dd { margin: 2px 0 0; font-family: var(--font); }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 0; }
+.mypage .span2, .mypage-form .span2 { grid-column: span 2; }
+.mypage-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.mp-link { color: var(--accent); overflow-wrap: anywhere; }
+.mp-link:hover { text-decoration: underline; }
 
 .next { border-left: 3px solid var(--accent); }
 .next.unset { border-left-color: var(--border-strong); }

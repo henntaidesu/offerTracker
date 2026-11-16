@@ -213,6 +213,9 @@ MIGRATIONS = [
     ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # 关注: companies I especially like
     ("next_action_note", "TEXT NOT NULL DEFAULT ''"),  # 备注 of the 下一步行动
     ("next_action_type", "TEXT NOT NULL DEFAULT ''"),  # its record type, typed freely (面试 / 笔试 / ...)
+    ("mypage_url", "TEXT NOT NULL DEFAULT ''"),       # 会社マイページ: the company's own applicant site
+    ("mypage_account", "TEXT NOT NULL DEFAULT ''"),   # its login id / email
+    ("mypage_password", "TEXT NOT NULL DEFAULT ''"),  # stored as typed, like the sync logins
 ]
 
 
