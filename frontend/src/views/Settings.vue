@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
@@ -162,6 +163,8 @@ async function saveKey(key) {
           <button class="btn primary" :disabled="benchmarkInput.trim() === settings.benchmark_company">{{ $t('common.save') }}</button>
           <button type="button" class="btn" :disabled="!benchmarkInput.trim() || !settings.deepseek_key || !!benchmarkJob"
             @click="researchBenchmark">{{ $t('settings.research') }}</button>
+          <RouterLink v-if="settings.benchmark_company && benchmarkInput.trim() === settings.benchmark_company"
+            to="/settings/benchmark" class="btn">{{ $t('settings.view') }}</RouterLink>
           <button v-if="settings.benchmark_company" type="button" class="btn ghost"
             @click="benchmarkInput = ''; saveBenchmark()">{{ $t('settings.clearKey') }}</button>
         </form>

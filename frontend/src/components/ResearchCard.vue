@@ -8,7 +8,8 @@ import CiteText from './CiteText.vue'
 import ResearchChat from './ResearchChat.vue'
 import ResearchLog from './ResearchLog.vue'
 
-const props = defineProps({ offer: { type: Object, required: true } })
+// benchmark: the card shows the settings' benchmark company (which need not be an offer) instead of offer's
+const props = defineProps({ offer: { type: Object, required: true }, benchmark: { type: Boolean, default: false } })
 const { t, te } = useI18n()
 
 const meta = ref(null)
@@ -30,6 +31,23 @@ function backendText(code, params) {
   return te(key) ? t(key, params ?? {}) : code
 }
 
+// the research endpoints, either of this offer or of the benchmark company
+const src = computed(() => props.benchmark
+  ? {
+      get: () => api.getBenchmarkResearch(),
+      run: () => api.runBenchmarkResearch(),
+      status: (known) => api.benchmarkResearchStatus(known),
+      runs: () => api.benchmarkResearchRuns(),
+      live: (callId) => api.benchmarkResearchLiveCall(callId),
+    }
+  : {
+      get: () => api.getResearch(props.offer.id),
+      run: () => api.runResearch(props.offer.id),
+      status: (known) => api.researchStatus(props.offer.id, known),
+      runs: () => api.researchRuns(props.offer.id),
+      live: (callId) => api.researchLiveCall(props.offer.id, callId),
+    })
+
 const CONFIDENCE_KEYS = ['high', 'medium', 'low']
 // the model writes "unknown" in the request language, so the sentinel check covers all three
 const UNKNOWN_VALUES = ['未知', 'Unknown', '不明']
@@ -42,10 +60,10 @@ async function load() {
     let status
     ;[meta.value, report.value, status, runs.value] = await Promise.all([
       meta.value ?? api.researchMeta(),
-      api.getResearch(props.offer.id),
-      api.researchStatus(props.offer.id),
+      src.value.get(),
+      src.value.status(),
       // the log list is optional: its failure must not hide a running job
-      api.researchRuns(props.offer.id).catch(() => []),
+      src.value.runs().catch(() => []),
     ])
     runCalls.value = null
     liveCalls.value = []
@@ -76,14 +94,14 @@ function follow(status) {
   poller = setTimeout(async () => {
     try {
       const known = liveCalls.value.filter((c) => c.done && 'content' in c).map((c) => c.id)
-      const next = await api.researchStatus(props.offer.id, known)
+      const next = await src.value.status(known)
       if (!next.running) {
         running.value = false
         job.value = null
         liveCalls.value = []
-        runs.value = await api.researchRuns(props.offer.id).catch(() => runs.value)
+        runs.value = await src.value.runs().catch(() => runs.value)
         if (next.error) return toast(backendText(next.error.code, next.error.params), 'err')
-        report.value = await api.getResearch(props.offer.id)
+        report.value = await src.value.get()
         runCalls.value = null
         toast(t('researchCard.done'))
       } else {
@@ -103,10 +121,10 @@ async function run() {
   liveCalls.value = []
   progress.value = 0
   try {
-    follow(await api.runResearch(props.offer.id))
+    follow(await src.value.run())
   } catch (e) {
     // already running (started in another tab, or before a reload): show that run's progress instead
-    if (e.status === 409) return follow(await api.researchStatus(props.offer.id).catch(() => ({ running: false })))
+    if (e.status === 409) return follow(await src.value.status().catch(() => ({ running: false })))
     running.value = false
     toast(e.message, 'err')
   }
@@ -121,7 +139,7 @@ const jobText = computed(() => {
 // m:ss
 const clock = (s) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`)
 const liveDone = computed(() => liveCalls.value.filter((c) => c.done).length)
-const loadLivePrompt = async (c) => (await api.researchLiveCall(props.offer.id, c.id)).messages
+const loadLivePrompt = async (c) => (await src.value.live(c.id)).messages
 
 async function loadRunCalls(e) {
   if (!e.target.open || runCalls.value || !report.value?.run_id) return

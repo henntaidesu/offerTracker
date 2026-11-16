@@ -18,6 +18,7 @@ from .database import connect, get_settings, now_iso, save_settings
 from .schemas import ACTIVE_STATUSES
 from .webresearch import SearchUnavailable, gather
 
+SALARY_MARK = "【初任給・待遇】"  # header of the 初任給 note earlier syncs appended to offer notes
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 TIMEOUT = 300
@@ -115,12 +116,6 @@ GRAD_BENCHMARKS = {
     "master": ("大学院卒", 299_000),
     "doctor": ("大学院卒", 299_000),
 }
-# posting salary rows (school_type) to try for each degree, best match first
-DEGREE_SCHOOL_TYPES = {
-    "bachelor": ("大卒", "学部卒", "大学卒"),
-    "master": ("修士", "大学院卒", "院卒", "大卒"),
-    "doctor": ("博士", "大学院卒", "院卒", "修士", "大卒"),
-}
 # The statistic has no bonus, so packages are compared with this many bonus months on the benchmark side
 # and assumed for the offer when its bonus is unknown. A working assumption, not a statistic.
 TYPICAL_BONUS_MONTHS = 4.0
@@ -184,7 +179,8 @@ OUTPUT_RULES = {
 SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分析师，帮助求职者对发来 Offer 的公司做背景调查。
 要求：
 - 资料来源有三类：「募集要项」「企业消息」（企业本次直接给出的一手资料）和「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号）。
-- 就职信息、pay、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
+- 薪资（pay、monthly_salary、salary_breakdown 等薪资构成）只能依据网络资料，每个数字都要带 [n]；网络资料里没有就写 null /「{unknown}」，不要使用募集要项或企业消息里的金额。
+- 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
 - 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
 - housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「{not_found}」，绝对不要凭印象或募集要项以外的推测填写。
 - 资料里没有的内容只陈述你有把握的事实；不确定就写「{unknown}」（pay 里写 null），绝对不要编造数字、新闻或评价。
@@ -300,7 +296,8 @@ def key_status() -> dict:
     }
 
 
-POSTING_KEYS = ("title", "employment_status", "job_type_duties", "work_locations", "salary", "work_hours",
+# the postings' salary is left out: pay comes from the web material only
+POSTING_KEYS = ("title", "employment_status", "job_type_duties", "work_locations", "work_hours",
                 "holiday", "treatment", "recruitment_headcount", "personnel_sought")
 POSTING_CHARS = 8000   # per posting, after dropping empty values
 MESSAGE_CHARS = 6000   # all incoming messages together, newest first
@@ -366,38 +363,15 @@ def _num(value) -> float | None:
     return None
 
 
-def _posting_pay(postings: list[dict], degree: str) -> dict | None:
-    """Monthly pay row for the user's degree from the postings' structured salary table (OfferBox format)."""
-    best = None
-    for p in postings:
-        items = (p["data"].get("salary") or {}).get("items") or []
-        by_type = {i.get("school_type"): i for i in items if isinstance(i, dict) and i.get("salary_type") == "月給"}
-        item = next((by_type[t] for t in DEGREE_SCHOOL_TYPES[degree] if t in by_type), None)
-        if item and _num(item.get("base_salary")):
-            pay = {
-                "monthly_total": _num(item.get("total_salary")),
-                "base_salary": _num(item.get("base_salary")),
-                "allowances": _num(item.get("fixed_allowance")) or 0,
-                "fixed_overtime_pay": _num(item.get("fixed_overtime_pay")) or 0,
-                "fixed_overtime_hours": _num(item.get("fixed_overtime_hours")),
-                "school_type": item.get("school_type"),
-                "posting": p["title"],
-            }
-            if best is None or (pay["monthly_total"] or 0) > (best["monthly_total"] or 0):
-                best = pay
-    return best
-
-
-def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
+def apply_salary(report: dict, degree: str) -> dict:
     """Replace the model's salary score with one computed against the new-graduate starting-pay statistic.
+    The pay numbers are the ones the model found in the web material (never the synced postings).
 
     Compared amount = (base + fixed allowances + housing allowance) × 12 + base × bonus months.
     Fixed overtime pay is left out, as the statistic (所定内給与) excludes it.
     """
     raw = report.get("pay") if isinstance(report.get("pay"), dict) else {}
     pay = {k: _num(raw.get(k)) for k in PAY_FIELDS}
-    if posting_pay:
-        pay.update({k: v for k, v in posting_pay.items() if k in PAY_FIELDS and v is not None})
     if pay["base_salary"] is None and pay["monthly_total"] is not None:
         pay["base_salary"] = pay["monthly_total"] - (pay["fixed_overtime_pay"] or 0) - (pay["allowances"] or 0)
     if pay["monthly_total"] is None and pay["base_salary"] is not None:
@@ -406,10 +380,7 @@ def apply_salary(report: dict, degree: str, posting_pay: dict | None) -> dict:
     pay["housing_allowance"] = housing_info.get("allowance_amount")
     pay["company_housing_rent"] = housing_info.get("company_housing_rent")
     report["pay"] = pay
-    if posting_pay:
-        report["pay_source_code"] = "research.pay_source_posting"
-        report["pay_source_params"] = {"posting": posting_pay["posting"], "school_type": posting_pay["school_type"]}
-    elif pay["base_salary"] is not None or pay["monthly_total"] is not None:
+    if pay["base_salary"] is not None or pay["monthly_total"] is not None:
         report["pay_source_code"], report["pay_source_params"] = "research.pay_source_web", {}
     else:
         report["pay_source_code"], report["pay_source_params"] = "research.pay_source_none", {}
@@ -521,11 +492,9 @@ def _offer_context(offer: dict) -> str:
                        ("source", "Offer 来源"), ("source_url", "Offer 链接"), ("tags", "标签")]:
         if offer.get(key):
             lines.append(f"{label}：{offer[key]}")
-    lo, hi = offer.get("salary_min"), offer.get("salary_max")
-    if lo is not None or hi is not None:
-        lines.append(f"本 Offer 提示月收：{lo if lo is not None else '?'}〜{hi if hi is not None else '?'} 日元")
-    if offer.get("notes"):
-        lines.append(f"求职者备注：{offer['notes'][:800]}")
+    notes = (offer.get("notes") or "").split(SALARY_MARK)[0].strip()  # without the synced 初任給 note: pay comes from the web
+    if notes:
+        lines.append(f"求职者备注：{notes[:800]}")
     return "\n".join(lines)
 
 
@@ -809,6 +778,11 @@ def save_report(db: sqlite3.Connection, offer: dict, report: dict, model: str) -
                report = excluded.report, model = excluded.model, created_at = excluded.created_at""",
         (offer["company"], offer["id"], report["total"], json.dumps(report, ensure_ascii=False), model, created),
     )
+    # the offers' 月收 follow the monthly pay found on the web; left as they are when none was found
+    monthly = (report.get("pay") or {}).get("monthly_total")
+    if monthly:
+        db.execute("UPDATE offers SET salary_min = ?, salary_max = ?, updated_at = ? WHERE company = ?",
+                   (round(monthly), round(monthly), created, offer["company"]))
     db.commit()
     return {"company": offer["company"], "model": model, "created_at": created, **report}
 
@@ -999,7 +973,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     for item in (report.get("scores") or {}).values() if isinstance(report.get("scores"), dict) else ():
         if isinstance(item, dict):
             item.pop("basis", None)  # only the computed scores may claim a data basis
-    report = apply_salary(report, degree, _posting_pay(postings, degree))
+    report = apply_salary(report, degree)
     report = apply_metrics(report, _posting_metrics(postings))
     return save_report(db, offer, score_report(report), model)
 

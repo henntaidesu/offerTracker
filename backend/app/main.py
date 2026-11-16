@@ -353,9 +353,33 @@ def run_benchmark_research(db: sqlite3.Connection = Depends(get_db), lang: str =
 
 
 @app.get("/api/research/benchmark/status")
-def benchmark_research_status(db: sqlite3.Connection = Depends(get_db)):
+def benchmark_research_status(known: str = "", db: sqlite3.Connection = Depends(get_db)):
     offer = benchmark_offer(db)
-    return research_jobs.snapshot(offer["id"]) if offer else {"running": False, "code": "", "params": {}}
+    if offer is None:
+        return {"running": False, "code": "", "params": {}}
+    return research_jobs.snapshot(offer["id"], {int(x) for x in known.split(",") if x.strip().isdigit()})
+
+
+@app.get("/api/research/benchmark")
+def get_benchmark_research(db: sqlite3.Connection = Depends(get_db)):
+    """The report of the benchmark company (None until it is researched)."""
+    company = get_settings(db)["benchmark_company"]
+    return load_report(db, company) if company else None
+
+
+@app.get("/api/research/benchmark/runs")
+def benchmark_research_runs(db: sqlite3.Connection = Depends(get_db)):
+    company = get_settings(db)["benchmark_company"]
+    return list_runs(db, company) if company else []
+
+
+@app.get("/api/research/benchmark/live/{call_id}")
+def benchmark_research_live_call(call_id: int, db: sqlite3.Connection = Depends(get_db)):
+    offer = benchmark_offer(db)
+    messages = research_jobs.call_messages(offer["id"], call_id) if offer else None
+    if messages is None:
+        raise HTTPException(404, detail={"code": "errors.research_run_not_found"})
+    return {"messages": messages}
 
 
 @app.get("/api/research/batch")

@@ -4,6 +4,7 @@ import Offers from './views/Offers.vue'
 import OfferDetail from './views/OfferDetail.vue'
 import EntrySheet from './views/EntrySheet.vue'
 import Settings from './views/Settings.vue'
+import BenchmarkResearch from './views/BenchmarkResearch.vue'
 import Calendar from './views/Calendar.vue'
 
 export default createRouter({
@@ -17,6 +18,7 @@ export default createRouter({
     // older links named a sheet; there is only one ES now, so they keep just the picked version
     { path: '/entry-sheets/:id', redirect: (to) => ({ path: '/entry-sheets', query: to.query }) },
     { path: '/settings', name: 'settings', component: Settings },
+    { path: '/settings/benchmark', name: 'benchmark-research', component: BenchmarkResearch },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

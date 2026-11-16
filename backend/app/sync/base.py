@@ -11,7 +11,6 @@ from ..schemas import can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
-SALARY_MARK = "【初任給・待遇】"  # salary_note header; notes are appended to only once
 
 
 def map_status(label: str, status_map: list[tuple[str, str]], default: str = "reviewing") -> str:
@@ -194,18 +193,18 @@ class SyncJob:
             "SELECT * FROM offers WHERE external_source = ? AND external_id = ?", (self.source, ext_id)
         ).fetchone()
 
-        salary_note = it.get("salary_note") or ""
+        # the site's salary is not taken over (月收 or the 初任給 note): the company research fills 月收 from the web
         if row is None:
             status = map_status(label, self.status_map)
             received = it.get("received_at")
-            notes = "\n\n".join(x for x in (it.get("notes") or "", salary_note) if x and "读取失败" not in x)
+            notes = it.get("notes") or ""
             offer_id = db.execute(
                 """INSERT INTO offers (company, position, source, source_url, status, salary_min, salary_max,
                                        location, received_at, deadline, tags, notes, external_source,
                                        external_id, external_status, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (it["company"], it.get("position") or "", self.label, it.get("url") or "", status,
-                 it.get("salary_min"), it.get("salary_max"), it.get("location") or "",
+                 None, None, it.get("location") or "",
                  received[:10] if received else None, it.get("deadline"), it.get("tags") or "", notes,
                  self.source, ext_id, label, now, now),
             ).lastrowid
@@ -236,10 +235,6 @@ class SyncJob:
         for key in ("location", "position", "tags"):  # fill blanks only, never overwrite user edits
             if it.get(key) and not row[key]:
                 changes[key] = it[key]
-        if row["salary_min"] is None and row["salary_max"] is None and (it.get("salary_min") or it.get("salary_max")):
-            changes["salary_min"], changes["salary_max"] = it.get("salary_min"), it.get("salary_max")
-        if salary_note and "读取失败" not in salary_note and SALARY_MARK not in (row["notes"] or ""):
-            changes["notes"] = "\n\n".join(x for x in (row["notes"], salary_note) if x)
         if changes:
             changes["updated_at"] = now
             db.execute(f"UPDATE offers SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
