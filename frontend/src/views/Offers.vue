@@ -280,9 +280,10 @@ function deadlineClass(o) {
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
             <td><Stars :model-value="o.rating" /></td>
-            <td class="r num score" :style="{ color: scoreColor(o.research_score) }">
+            <td class="r num score" :style="{ color: scoreColor(o.research_score) }"
+              :title="o.research_relative != null ? $t('offers.rawScore', { total: o.research_score }) : undefined">
               <span v-if="o.research_dispatch === 1" class="dispatch-tag" :title="$t('offers.dispatchTitle')">{{ $t('offers.dispatch') }}</span>
-              {{ o.research_score ?? '—' }}
+              {{ o.research_relative ?? o.research_score ?? '—' }}
             </td>
             <td class="progress text-2" :title="latestEventText(o) && `${formatDate(o.latest_event.happened_at)} ${latestEventText(o)}`">{{ latestEventText(o) || '—' }}</td>
             <td class="next text-2">{{ o.next_action || '—' }}</td>

@@ -41,16 +41,6 @@ export const ES_STATUSES = [
 ]
 export const ES_STATUS_MAP = Object.fromEntries(ES_STATUSES.map((s) => [s.key, s]))
 // kinds of 設問 a sheet can hold: section = heading only; choice = pick one; multi = pick several
-export const ES_KINDS = [
-  option('esKind', 'textarea'),
-  option('esKind', 'text'),
-  option('esKind', 'choice'),
-  option('esKind', 'multi'),
-  option('esKind', 'section'),
-]
-// common 設問 one click adds to a sheet (these are Japanese question texts, not UI labels)
-export const ES_PRESET_QUESTIONS = ['志望動機', '自己PR', '学生時代に力を入れたこと', '挫折経験', '将来の目標']
-
 export const SOURCES = ['TechOffer', 'OfferBox']
 // stored values stay in Chinese (existing rows depend on them); workStyleLabel() translates them for display
 export const WORK_STYLES = ['远程', '混合', '现场']

@@ -69,17 +69,8 @@ STANDARD_QUESTIONS: list[dict] = [
     _text("メールアドレス"),
     _text("生年月日"),
     _section("学歴"),
-    _area("その他学歴に関する特記事項（留学経験等）"),
-    _section("語学力情報"),
-    _text("国名", OVERSEAS),
-    _text("期間", OVERSEAS),
-    _text("理由", OVERSEAS),
-    _text("日本語のレベル"),
-    _area("日本語以外に使用できる言語とレベル（母国語・ビジネス・日常会話・初級のいずれか）"),
     _section("自己PR・志望動機"),
     _area("取得資格、受賞歴"),
-    _section("備考"),
-    _area("備考（事前に伝えておきたいこと）"),
 ]
 
 # These were reworded (例 hints and the 学歴 title lost their extra text). Their keys stay as they were, so sheets that already hold the rows
@@ -95,3 +86,16 @@ _OLD_KEYS = {
 for _q in STANDARD_QUESTIONS:  # key = where the question sits, so it survives reordering of this list
     _key = f"{_q['group']}/{_q['question']}" if _q["kind"] != "section" else f"§/{_q['question']}"
     _q["std"] = _OLD_KEYS.get(_key, _key)
+
+# built-in questions that were dropped: their rows (and answers) are deleted from every sheet
+RETIRED_KEYS = {
+    "/その他学歴に関する特記事項（留学経験等）",
+    "§/語学力情報",
+    f"{OVERSEAS}/国名",
+    _OLD_KEYS[f"{OVERSEAS}/期間"],
+    _OLD_KEYS[f"{OVERSEAS}/理由"],
+    _OLD_KEYS["/日本語のレベル"],
+    "/日本語以外に使用できる言語とレベル（母国語・ビジネス・日常会話・初級のいずれか）",
+    "§/備考",
+    "/備考（事前に伝えておきたいこと）",
+}

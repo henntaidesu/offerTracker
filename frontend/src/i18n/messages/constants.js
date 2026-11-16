@@ -18,13 +18,6 @@ export default {
       passed: '通过',
       failed: '未通过',
     },
-    esKind: {
-      textarea: '长文本',
-      text: '单行文本',
-      choice: '单选',
-      multi: '多选',
-      section: '分区标题',
-    },
     event: {
       message: '消息',
       casual: '面谈',
@@ -71,13 +64,6 @@ export default {
       passed: 'Passed',
       failed: 'Failed',
     },
-    esKind: {
-      textarea: 'Long text',
-      text: 'Short text',
-      choice: 'Single choice',
-      multi: 'Multiple choice',
-      section: 'Section heading',
-    },
     event: {
       message: 'Message',
       casual: 'Casual talk',
@@ -123,13 +109,6 @@ export default {
       submitted: '提出済み',
       passed: '通過',
       failed: '不通過',
-    },
-    esKind: {
-      textarea: '長文',
-      text: '一行',
-      choice: '単一選択',
-      multi: '複数選択',
-      section: '見出し',
     },
     event: {
       message: 'メッセージ',

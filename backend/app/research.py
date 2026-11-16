@@ -817,7 +817,35 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
     row = db.execute("SELECT * FROM company_reports WHERE company = ?", (company,)).fetchone()
     if row is None:
         return None
-    return {"company": row["company"], "model": row["model"], "created_at": row["created_at"], **json.loads(row["report"])}
+    bench = benchmark(db)
+    return {"company": row["company"], "model": row["model"], "created_at": row["created_at"], **json.loads(row["report"]),
+            "relative": relative_score(row["score"], bench), "benchmark": bench}
+
+
+def benchmark(db: sqlite3.Connection) -> dict | None:
+    """The most wanted company typed in settings -> {company, total}; total is None until it is researched."""
+    company = get_settings(db)["benchmark_company"]
+    if not company:
+        return None
+    row = db.execute("SELECT score FROM company_reports WHERE company = ?", (company,)).fetchone()
+    return {"company": company, "total": row["score"] if row else None}
+
+
+def benchmark_offer(db: sqlite3.Connection) -> dict | None:
+    """What a research of the benchmark company runs on: an offer of that company when there is one (its postings and
+    messages feed the report), else just the name; id None keys that job in research_jobs."""
+    company = get_settings(db)["benchmark_company"]
+    if not company:
+        return None
+    row = db.execute("SELECT * FROM offers WHERE company = ? ORDER BY updated_at DESC LIMIT 1", (company,)).fetchone()
+    return dict(row) if row else {"id": None, "company": company}
+
+
+def relative_score(total: int | None, bench: dict | None) -> int | None:
+    """total scaled so the benchmark company scores 100: better companies go above 100, worse ones below."""
+    if total is None or not bench or not bench["total"]:
+        return None
+    return round(total * 100 / bench["total"])
 
 
 RUNS_KEPT = 10  # research_runs rows kept per company (each holds every prompt, so they are large)

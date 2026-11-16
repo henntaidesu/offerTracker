@@ -63,6 +63,7 @@ export default {
     unknown: '未知',
     housingMissing: '各网站未找到相关信息',
     officialSite: '官网 ↗',
+    relativeTitle: '以「{company}」的 {bench} 分为 100 分换算；原始分 {total}',
     dispatch: {
       yes: '⚠ 派遣 / SES',
       no: '非派遣',
@@ -198,6 +199,7 @@ export default {
     unknown: 'Unknown',
     housingMissing: 'Not found on any site',
     officialSite: 'Official site ↗',
+    relativeTitle: 'Scaled so that {company} ({bench}) = 100; raw score {total}',
     dispatch: {
       yes: '⚠ Dispatch / SES',
       no: 'Not dispatch',
@@ -333,6 +335,7 @@ export default {
     unknown: '不明',
     housingMissing: 'どのサイトにも記載がありません',
     officialSite: '公式サイト ↗',
+    relativeTitle: '「{company}」の {bench} 点を 100 点として換算；元の点数 {total}',
     dispatch: {
       yes: '⚠ 派遣 / SES',
       no: '派遣ではない',

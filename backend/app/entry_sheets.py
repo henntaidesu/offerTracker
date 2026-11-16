@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .database import get_db, now_iso
 from .es_standard import (
-    CARD_FIELDS, CARD_SECTION, DEFAULT_EDUCATION, DEFAULT_PR_CARDS, LEGACY_CARDS, PR_SECTION, STANDARD_QUESTIONS,
+    CARD_FIELDS, CARD_SECTION, DEFAULT_EDUCATION, DEFAULT_PR_CARDS, LEGACY_CARDS, PR_SECTION, RETIRED_KEYS, STANDARD_QUESTIONS,
 )
 from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsVersionIn, EsVersionPatch
 
@@ -183,6 +183,7 @@ def ensure_standard(db: sqlite3.Connection, sheet_id: int) -> None:
 
 
 def ensure_all_standard(db: sqlite3.Connection) -> None:
+    db.execute(f"DELETE FROM es_questions WHERE std IN ({','.join('?' * len(RETIRED_KEYS))})", tuple(RETIRED_KEYS))
     for r in db.execute("SELECT id FROM entry_sheets").fetchall():
         migrate_cards(db, r["id"])
         ensure_standard(db, r["id"])

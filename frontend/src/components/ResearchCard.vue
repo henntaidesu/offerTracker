@@ -285,9 +285,10 @@ const texts = computed(() => [
 
     <template v-else-if="report">
       <div class="card-body score-row">
-        <div class="total" :style="{ '--c': scoreColor(report.total) }">
-          <span class="num big">{{ report.total ?? '—' }}</span>
-          <span class="grade">{{ report.grade ?? '' }}</span>
+        <div class="total" :style="{ '--c': scoreColor(report.total) }"
+          :title="report.relative != null ? $t('researchCard.relativeTitle', { company: report.benchmark.company, bench: report.benchmark.total, total: report.total }) : undefined">
+          <span class="num big">{{ report.relative ?? report.total ?? '—' }}</span>
+          <span class="grade">{{ report.grade ?? '' }}<template v-if="report.relative != null"> · {{ report.total }}</template></span>
         </div>
         <div class="summary">
           <div class="oname">

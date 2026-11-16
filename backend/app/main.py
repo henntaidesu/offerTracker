@@ -12,8 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from .database import add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso, save_settings
 from .i18n import get_lang
-from .research import (ResearchError, batch_research, key_status, list_models, list_runs, load_report, load_run,
-                       research_jobs, save_api_key)
+from .research import (ResearchError, batch_research, benchmark, benchmark_offer, key_status, list_models, list_runs,
+                       load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
 from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
 from .entry_sheets import ensure_all_standard
@@ -132,8 +132,10 @@ def list_offers(
         params += [f"%{q}%"] * 5
     sql += f" ORDER BY {SORTS.get(sort, SORTS['received'])}"
     rows = [dict(r) for r in db.execute(sql, params)]
+    bench = benchmark(db)
     for r in rows:
         r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
+        r["research_relative"] = relative_score(r["research_score"], bench)
     return rows
 
 
@@ -232,7 +234,7 @@ def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return {**get_settings(db), **key_status()}
+    return {**get_settings(db), **key_status(), "benchmark": benchmark(db)}
 
 
 @app.put("/api/settings")
@@ -240,6 +242,8 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     values = payload.model_dump(exclude_none=True)
     if (key := values.pop("deepseek_api_key", None)) is not None:
         save_api_key(db, key)
+    if "benchmark_company" in values:
+        values["benchmark_company"] = values["benchmark_company"].strip()
     save_settings(db, values)
     db.commit()
     return read_settings(db)
@@ -335,6 +339,23 @@ def research_run(run_id: int, db: sqlite3.Connection = Depends(get_db)):
     if run is None:
         raise HTTPException(404, detail={"code": "errors.research_run_not_found"})
     return run
+
+
+@app.post("/api/research/benchmark", status_code=202)
+def run_benchmark_research(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """Researches the benchmark company from settings, which need not be one of the offers; poll .../benchmark/status."""
+    offer = benchmark_offer(db)
+    if offer is None:
+        raise HTTPException(400, detail={"code": "errors.benchmark_not_set"})
+    if not research_jobs.start(offer, lang):
+        raise HTTPException(409, detail={"code": "errors.research_running"})
+    return research_jobs.snapshot(offer["id"])
+
+
+@app.get("/api/research/benchmark/status")
+def benchmark_research_status(db: sqlite3.Connection = Depends(get_db)):
+    offer = benchmark_offer(db)
+    return research_jobs.snapshot(offer["id"]) if offer else {"running": False, "code": "", "params": {}}
 
 
 @app.get("/api/research/batch")

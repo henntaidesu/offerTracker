@@ -83,7 +83,7 @@ function deadlineLabel(d) {
   return d.kind === 'es' ? t('schedule.esDeadline') : t('schedule.offerDeadline')
 }
 function deadlineTo(d) {
-  return d.kind === 'es' ? `/entry-sheets/${d.sheet_id}?version=${d.version_id}` : `/offers/${d.offer_id}`
+  return d.kind === 'es' ? `/entry-sheets?version=${d.version_id}` : `/offers/${d.offer_id}`
 }
 
 // side list: the next 14 days, grouped by date

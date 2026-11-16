@@ -6,62 +6,67 @@ import { api } from '../api'
 import { toast } from '../toast'
 import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
-import EsSnapshots from '../components/EsSnapshots.vue'
 import { confirmDialog } from '../confirm'
-import { ES_KINDS, ES_PRESET_QUESTIONS, ES_STATUSES, formatFullTime } from '../constants'
+import { ES_STATUSES, ES_STATUS_MAP } from '../constants'
 
-const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
-const form = reactive({ title: '' })
-const qform = ref([]) // custom questions being edited: { uid, id?, kind, group, question, optionsText }
-const stdForm = ref([]) // built-in questions every sheet carries (shown read-only)
 const sheet = ref(null) // saved state from the server
 const offers = ref([])
 const loading = ref(true)
-const saving = ref(false)
 const versionId = ref(null)
-const adding = reactive({ open: false, name: '', copy: true })
+const adding = reactive({ open: false, name: '', offerId: '' })
 const drafts = reactive({}) // `${versionId}:${questionId}` -> text typed and not yet confirmed by the server
-let uid = 0
 
 const version = computed(() => sheet.value?.versions.find((v) => v.id === versionId.value) ?? null)
+// there is one ES: its first version is the base, every other version is a specialization copied from it
+const baseVersion = computed(() => sheet.value?.versions[0] ?? null)
+const specs = computed(() => sheet.value?.versions.slice(1) ?? [])
+const isBase = computed(() => !!version.value && version.value.id === baseVersion.value?.id)
 
 // ---------- loading ----------
 
-function toForm(q) {
-  return {
-    uid: ++uid, id: q.id, builtin: !!q.builtin, kind: q.kind ?? 'textarea', group: q.group ?? '', question: q.question ?? '',
-    optionsText: (q.options ?? []).join('\n'),
-  }
-}
-
 function applyDetail(detail) {
   sheet.value = detail
-  form.title = detail.title
-  stdForm.value = detail.questions.filter((q) => q.builtin).map(toForm)
-  qform.value = detail.questions.filter((q) => !q.builtin && !q.card_id).map(toForm) // 学歴 cards are edited on their own
   if (!detail.versions.some((v) => v.id === versionId.value)) {
     const wanted = Number(route.query.version)
     versionId.value = (detail.versions.find((v) => v.id === wanted) ?? detail.versions[0])?.id ?? null
   }
 }
 
+// the oldest sheet is the ES; it (and its base version) is created on first visit
+async function baseSheet() {
+  const sheets = await api.listEntrySheets()
+  let first = sheets.reduce((a, b) => (a && a.id < b.id ? a : b), null)
+  if (!first) first = await api.createEntrySheet({ title: 'ES', questions: [] })
+  let detail = await api.getEntrySheet(first.id)
+  if (!detail.versions.length) {
+    await api.createEsVersion(detail.id, { name: t('entrySheet.base') })
+    detail = await api.getEntrySheet(detail.id)
+  }
+  return detail
+}
+
 async function load() {
   loading.value = true
   try {
     offers.value = await api.listOffers()
-    applyDetail(await api.getEntrySheet(props.id))
+    applyDetail(await baseSheet())
   } catch (e) {
     toast(t('entrySheet.loadFailed', { message: e.message }), 'err')
-    router.replace('/entry-sheets')
   } finally {
     loading.value = false
   }
 }
-watch(() => props.id, load, { immediate: true })
+onMounted(load)
+
+// links from elsewhere (calendar, offer page) pick a version with ?version=
+watch(() => route.query.version, (v) => {
+  const id = v == null ? baseVersion.value?.id : Number(v)
+  if (sheet.value?.versions.some((x) => x.id === id)) versionId.value = id
+})
 
 // ---------- answer boxes: every change is saved automatically ----------
 
@@ -72,7 +77,6 @@ const draftOf = (qid) => drafts[key(qid)] ?? answerOf(qid)?.text ?? ''
 const timers = {}
 const chains = {} // key -> promise of the latest write, so writes of one box never overlap
 const status = reactive({}) // key -> 'pending' | 'saving' | 'error'; absent = saved
-const lastSavedAt = ref('')
 
 function setDraft(q, text) {
   const k = key(q.id)
@@ -108,7 +112,6 @@ async function write(vid, qid, keepalive) {
     const i = v.answers.findIndex((a) => a.question_id === qid)
     if (i >= 0) v.answers.splice(i, 1, saved)
     else v.answers.push(saved)
-    lastSavedAt.value = saved.saved_at
     if (drafts[k] === text) {
       delete drafts[k]
       delete status[k]
@@ -135,11 +138,6 @@ async function flushAll(keepalive = false) {
 
 const unsaved = computed(() => Object.keys(status).length > 0)
 const hasError = computed(() => Object.values(status).includes('error'))
-const saveStatus = computed(() =>
-  hasError.value ? t('entrySheet.autoSave.failed')
-    : unsaved.value ? t('entrySheet.autoSave.saving')
-      : lastSavedAt.value ? t('entrySheet.autoSave.saved', { time: lastSavedAt.value.slice(11, 19) }) : t('entrySheet.autoSave.idle'),
-)
 
 // leaving the page waits for pending writes; the tab closing sends them with keepalive
 onBeforeRouteLeave(async () => {
@@ -157,34 +155,6 @@ onUnmounted(() => window.removeEventListener('beforeunload', onUnload))
 function replaceVersion(v) {
   const i = sheet.value.versions.findIndex((x) => x.id === v.id)
   sheet.value.versions.splice(i, 1, v)
-}
-
-const answerable = computed(() => (sheet.value?.questions ?? []).filter((q) => q.kind !== 'section'))
-const filledCount = computed(() => answerable.value.filter((q) => draftOf(q.id).trim()).length)
-
-// 保存全部修改: make sure everything is written, then keep a timestamped copy of this version's answers
-const creatingSnapshot = ref(false)
-const snapshotTick = ref(0) // bumps to reload the 保存记录 list
-async function saveAll() {
-  creatingSnapshot.value = true
-  try {
-    if (!(await flushAll())) return toast(t('entrySheet.saveAllPending'), 'err')
-    const snapshot = await api.createEsSnapshot(sheet.value.id, version.value.id)
-    version.value.snapshot_count++
-    snapshotTick.value++
-    toast(t('entrySheet.saveAllDone', { time: formatFullTime(snapshot.created_at) }))
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    creatingSnapshot.value = false
-  }
-}
-
-function onRestored(v) {
-  for (const k of Object.keys(drafts)) if (k.startsWith(`${v.id}:`)) delete drafts[k]
-  for (const k of Object.keys(status)) if (k.startsWith(`${v.id}:`)) delete status[k]
-  replaceVersion(v)
-  snapshotTick.value++
 }
 
 // sections of flat blocks: fields of one group form a row, textareas tile side by side, the rest tile as short fields
@@ -309,12 +279,9 @@ async function onDrop(b) {
   await applyCards(api.orderEsCards(sheet.value.id, ids))
 }
 
-// the left navigation picks one section (index into layout), the 保存记录 list, or the question setup
+// the tab bar picks one section (index into layout)
 const active = ref(0)
-const inSection = computed(() => typeof active.value === 'number')
-const currentSection = computed(() =>
-  inSection.value ? layout.value[Math.min(active.value, layout.value.length - 1)] ?? null : null,
-)
+const currentSection = computed(() => layout.value[Math.min(active.value, layout.value.length - 1)] ?? null)
 
 function sectionStats(section) {
   const items = section.blocks.flatMap((b) => b.items)
@@ -345,19 +312,22 @@ async function addVersion() {
   const name = adding.name.trim()
   if (!name) return toast(t('entrySheet.versionNameRequired'), 'err')
   try {
+    if (!(await flushAll())) return toast(t('entrySheet.saveAllPending'), 'err') // the copy takes the base's saved text
     const v = await api.createEsVersion(sheet.value.id, {
       name,
-      copy_from: adding.copy && version.value ? version.value.id : null,
+      offer_id: adding.offerId ? Number(adding.offerId) : null,
+      copy_from: baseVersion.value.id,
     })
     sheet.value.versions.push(v)
-    versionId.value = v.id
-    Object.assign(adding, { open: false, name: '' })
+    selectVersion(v.id)
+    Object.assign(adding, { open: false, name: '', offerId: '' })
   } catch (e) {
     toast(e.message, 'err')
   }
 }
 
 async function removeVersion() {
+  if (isBase.value) return
   const ok = await confirmDialog(t('entrySheet.removeVersion.message', { name: version.value.name }), { title: t('entrySheet.removeVersion.title'), okText: t('common.delete'), danger: true })
   if (!ok) return
   const id = version.value.id
@@ -365,7 +335,7 @@ async function removeVersion() {
     await api.deleteEsVersion(sheet.value.id, id)
     for (const k of Object.keys(drafts)) if (k.startsWith(`${id}:`)) delete drafts[k]
     sheet.value.versions = sheet.value.versions.filter((v) => v.id !== id)
-    versionId.value = sheet.value.versions[0]?.id ?? null
+    selectVersion(baseVersion.value?.id ?? null)
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -373,175 +343,110 @@ async function removeVersion() {
 
 function selectVersion(id) {
   versionId.value = id
+  router.replace({ query: id === baseVersion.value?.id || id == null ? {} : { version: id } })
 }
 
-// ---------- sheet setup: title + custom questions (the built-in ones come from the backend) ----------
-
-function addQuestion(def = {}) {
-  qform.value.push(toForm(def))
-}
-
-function moveQuestion(i, delta) {
-  const j = i + delta
-  if (j < 0 || j >= qform.value.length) return
-  const list = qform.value
-  ;[list[i], list[j]] = [list[j], list[i]]
-}
-
-async function removeQuestion(i) {
-  const q = qform.value[i]
-  const message = q.id ? t('entrySheet.removeQuestion.withAnswers') : t('entrySheet.removeQuestion.message')
-  if (!(await confirmDialog(message, { title: t('entrySheet.removeQuestion.title'), okText: t('common.delete'), danger: true }))) return
-  qform.value.splice(i, 1)
-}
-
-const questionPayload = (q) => ({
-  id: q.id,
-  kind: q.kind,
-  group: q.group.trim(),
-  question: q.question.trim(),
-  options: q.optionsText.split('\n').map((o) => o.trim()).filter(Boolean),
-})
-
-async function saveSetup() {
-  saving.value = true
-  try {
-    const questions = [...stdForm.value, ...qform.value].map(questionPayload)
-    applyDetail(await api.updateEntrySheet(props.id, { title: sheet.value.title, questions }))
-    toast(t('entrySheet.saved'))
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    saving.value = false
-  }
-}
-
-// the title sits in the page header; renaming saves right away and leaves unsaved question edits alone
-async function renameSheet() {
-  const title = form.title.trim()
-  if (!title) return (form.title = sheet.value.title)
-  if (title === sheet.value.title) return
-  try {
-    const questions = sheet.value.questions.filter((q) => !q.card_id).map(toForm).map(questionPayload)
-    sheet.value.title = (await api.updateEntrySheet(sheet.value.id, { title, questions })).title
-    toast(t('entrySheet.renamed'))
-  } catch (e) {
-    form.title = sheet.value.title
-    toast(e.message, 'err')
-  }
-}
-
-async function removeSheet() {
-  const ok = await confirmDialog(t('entrySheet.removeSheet.message', { title: sheet.value.title }), { title: t('entrySheet.removeSheet.title'), okText: t('common.delete'), danger: true })
-  if (!ok) return
-  try {
-    await api.deleteEntrySheet(sheet.value.id)
-    for (const k of Object.keys(drafts)) delete drafts[k]
-    toast(t('entrySheet.deleted'))
-    router.push('/entry-sheets')
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
 </script>
 
 <template>
   <div class="page">
     <div class="page-head">
       <div>
-        <RouterLink to="/entry-sheets" class="back">{{ $t('entrySheet.backLink') }}</RouterLink>
-        <input v-if="sheet" v-model="form.title" class="input title-input" :aria-label="$t('entrySheet.ariaName')" @change="renameSheet" />
+        <h1>{{ $t('entrySheet.title') }}</h1>
       </div>
-      <button v-if="sheet" class="btn danger" type="button" @click="removeSheet">{{ $t('entrySheet.deleteSheet') }}</button>
     </div>
 
     <div v-if="loading" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
       <template v-if="sheet">
-        <!-- versions -->
-        <section class="card">
-          <div class="card-body vbar">
-            <button
-              v-for="v in sheet.versions" :key="v.id" type="button" class="vchip" :class="{ on: v.id === versionId }"
-              @click="selectVersion(v.id)"
-            >
-              {{ v.name }}
-              <span v-if="v.offer_company" class="vsub">{{ v.offer_company }}</span>
-            </button>
-            <button type="button" class="btn sm" @click="adding.open = !adding.open">{{ $t('entrySheet.newVersion') }}</button>
-          </div>
+        <div class="es-body">
+          <!-- left: the base version and the specializations derived from it -->
+          <aside class="card sidenav">
+            <nav :aria-label="$t('entrySheet.versions')">
+              <button
+                v-if="baseVersion" class="navitem vitem" :class="{ on: baseVersion.id === versionId }" type="button"
+                @click="selectVersion(baseVersion.id)"
+              >
+                <span class="navname">{{ $t('entrySheet.base') }}</span>
+              </button>
+              <div class="navlabel muted">{{ $t('entrySheet.specs') }}</div>
+              <button
+                v-for="v in specs" :key="v.id" class="navitem vitem" :class="{ on: v.id === versionId }" type="button"
+                @click="selectVersion(v.id)"
+              >
+                <span class="vtext">
+                  <span class="navname">{{ v.name }}</span>
+                  <span v-if="v.offer_company" class="vsub">{{ v.offer_company }}</span>
+                </span>
+                <span class="badge" :style="{ '--c': ES_STATUS_MAP[v.status].color }">{{ ES_STATUS_MAP[v.status].label }}</span>
+              </button>
+              <div v-if="!specs.length" class="muted small nospec">{{ $t('entrySheet.noSpecs') }}</div>
+            </nav>
 
-          <form v-if="adding.open" class="card-body adding" @submit.prevent="addVersion">
-            <input v-model="adding.name" class="input" :placeholder="$t('entrySheet.versionName')" autofocus />
-            <label v-if="version" class="check">
-              <input v-model="adding.copy" type="checkbox" /> {{ $t('entrySheet.copyFrom', { name: version.name }) }}
-            </label>
-            <button class="btn primary sm" type="submit">{{ $t('entrySheet.create') }}</button>
-            <button class="btn ghost sm" type="button" @click="adding.open = false">{{ $t('common.cancel') }}</button>
-          </form>
-
-          <div v-if="version" class="card-body meta">
-            <label class="field"><span>{{ $t('entrySheet.versionName') }}</span>
-              <input :value="version.name" class="input" @change="renameVersion" />
-            </label>
-            <label class="field"><span>{{ $t('entrySheet.linkedOffer') }}</span>
-              <select :value="version.offer_id ?? ''" class="select"
-                @change="patchVersion({ offer_id: $event.target.value ? Number($event.target.value) : null })">
+            <form v-if="adding.open" class="adding" @submit.prevent="addVersion">
+              <input v-model="adding.name" class="input" :placeholder="$t('entrySheet.versionName')" autofocus />
+              <select v-model="adding.offerId" class="select">
                 <option value="">{{ $t('entrySheet.noLink') }}</option>
                 <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.position ? $t('entrySheet.offerWithPosition', { company: o.company, position: o.position }) : o.company }}</option>
               </select>
-            </label>
-            <label class="field"><span>{{ $t('entrySheet.status') }}</span>
-              <select :value="version.status" class="select" @change="patchVersion({ status: $event.target.value })">
-                <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
-              </select>
-            </label>
-            <label class="field"><span>{{ $t('entrySheet.deadline') }}</span>
-              <input :value="version.deadline ?? ''" class="input" type="date"
-                @change="patchVersion({ deadline: $event.target.value || null })" />
-            </label>
-            <div class="field vdel"><span>&nbsp;</span>
-              <div class="vlinks">
-                <RouterLink v-if="version.offer_id" :to="`/offers/${version.offer_id}`" class="btn sm">{{ $t('entrySheet.viewOffer') }}</RouterLink>
-                <button class="btn danger sm" type="button" @click="removeVersion">{{ $t('entrySheet.deleteVersion') }}</button>
+              <p class="muted small">{{ $t('entrySheet.specHint') }}</p>
+              <div class="adding-btns">
+                <button class="btn primary sm" type="submit">{{ $t('entrySheet.create') }}</button>
+                <button class="btn ghost sm" type="button" @click="adding.open = false">{{ $t('common.cancel') }}</button>
               </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- left navigation: only the picked section is shown -->
-        <div class="es-body">
-          <aside class="card sidenav">
-            <nav :aria-label="$t('entrySheet.sections')">
-              <button
-                v-for="(s, i) in layout" :key="i" class="navitem" :class="{ on: active === i }" type="button"
-                @click="active = i"
-              >
-                <span class="navname">{{ s.title ? s.title.split('※')[0] : $t('common.other') }}</span>
-                <span v-if="sectionStats(s).saving" class="navdot" :title="$t('entrySheet.savingDot')">●</span>
-                <span class="navcount num">{{ sectionStats(s).filled }}/{{ sectionStats(s).total }}</span>
-              </button>
-              <button
-                v-if="version" class="navitem" :class="{ on: active === 'snapshots' }" type="button"
-                @click="active = 'snapshots'"
-              >
-                <span class="navname">{{ $t('entrySheet.snapshots') }}</span>
-                <span class="navcount num">{{ version.snapshot_count }}</span>
-              </button>
-              <button class="navitem" :class="{ on: active === 'setup' }" type="button" @click="active = 'setup'">
-                <span class="navname">{{ $t('entrySheet.setup') }}</span>
-              </button>
-            </nav>
-            <div v-if="version" class="navfoot">
-              <div class="muted small">{{ $t('entrySheet.filledProgress', { name: version.name, filled: filledCount, total: answerable.length }) }}</div>
-              <div class="small status" :class="{ err: hasError }">{{ saveStatus }}</div>
-              <button class="btn primary sm" type="button" :disabled="creatingSnapshot" @click="saveAll">{{ $t('entrySheet.saveAll') }}</button>
-            </div>
+            </form>
+            <button v-else-if="baseVersion" class="btn sm add" type="button" @click="adding.open = true">{{ $t('entrySheet.newSpec') }}</button>
           </aside>
 
+          <div class="main">
+            <!-- a specialization shows its settings; the base has none -->
+            <section v-if="version && !isBase" class="card">
+              <div class="card-body meta">
+                <label class="field"><span>{{ $t('entrySheet.versionName') }}</span>
+                  <input :value="version.name" class="input" @change="renameVersion" />
+                </label>
+                <label class="field"><span>{{ $t('entrySheet.linkedOffer') }}</span>
+                  <select :value="version.offer_id ?? ''" class="select"
+                    @change="patchVersion({ offer_id: $event.target.value ? Number($event.target.value) : null })">
+                    <option value="">{{ $t('entrySheet.noLink') }}</option>
+                    <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.position ? $t('entrySheet.offerWithPosition', { company: o.company, position: o.position }) : o.company }}</option>
+                  </select>
+                </label>
+                <label class="field"><span>{{ $t('entrySheet.status') }}</span>
+                  <select :value="version.status" class="select" @change="patchVersion({ status: $event.target.value })">
+                    <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
+                  </select>
+                </label>
+                <label class="field"><span>{{ $t('entrySheet.deadline') }}</span>
+                  <input :value="version.deadline ?? ''" class="input" type="date"
+                    @change="patchVersion({ deadline: $event.target.value || null })" />
+                </label>
+                <div class="field vdel"><span>&nbsp;</span>
+                  <div class="vlinks">
+                    <RouterLink v-if="version.offer_id" :to="`/offers/${version.offer_id}`" class="btn sm">{{ $t('entrySheet.viewOffer') }}</RouterLink>
+                    <button class="btn danger sm" type="button" @click="removeVersion">{{ $t('entrySheet.deleteVersion') }}</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- sections of the form -->
+            <div class="card tabbar">
+              <nav class="tabs" :aria-label="$t('entrySheet.sections')">
+                <button
+                  v-for="(s, i) in layout" :key="i" class="tab" :class="{ on: active === i }" type="button"
+                  @click="active = i"
+                >
+                  {{ s.title ? s.title.split('※')[0] : $t('common.other') }}
+                  <span v-if="sectionStats(s).saving" class="navdot" :title="$t('entrySheet.savingDot')">●</span>
+                  <span class="navcount num">{{ sectionStats(s).filled }}/{{ sectionStats(s).total }}</span>
+                </button>
+              </nav>
+            </div>
+
           <div class="content">
-            <section v-if="inSection && version && currentSection" class="card part">
+            <section v-if="version && currentSection" class="card part">
               <h3 class="sec">{{ currentSection.title || $t('common.other') }}</h3>
               <div class="blocks">
                 <template v-for="(b, bi) in currentSection.blocks" :key="bi">
@@ -585,77 +490,19 @@ async function removeSheet() {
                 <EsAddCard v-if="currentSection.cards" :kind="currentSection.cards" :add="addCard" />
               </div>
             </section>
-            <div v-else-if="inSection && !version" class="card empty">{{ $t('entrySheet.noVersion') }}</div>
-
-      <!-- sheet setup -->
-      <EsSnapshots
-              v-if="active === 'snapshots' && version" :key="`${version.id}:${snapshotTick}`" :sheet-id="sheet.id"
-              :version="version" :questions="sheet.questions" @restored="onRestored" @deleted="version.snapshot_count--"
-            />
-
-            <section v-if="active === 'setup'" class="card">
-        <div class="card-head">
-          <h2>{{ $t('entrySheet.questions') }}</h2>
-        </div>
-        <div class="card-body">
-          <h3 class="sub">{{ $t('entrySheet.customHeading') }}</h3>
-          <p class="muted small hint">{{ $t('entrySheet.setupHint') }}</p>
-          <div class="presets">
-            <span class="muted small">{{ $t('entrySheet.presets') }}</span>
-            <button v-for="p in ES_PRESET_QUESTIONS" :key="p" class="btn sm" type="button"
-              @click="addQuestion({ question: p })">＋ {{ p }}</button>
           </div>
-
-          <div v-for="(q, i) in qform" :key="q.uid" class="qedit" :class="{ section: q.kind === 'section' }">
-            <div class="qedit-row">
-              <span class="num q-no">{{ i + 1 }}</span>
-              <select v-model="q.kind" class="select kind">
-                <option v-for="k in ES_KINDS" :key="k.key" :value="k.key">{{ k.label }}</option>
-              </select>
-              <input v-model="q.question" class="input" :placeholder="q.kind === 'section' ? $t('entrySheet.sectionTitle') : $t('entrySheet.questionName')" />
-              <button class="btn ghost sm" type="button" :disabled="i === 0" @click="moveQuestion(i, -1)">↑</button>
-              <button class="btn ghost sm" type="button" :disabled="i === qform.length - 1" @click="moveQuestion(i, 1)">↓</button>
-              <button class="btn ghost sm danger-text" type="button" @click="removeQuestion(i)">✕</button>
-            </div>
-            <div v-if="q.kind !== 'section'" class="qedit-row sub-row">
-              <input v-model="q.group" class="input" :placeholder="$t('entrySheet.groupPlaceholder')" />
-            </div>
-            <div v-if="q.kind === 'choice' || q.kind === 'multi'" class="qedit-row sub-row">
-              <textarea v-model="q.optionsText" class="textarea" rows="3" :placeholder="$t('entrySheet.optionsPlaceholder')" />
-            </div>
-          </div>
-          <button class="btn add" type="button" @click="addQuestion()">{{ $t('entrySheet.addQuestion') }}</button>
-
-          <details v-if="stdForm.length" class="std">
-            <summary>{{ $t('entrySheet.stdSummary', { count: stdForm.length }) }}</summary>
-            <div v-for="q in stdForm" :key="q.uid" class="std-row" :class="{ section: q.kind === 'section' }">
-              <span class="std-label"><template v-if="q.group">{{ q.group }} / </template>{{ q.question }}</span>
-            </div>
-          </details>
-
-          <div class="setup-foot">
-            <button class="btn primary" type="button" :disabled="saving" @click="saveSetup">
-              {{ saving ? $t('entrySheet.savingSetup') : $t('entrySheet.saveSetup') }}
-            </button>
-          </div>
-        </div>
-      </section>
           </div>
         </div>
       </template>
-
     </template>
   </div>
 </template>
 
 <style scoped>
-.back { display: inline-block; color: var(--muted); font-size: 13px; margin-bottom: 6px; }
-.back:hover { color: var(--text-2); }
 .small { font-size: 12px; }
 .head-right { display: flex; align-items: center; gap: 12px; }
-.hint { margin: 0 0 12px; }
 .sec { margin: 22px 0 12px; padding: 8px 12px; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px; font-size: 14px; }
-.es-body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 16px; }
+.es-body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
 .sidenav { position: sticky; top: 12px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
 .sidenav nav { display: flex; flex-direction: column; gap: 2px; }
 .navitem { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font: 500 13px var(--font); cursor: pointer; text-align: left; }
@@ -664,9 +511,23 @@ async function removeSheet() {
 .navname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navdot { color: var(--warn); font-size: 10px; }
 .navcount { font-size: 11px; color: var(--muted); }
-.status { color: var(--muted); }
-.status.err { color: var(--danger); }
-.navfoot { display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 4px; border-top: 1px solid var(--border); }
+.navlabel { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.vitem { height: auto; min-height: 34px; padding: 6px 10px; }
+.vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vtext .navname { flex: none; }
+.vsub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nospec { padding: 4px 10px 6px; }
+.adding { display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 4px; border-top: 1px solid var(--border); }
+.adding p { margin: 0; }
+.adding-btns { display: flex; gap: 8px; }
+.sidenav .add { margin: 2px 4px 4px; }
+.main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.main > .card + .card { margin-top: 0; }
+.tabbar { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.tab { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font: 500 13px var(--font); cursor: pointer; white-space: nowrap; }
+.tab:hover { background: var(--surface-2); color: var(--text); }
+.tab.on { background: var(--accent-soft); color: var(--text); }
 .content { min-width: 0; }
 .part { padding: 12px 14px 14px; }
 .sec { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
@@ -690,45 +551,14 @@ async function removeSheet() {
 .handle:active { cursor: grabbing; }
 .cardname { flex: 1; max-width: 640px; height: 30px; padding: 0 8px; font-weight: 600; background: var(--bg); }
 .cardname:hover { border-color: var(--accent); }
-.qedit { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px; margin-bottom: 8px; background: var(--bg); }
-.qedit.section { border-left: 3px solid var(--accent); }
-.qedit-row { display: flex; align-items: center; gap: 8px; }
-.sub-row { margin-top: 6px; padding-left: 36px; }
-.kind { width: 110px; flex-shrink: 0; }
 
 .section + .section, .card + .card { margin-top: 16px; }
 .empty { color: var(--muted); text-align: center; padding: 28px 12px; font-size: 13px; }
-.danger-text { color: var(--danger); }
 .spacer { flex: 1; }
 
-.vbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; }
-.vchip {
-  display: inline-flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 14px; align-items: center;
-  border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface-2);
-  color: var(--text-2); font: 500 13px var(--font); cursor: pointer;
-}
-.vchip:hover { color: var(--text); }
-.vchip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
-.vsub { font-size: 11px; color: var(--muted); }
-.adding { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--border); }
-.adding .input { max-width: 240px; }
-.check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
-.meta { display: grid; grid-template-columns: 1.2fr 1.6fr 1fr 1fr auto; gap: 10px 12px; align-items: end; border-top: 1px solid var(--border); padding: 10px 14px 12px; }
+.meta { display: grid; grid-template-columns: 1.2fr 1.6fr 1fr 1fr auto; gap: 10px 12px; align-items: end; padding: 10px 14px 12px; }
 .vlinks { display: flex; gap: 8px; }
 
-.title-input { width: min(520px, 100%); height: 40px; font-size: 20px; font-weight: 600; background: transparent; border-color: transparent; padding: 0 8px; margin-left: -8px; }
-.title-input:hover { border-color: var(--border-strong); }
-.title-input:focus { background: var(--bg); }
-.std { margin-top: 22px; border-top: 1px solid var(--border); padding-top: 12px; }
-.std summary { cursor: pointer; color: var(--text-2); font-size: 13px; }
-.std-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
-.std-row.section { margin-top: 8px; color: var(--accent); font-weight: 600; }
-.std-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.sub { margin: 22px 0 10px; font-size: 14px; }
-.presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
-.q-no { color: var(--accent); font-weight: 600; width: 28px; flex-shrink: 0; text-align: right; }
-.add { width: 100%; margin-top: 4px; border-style: dashed; background: transparent; color: var(--text-2); }
-.setup-foot { display: flex; justify-content: flex-end; margin-top: 18px; }
 
 @media (max-width: 900px) {
   .meta { grid-template-columns: 1fr 1fr; }
@@ -738,8 +568,6 @@ async function removeSheet() {
   .sidenav { position: static; }
   .sidenav nav { flex-direction: row; overflow-x: auto; }
   .navitem { white-space: nowrap; flex-shrink: 0; }
-}
-@media (max-width: 760px) {
-  .qedit-row { flex-wrap: wrap; }
+  .navlabel, .nospec { display: none; }
 }
 </style>

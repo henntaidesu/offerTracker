@@ -264,6 +264,7 @@ def event_dict(row) -> dict:
 DEFAULT_SETTINGS = {
     "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
     "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model for company research; settings page picks it
+    "benchmark_company": "",  # the most wanted company (typed in): its research total counts as 100, the others relative to it
 }
 
 

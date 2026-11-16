@@ -78,12 +78,6 @@ export const api = {
   deleteEsVersion: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${id}`),
   saveEsAnswer: (sheetId, versionId, questionId, text, keepalive = false) =>
     request('PUT', `/entry-sheets/${sheetId}/versions/${versionId}/answers/${questionId}`, { text }, { keepalive }),
-  createEsSnapshot: (sheetId, versionId) => request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots`, {}),
-  listEsSnapshots: (sheetId, versionId) => request('GET', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots`),
-  getEsSnapshot: (sheetId, versionId, id) => request('GET', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}`),
-  restoreEsSnapshot: (sheetId, versionId, id) =>
-    request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}/restore`, {}),
-  deleteEsSnapshot: (sheetId, versionId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${versionId}/snapshots/${id}`),
   createEsCard: (sheetId, name, kind = 'education') => request('POST', `/entry-sheets/${sheetId}/cards`, { name, kind }),
   renameEsCard: (sheetId, id, name) => request('PATCH', `/entry-sheets/${sheetId}/cards/${id}`, { name }),
   deleteEsCard: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/cards/${id}`),
@@ -100,6 +94,8 @@ export const api = {
   startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
   cancelBatchResearch: () => request('DELETE', '/research/batch'),
   getSettings: () => request('GET', '/settings'),
+  runBenchmarkResearch: () => request('POST', '/research/benchmark'),
+  benchmarkResearchStatus: () => request('GET', '/research/benchmark/status'),
   saveSettings: (data) => request('PUT', '/settings', data),
   syncSources: () => request('GET', '/sync'),
   syncStatus: (source) => request('GET', `/sync/${source}`),
