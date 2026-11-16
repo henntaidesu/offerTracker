@@ -20,7 +20,7 @@ from .entry_sheets import ensure_all_standard
 from .entry_sheets import router as entry_sheets_router
 from .schedules import offer_schedules
 from .schedules import router as schedules_router
-from .sync import JOBS
+from .sync import JOBS, login_status, save_login
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes"}
@@ -234,7 +234,7 @@ def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return {**get_settings(db), **key_status(), "benchmark": benchmark(db)}
+    return {**get_settings(db), **key_status(), **login_status(db, JOBS), "benchmark": benchmark(db)}
 
 
 @app.put("/api/settings")
@@ -242,6 +242,8 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     values = payload.model_dump(exclude_none=True)
     if (key := values.pop("deepseek_api_key", None)) is not None:
         save_api_key(db, key)
+    for source, login in (values.pop("logins", None) or {}).items():
+        save_login(db, source, login.get("email"), login.get("password"))
     if "benchmark_company" in values:
         values["benchmark_company"] = values["benchmark_company"].strip()
     save_settings(db, values)

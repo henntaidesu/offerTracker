@@ -86,11 +86,18 @@ class OfferPatch(BaseModel):
 
 
 Degree = Literal["bachelor", "master", "doctor"]
+class LoginPatch(BaseModel):
+    """Site login used by sync to fill the login form; None leaves a field as is, '' clears it."""
+    email: str | None = Field(None, max_length=200)
+    password: str | None = Field(None, max_length=200)  # never echoed back
+
+
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
     deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /models
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
+    logins: dict[Literal["offerbox", "techoffer"], LoginPatch] | None = None
 
 
 EsStatus = Literal["draft", "submitted", "passed", "failed"]

@@ -466,6 +466,25 @@ FOCUS_KEYS = ["初任給", "賞与", "ボーナス", "住宅", "社宅", "寮", 
               "勤続", "平均年齢", "従業員", "売上", "派遣", "常駐", "SES", "口コミ", "評価", "福利厚生", "年収"]
 
 
+def _fetch(company: str, item: dict, keys: list[str]) -> dict | None:
+    """One search result -> page dict, or None when it is unreachable or does not mention the company."""
+    try:
+        final, body = _get(item["url"])
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+    title, text = page_text(body)
+    if not mentions(company, title, text):
+        return None  # page does not mention the company
+    return {
+        "url": final,
+        "title": title or item["title"],
+        "topics": sorted(item["topics"]),
+        "official": False,
+        "text": _focus(text, [company, core_name(company), *keys], PAGE_CHARS),
+        "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(text)))[:3],
+    }
+
+
 def gather(company: str, progress=None) -> list[dict]:
     """Search, crawl the official site, fetch and filter.
     -> [{n, url, title, topics, official, text, dispatch_licenses}], official-site pages first"""
@@ -507,21 +526,7 @@ def gather(company: str, progress=None) -> list[dict]:
     chosen = chosen[: MAX_PAGES + 8]  # some will be dropped as unreachable / unrelated
 
     def fetch(item):
-        try:
-            final, body = _get(item["url"])
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-            return None
-        title, text = page_text(body)
-        if not mentions(company, title, text):
-            return None  # page does not mention the company
-        return {
-            "url": final,
-            "title": title or item["title"],
-            "topics": sorted(item["topics"]),
-            "official": False,
-            "text": _focus(text, [company, core, *FOCUS_KEYS], PAGE_CHARS),
-            "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(text)))[:3],
-        }
+        return _fetch(company, item, FOCUS_KEYS)
 
     pages, seen = [], set()
     if official:
@@ -545,4 +550,54 @@ def gather(company: str, progress=None) -> list[dict]:
                 pages.append(page)
     for n, page in enumerate(pages, 1):
         page["n"] = n
+    return pages
+
+
+# follow-up search for the required items the report is missing: topic -> (queries, focus keywords)
+FOLLOWUP = {
+    "salary": (["{c} 新卒 初任給 基本給 募集要項", "{c} 新卒 給与 月給 固定残業代"],
+               ["初任給", "基本給", "月給", "月額", "固定残業", "みなし残業", "給与", "大卒", "院卒", "修士"]),
+    "allowances": (["{c} 諸手当 一覧 福利厚生", "{c} 募集要項 手当 新卒"],
+                   ["手当", "諸手当", "支給", "補助", "月額", "円"]),
+    "bonus": (["{c} 賞与 ヶ月分 実績", "{c} ボーナス 年2回 支給実績 新卒", "{c} 年収 賞与 口コミ"],
+              ["賞与", "ボーナス", "ヶ月", "か月", "年収", "決算", "寸志", "業績", "月給", "基本給"]),
+    "housing": (["{c} 住宅手当 金額 新卒", "{c} 社宅 寮 家賃 自己負担", "{c} 家賃補助 借上社宅 口コミ"],
+                ["住宅", "社宅", "寮", "家賃", "借上", "住居", "転勤", "勤務地", "自己負担"]),
+}
+MAX_FOLLOWUP_PAGES = 12
+
+
+def gather_followup(company: str, topics: list[str], skip: set[str], progress=None) -> list[dict]:
+    """Search only for the given FOLLOWUP topics and fetch the result pages not already in skip (urls).
+    -> pages like gather(), without n; the caller numbers them after its own"""
+    jobs = [(t, q.format(c=company)) for t in topics for q in FOLLOWUP[t][0]]
+    results = search_all([q for _, q in jobs], progress)
+    found: dict[str, dict] = {}
+    for (topic, _), results_of in zip(jobs, results):
+        for rank, (url, title) in enumerate(results_of):
+            url = url.split("#")[0]
+            if not url.startswith("http") or BLOCKED.search(url) or url in skip:
+                continue
+            if not mentions(company, title) and _site_rank(url) == len(PREFERRED_SITES) and rank > 4:
+                continue
+            item = found.setdefault(url, {"url": url, "title": title, "topics": set(), "hits": 0, "best": rank})
+            item["topics"].add(topic)
+            item["hits"] += 1
+            item["best"] = min(item["best"], rank)
+    # every missing topic keeps a couple of pages, the rest go by hits and site
+    ranked = sorted(found.values(), key=lambda i: (-i["hits"], _site_rank(i["url"]), i["best"]))
+    chosen, per_topic = [], {}
+    for item in ranked:
+        if any(per_topic.get(t, 0) < 3 for t in item["topics"]):
+            chosen.append(item)
+            for t in item["topics"]:
+                per_topic[t] = per_topic.get(t, 0) + 1
+    chosen = (chosen + [i for i in ranked if i not in chosen])[: MAX_FOLLOWUP_PAGES + 4]
+    keys = [k for t in topics for k in FOLLOWUP[t][1]]
+    pages = []
+    with ThreadPoolExecutor(8) as pool:
+        for page in pool.map(lambda item: _fetch(company, item, keys), chosen):
+            if page and page["url"] not in skip and len(pages) < MAX_FOLLOWUP_PAGES:
+                skip.add(page["url"])
+                pages.append(page)
     return pages

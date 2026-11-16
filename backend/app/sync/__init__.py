@@ -1,5 +1,5 @@
 """Site sync jobs, keyed by source. Each scraper module lives next to this file."""
-from .base import SyncJob
+from .base import SyncJob, login_status, save_login
 
 JOBS: dict[str, SyncJob] = {
     "offerbox": SyncJob(

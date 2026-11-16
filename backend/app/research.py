@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from .database import connect, get_settings, now_iso, save_settings
 from .schemas import ACTIVE_STATUSES
-from .webresearch import SearchUnavailable, gather
+from .webresearch import SearchUnavailable, gather, gather_followup
 
 SALARY_MARK = "【初任給・待遇】"  # header of the 初任給 note earlier syncs appended to offer notes
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
@@ -87,7 +87,7 @@ GROUP_CODES = {
 PAY_FIELDS = {
     "monthly_total": "月薪总额（含固定残業代）",
     "base_salary": "基本给",
-    "allowances": "固定支付的手当合计（不含固定残業代、通勤费）",
+    "allowances": "新卒全员每月固定支付的手当合计（不含固定残業代、通勤费、住宅手当）",
     "fixed_overtime_pay": "固定残業代",
     "fixed_overtime_hours": "固定残業代对应小时数",
     "bonus_times": "赏与每年次数",
@@ -207,6 +207,61 @@ EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面
 只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "official / recruit / midcareer / review / news / database / other 之一", "facts": ["…"]}}"""
 
 
+# one entry of the allowance list (report["allowance_items"]); the summary and the follow-up both write it
+ALLOWANCE_ITEM = ('{"name": "手当名称（保留日文原文，如 資格手当、家族手当、通勤手当）", '
+                  '"amount": 每月金额（日元数字；按年或一次性支付、按实际支付时写 null）, '
+                  '"fixed": true（新卒全员每月固定支付）/ false（有条件或按实际）, '
+                  '"condition": "金额、支付条件、上限，带 [n]"}')
+
+# Second pass for the required items the summary left empty: (what to look for, JSON shape of the answer).
+# {degree} is the offer's education level.
+FOLLOWUP_TOPICS = {
+    "salary": (
+        "月薪：新卒初任给，优先 {degree} 那一档；月薪总额 = 基本给 + 固定手当 + 固定残業代。只写网页明写的金额，"
+        "年俸制时除以 12 并注明。",
+        '"salary": {"monthly_total": 月薪总额（日元数字或 null）, "base_salary": 基本给（数字或 null）, '
+        '"fixed_overtime_pay": 固定残業代（数字或 null）, "fixed_overtime_hours": 对应小时数（数字或 null）, '
+        '"text": "按学历列出初任给与构成，标明 {degree} 那一档，带 [n]"}',
+    ),
+    "allowances": (
+        "手当：列出网页上出现的每一种手当（资格、家族、通勤、住宅、地域、职务、在宅勤务等），每种写金额与支付条件；"
+        "不要只写「各种手当あり」。固定残業代不算手当。",
+        '"allowances": {"items": [' + ALLOWANCE_ITEM + '], '
+        '"allowances_total": 新卒全员每月固定支付的手当合计（不含固定残業代、通勤费、住宅手当；数字或 null）, '
+        '"text": "各种手当一句话汇总，带 [n]"}',
+    ),
+    "bonus": (
+        "赏与：每年几次、每年合计几个月分（以基本给计）。依据优先级：1. 官网、新卒招聘页明写的「年2回 計○ヶ月分」"
+        "「昨年度実績 ○ヶ月」→ method 写 stated；2. 中途招聘、有价证券报告书、口碑里员工写明的月数（说法不一取中间值并写范围）"
+        "→ review；3. 同一来源、同一人的年收与月薪（或赏与金额）推算：（年收 − 月薪 × 12）÷ 月薪，在 text 写出算式并注明「推算」"
+        "→ estimated，不要拿老员工的年收配新卒的月薪；4. 都没有 → bonus_months 写 null，method 写 none。",
+        '"bonus": {"bonus_times": 每年次数（数字或 null）, "bonus_months": 每年合计月数（数字或 null）, '
+        '"method": "stated / review / estimated / none", "text": "赏与一句话说明，带 [n]，如「年 2 回（6 月、12 月），昨年度实绩合计 4.2 个月分 [3]」"}',
+    ),
+    "housing": (
+        "住房支援：社宅/寮/借上社宅的有无、自付额、入住条件与年限；住宅手当/家赁补助的金额、条件与年限；转勤与勤务地。"
+        "明确写了「なし」也算找到，照写并带 [n]。",
+        '"housing": {' + ", ".join(
+            [f'"{k}": "{label}：{hint}，带 [n]；没有依据写 null"' for k, label, hint in HOUSING_FIELDS]
+            + [f'"{k}": "{hint}"' for k, hint in HOUSING_NUMBERS.items()]) + '}',
+    ),
+}
+FOLLOWUP_PROMPT = """你在帮求职者补查日本公司「{company}」的必填项目，上一轮汇总没有查到。下面是从网页摘录的相关事实，[n] 是来源编号；还附有已经查到的数据。
+要补查的项目：
+{tasks}
+规则：只用资料里有依据的数字和说法，每段文字都要带 [n]；绝对不要用行业平均或常识填补；资料讲的是别的公司（同名、同集团）时不要用；查不到的写 null。
+只输出 JSON：{{{shape}}}
+{output_rule}"""
+# facts worth handing to the follow-up, per topic
+FOLLOWUP_FACT = {
+    "salary": r"初任給|基本給|月給|月額|給与|固定残業|みなし|年俸|初任给|基本给|月薪|工资",
+    "allowances": r"手当|津贴|补助|補助|支給|支给",
+    "bonus": r"賞与|ボーナス|赏与|奖金|bonus|年収|年收|ヶ月|か月|个月|寸志|決算",
+    "housing": r"住宅|社宅|寮|家賃|家赁|借上|住居|転勤|转勤|勤務地|勤务地",
+}
+BONUS_METHODS = {"stated", "review", "estimated"}
+
+
 def _schema_text() -> str:
     emp = ", ".join(
         f'"{k}": "{label}{"：" + hint if hint else ""}"' for _, fields in EMPLOYMENT_GROUPS for k, label, hint in fields
@@ -218,6 +273,7 @@ def _schema_text() -> str:
     metrics = ", ".join(f'"{k}": "{METRIC_HINTS[k]}，数字或 null"' for k in METRICS)
     housing = ", ".join(f'"{k}": "{label}：{hint}，带 [n]"' for k, label, hint in HOUSING_FIELDS)
     housing += ", " + ", ".join(f'"{k}": "{hint}"' for k, hint in HOUSING_NUMBERS.items())
+    allowance = ALLOWANCE_ITEM + "（网页上出现的每一种手当各一项，只能依据网络资料）"
     return f"""输出 JSON 结构（键名保持英文，值为字符串说明里的内容）：
 {{
   "official_name": "正式公司名（日文）",
@@ -226,6 +282,7 @@ def _schema_text() -> str:
   "employment": {{{emp}}},
   "pay": {{{pay}}},
   "housing": {{{housing}}},
+  "allowance_items": [{allowance}],
   "metrics": {{{metrics}}},
   "dispatch": {{"type": "{' / '.join(DISPATCH_TYPES)} 之一", "is_dispatch": "true（新人以派遣或 SES 客先常驻为主）/ false / null", "license": "派遣事业许可番号，没有写空字符串", "evidence": "判断依据，带 [n]"}},
   "business": "主营业务、主要产品/客户",
@@ -697,6 +754,157 @@ def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", 
     return _chat(messages, model, call=call)
 
 
+def _followup_material(pages: list[dict], topics: list[str]) -> str:
+    wanted = re.compile("|".join(FOLLOWUP_FACT[t] for t in topics), re.I)
+    lines = []
+    for p in pages:
+        facts = [f for f in p["facts"] if wanted.search(f)]
+        if facts:
+            tag = "官网" if p["official"] else PAGE_TYPES.get(p["page_type"], "网页")
+            lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
+            lines += [f"- {f}" for f in facts]
+    return "\n".join(lines)
+
+
+def _found(text, cited_ok: set[int]) -> bool:
+    """A text answer that cites a fetched page and says more than 'not found'."""
+    text = str(text or "").strip()
+    return bool({int(n) for n in CITE.findall(text)} & cited_ok) and not NOT_FOUND_ONLY.fullmatch(text)
+
+
+def _allowance_items(raw, cited_ok: set[int]) -> list[dict]:
+    items = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not str(item.get("name") or "").strip():
+            continue
+        condition = str(item.get("condition") or "").strip()
+        if not _found(condition, cited_ok):
+            continue  # every allowance must cite a page
+        fixed = item.get("fixed")
+        if isinstance(fixed, str):
+            fixed = {"true": True, "false": False}.get(fixed.strip().lower())
+        items.append({"name": str(item["name"]).strip(), "amount": _num(item.get("amount")),
+                      "fixed": fixed if isinstance(fixed, bool) else None, "condition": condition})
+    return items
+
+
+def missing_required(report: dict, cited_ok: set[int]) -> list[str]:
+    """Required items (FOLLOWUP_TOPICS) the summary left empty."""
+    pay = report.get("pay") if isinstance(report.get("pay"), dict) else {}
+    housing = report.get("housing") if isinstance(report.get("housing"), dict) else {}
+    missing = []
+    if _num(pay.get("monthly_total")) is None and _num(pay.get("base_salary")) is None:
+        missing.append("salary")
+    if not _allowance_items(report.get("allowance_items"), cited_ok):
+        missing.append("allowances")
+    if _num(pay.get("bonus_months")) is None:
+        missing.append("bonus")
+    if not any(_found(housing.get(k), cited_ok) for k in ("company_housing", "housing_allowance")):
+        missing.append("housing")
+    return missing
+
+
+def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, degree: str, lang: str,
+                    trace: Trace, say) -> dict:
+    """Salary, allowances, bonus and housing are required: for each one the summary left empty, search for it
+    alone, extract the new pages and ask DeepSeek once more with every related fact. New pages are appended
+    to pages (numbered after them); an answer counts only where it cites a page with facts and the report
+    had nothing yet. Failures leave the report as it was."""
+    topics = missing_required(report, {p["n"] for p in pages if p["facts"]})
+    if not topics:
+        return report
+    company = offer["company"]
+    say("research.stage_followup", 0, 1)
+
+    def progress(code, done, total):
+        say("research.stage_followup" if code == "research.stage_search" else code, done, total)
+
+    try:
+        extra = gather_followup(company, topics, {p["url"] for p in pages}, progress)
+    except SearchUnavailable:
+        extra = []
+    for n, page in enumerate(extra, len(pages) + 1):
+        page["n"] = n
+    with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
+        for page, got in zip(extra, pool.map(lambda p: extract_page(company, p, model, trace), extra)):
+            page.update(got)
+    pages += extra
+
+    material = _followup_material(pages, topics)
+    if not material:
+        return report
+    degree_label = GRAD_BENCHMARKS.get(degree, GRAD_BENCHMARKS["master"])[0]
+    pay = report.get("pay") if isinstance(report.get("pay"), dict) else {}
+    employment = report.get("employment") if isinstance(report.get("employment"), dict) else {}
+    system = FOLLOWUP_PROMPT.format(
+        company=company,
+        tasks="\n".join(f"- {FOLLOWUP_TOPICS[t][0]}" for t in topics).replace("{degree}", degree_label),
+        shape=", ".join(FOLLOWUP_TOPICS[t][1] for t in topics).replace("{degree}", degree_label),
+        output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]),
+    )
+    known = {"pay": {k: v for k, v in pay.items() if v is not None},
+             "employment": {k: employment.get(k) for k in ("monthly_salary", "salary_breakdown", "bonus", "allowances")}}
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": f"已查到的数据：{json.dumps(known, ensure_ascii=False)}\n\n【网络资料】\n{material}"},
+    ]
+    call = trace.call("research.stage_followup", company, model, messages) if trace else None
+    try:
+        out = _chat(messages, model, max_tokens=6000, temperature=0.1, call=call)
+    except ResearchError as e:
+        if e.code == "research.no_api_key":
+            raise
+        return report
+    cited_ok = {p["n"] for p in pages if p["facts"]}
+    pay, employment = dict(pay), dict(employment)
+
+    def part(topic) -> dict:
+        got = out.get(topic) if topic in topics else None
+        return got if isinstance(got, dict) else {}
+
+    def fill_text(key, text):
+        if not _found(employment.get(key), cited_ok):
+            employment[key] = text
+
+    got = part("salary")
+    if _found(got.get("text"), cited_ok):
+        for key in ("monthly_total", "base_salary", "fixed_overtime_pay", "fixed_overtime_hours"):
+            if pay.get(key) is None:
+                pay[key] = _num(got.get(key))
+        fill_text("monthly_salary", got["text"])
+    got = part("allowances")
+    items = _allowance_items(got.get("items"), cited_ok)
+    if items:
+        report["allowance_items"] = items
+        if pay.get("allowances") is None:
+            pay["allowances"] = _num(got.get("allowances_total"))
+        if _found(got.get("text"), cited_ok):
+            fill_text("allowances", got["text"])
+    got = part("bonus")
+    months = _num(got.get("bonus_months"))
+    if got.get("method") in BONUS_METHODS and months is not None and 0 < months <= 12 and _found(got.get("text"), cited_ok):
+        pay["bonus_months"] = months
+        pay["bonus_times"] = pay.get("bonus_times") or _num(got.get("bonus_times"))
+        employment["bonus"] = got["text"]
+        report["bonus_method"] = got["method"]
+    got = part("housing")
+    housing = dict(report.get("housing")) if isinstance(report.get("housing"), dict) else {}
+    # each housing text and the amount that belongs to it
+    for key, number in (("company_housing", "company_housing_rent"), ("housing_allowance", "allowance_amount"), ("relocation", None)):
+        if not _found(housing.get(key), cited_ok) and _found(got.get(key), cited_ok):
+            housing[key] = got[key]
+            if number:
+                housing[number] = got.get(number)
+    report["pay"], report["employment"], report["housing"] = pay, employment, housing
+    return report
+
+
+def apply_allowances(report: dict, cited_ok: set[int]) -> dict:
+    """The allowance list keeps only items that cite a fetched page."""
+    report["allowance_items"] = _allowance_items(report.get("allowance_items"), cited_ok)
+    return report
+
+
 CITE = re.compile(r"\[(\d+)\]")
 # a housing answer that only says 'not found' / 'unknown' in any output language; it is stored as null
 NOT_FOUND_ONLY = re.compile(r"(未找到|未知|不明|not found|unknown|見つからず)\W*(\[\d+\])*", re.I)
@@ -797,12 +1005,14 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
 
 
 def benchmark(db: sqlite3.Connection) -> dict | None:
-    """The most wanted company typed in settings -> {company, total}; total is None until it is researched."""
+    """The most wanted company typed in settings -> {company, total, grade}; total is None until it is researched."""
     company = get_settings(db)["benchmark_company"]
     if not company:
         return None
     row = db.execute("SELECT score FROM company_reports WHERE company = ?", (company,)).fetchone()
-    return {"company": company, "total": row["score"] if row else None}
+    total = row["score"] if row else None
+    grade = None if total is None else next(g for floor, g in GRADES if total >= floor)
+    return {"company": company, "total": total, "grade": grade}
 
 
 def benchmark_offer(db: sqlite3.Connection) -> dict | None:
@@ -825,10 +1035,12 @@ def relative_score(total: int | None, bench: dict | None) -> int | None:
 RUNS_KEPT = 10  # research_runs rows kept per company (each holds every prompt, so they are large)
 # stages in run order and their duration when there is no earlier run to learn from (seconds)
 STAGE_ORDER = ["research.stage_prepare", "research.stage_search", "research.stage_crawl_site",
-               "research.stage_fetch_pages", "research.stage_extract", "research.stage_summarize"]
+               "research.stage_fetch_pages", "research.stage_extract", "research.stage_summarize",
+               "research.stage_followup"]
 DEFAULT_TIMING = {
     "stages": {"research.stage_prepare": 1, "research.stage_search": 40, "research.stage_crawl_site": 25,
-               "research.stage_fetch_pages": 20, "research.stage_extract": 60, "research.stage_summarize": 120},
+               "research.stage_fetch_pages": 20, "research.stage_extract": 60, "research.stage_summarize": 120,
+               "research.stage_followup": 0},
     "summary_chars": 9000,  # reasoning + answer of the summary call
 }
 
@@ -959,6 +1171,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     postings = _postings(db, offer["id"])
     degree = get_settings(db)["degree"]
     report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang, trace)
+    report = deepen_required(report, offer, pages, model, degree, lang, trace, say)
     report["run_id"] = run_id
     used = {p["n"] for p in pages if p["facts"]}
     report["sources"] = [
@@ -969,6 +1182,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     ]
     report["official_site"] = next((p["url"] for p in pages if p["official"]), None)
     report = apply_housing(report, used)
+    report = apply_allowances(report, used)
     report = apply_dispatch(report, pages)
     for item in (report.get("scores") or {}).values() if isinstance(report.get("scores"), dict) else ():
         if isinstance(item, dict):

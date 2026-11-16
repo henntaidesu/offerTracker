@@ -6,11 +6,39 @@ import sys
 import threading
 from pathlib import Path
 
-from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso
+from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso, save_settings
 from ..schemas import can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
+
+
+def get_login(db, source: str) -> dict:
+    """Stored site login (outside DEFAULT_SETTINGS, so get_settings never returns it)."""
+    keys = {f"login_{source}_email": "email", f"login_{source}_password": "password"}
+    rows = db.execute(f"SELECT key, value FROM settings WHERE key IN ({', '.join('?' * len(keys))})", list(keys))
+    return {keys[r["key"]]: json.loads(r["value"]) for r in rows}
+
+
+def save_login(db, source: str, email: str | None = None, password: str | None = None) -> None:
+    """Settings page: None leaves a field as is, '' removes it."""
+    for field, value in (("email", email), ("password", password)):
+        if value is None:
+            continue
+        key = f"login_{source}_{field}"
+        if value := value.strip():
+            save_settings(db, {key: value})
+        else:
+            db.execute("DELETE FROM settings WHERE key = ?", (key,))
+
+
+def login_status(db, sources) -> dict:
+    """For the settings page: the email and whether a password is stored; the password itself never leaves."""
+    out = {}
+    for source in sources:
+        login = get_login(db, source)
+        out[source] = {"email": login.get("email", ""), "has_password": bool(login.get("password"))}
+    return {"logins": out}
 
 
 def map_status(label: str, status_map: list[tuple[str, str]], default: str = "reviewing") -> str:
@@ -66,11 +94,13 @@ class SyncJob:
         db = connect()
         try:
             settings = get_settings(db)
+            login = get_login(db, self.source)
             known_path.write_text(json.dumps(self._known(db)), encoding="utf-8")
         finally:
             db.close()
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-               "OFFER_SETTINGS": json.dumps(settings, ensure_ascii=False), "OFFER_KNOWN": str(known_path)}
+               "OFFER_SETTINGS": json.dumps(settings, ensure_ascii=False), "OFFER_KNOWN": str(known_path),
+               "OFFER_LOGIN": json.dumps(login, ensure_ascii=False)}
         got_result = False
         try:
             with open(log_path, "w", encoding="utf-8") as log:

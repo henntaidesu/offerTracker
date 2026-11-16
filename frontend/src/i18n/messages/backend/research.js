@@ -11,6 +11,7 @@ export default {
     stage_fetch_pages: '抓取网页',
     stage_extract: '提取网页信息',
     stage_summarize: '汇总分析',
+    stage_followup: '必须项补查（月薪 / 手当 / 赏与 / 住房：追加检索 + DeepSeek 分析）',
     // errors
     search_unavailable: 'Google 搜索暂时无法访问，请检查网络后几分钟再试',
     search_browser_failed: '无法启动 Chrome 进行 Google 搜索（需要安装 Google Chrome）：{reason}',
@@ -117,6 +118,7 @@ export default {
     stage_fetch_pages: 'Fetching pages',
     stage_extract: 'Extracting facts from pages',
     stage_summarize: 'Writing the report',
+    stage_followup: 'Following up required items (pay / allowances / bonus / housing: extra search + DeepSeek)',
     search_unavailable: 'Google Search is unreachable right now. Check your network and try again in a few minutes.',
     search_browser_failed: 'Could not start Chrome for Google Search (Google Chrome must be installed): {reason}',
     search_verify_failed: 'The Google verification was not completed (the window was closed or 5 minutes passed). Please try again.',
@@ -219,6 +221,7 @@ export default {
     stage_fetch_pages: 'ページを取得中',
     stage_extract: 'ページの情報を抽出中',
     stage_summarize: 'レポートを作成中',
+    stage_followup: '必須項目を追加調査中（月給 / 手当 / 賞与 / 住宅：追加検索 + DeepSeek 分析）',
     search_unavailable: 'Google 検索に接続できません。ネットワークを確認し、数分後にもう一度お試しください。',
     search_browser_failed: 'Google 検索用の Chrome を起動できません（Google Chrome のインストールが必要です）：{reason}',
     search_verify_failed: 'Google の確認が完了しませんでした（ウィンドウが閉じられたか 5 分を過ぎました）。もう一度お試しください。',

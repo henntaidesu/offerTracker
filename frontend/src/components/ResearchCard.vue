@@ -361,6 +361,23 @@ const texts = computed(() => [
         </div>
       </div>
 
+      <div v-if="report.pay" class="card-body group">
+        <h3>{{ $t('researchCard.section.allowances') }} <span class="muted small">{{ $t('researchCard.section.housingHint') }}</span></h3>
+        <dl v-if="report.allowance_items?.length" class="kv">
+          <div v-for="(a, i) in report.allowance_items" :key="i">
+            <dt>
+              {{ a.name }}
+              <span v-if="a.fixed != null" class="basis" :class="a.fixed ? 'data' : 'model'">{{ a.fixed ? $t('researchCard.allowance.fixed') : $t('researchCard.allowance.conditional') }}</span>
+            </dt>
+            <dd>
+              <b v-if="a.amount" class="num">{{ $t('researchCard.money.housingMonthly', { amount: man(a.amount) }) }}</b>
+              <CiteText :text="a.condition" :sources="sources" />
+            </dd>
+          </div>
+        </dl>
+        <div v-else class="muted small">{{ $t('researchCard.housingMissing') }}</div>
+      </div>
+
       <div v-if="report.housing" class="card-body group">
         <h3>{{ $t('researchCard.section.housing') }} <span class="muted small">{{ $t('researchCard.section.housingHint') }}</span></h3>
         <dl class="kv">
@@ -497,6 +514,7 @@ h3:first-child { margin-top: 0; }
 .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 24px; margin: 0; }
 .kv dt { font-size: 12px; color: var(--muted); }
 .kv dd { margin: 2px 0 0; font-size: 13px; line-height: 1.5; word-break: break-word; }
+.kv dd b { margin-right: 6px; }
 
 .blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 18px 24px; border-top: 1px solid var(--border); }
 .blocks h3 { margin-top: 0; }

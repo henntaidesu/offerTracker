@@ -104,7 +104,9 @@ export default {
       package: '对比新卒基准',
       packageSub: '{label} {amount} × {n} 个月',
     },
+    allowance: { fixed: '固定', conditional: '按条件' },
     section: {
+      allowances: '手当明细',
       housing: '住房支援',
       housingHint: '仅依据联网检索到的网页',
       basics: '基本信息',
@@ -240,7 +242,9 @@ export default {
       package: 'vs. new-grad benchmark',
       packageSub: '{label} {amount} × {n} months',
     },
+    allowance: { fixed: 'Fixed', conditional: 'Conditional' },
     section: {
+      allowances: 'Allowances',
       housing: 'Housing support',
       housingHint: 'Based only on web pages found by search',
       basics: 'Basic info',
@@ -376,7 +380,9 @@ export default {
       package: '新卒の基準との比較',
       packageSub: '{label} {amount} × {n} か月',
     },
+    allowance: { fixed: '固定', conditional: '条件付き' },
     section: {
+      allowances: '手当一覧',
       housing: '住宅支援',
       housingHint: '検索で見つかった Web ページのみに基づく',
       basics: '基本情報',

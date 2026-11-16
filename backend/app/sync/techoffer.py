@@ -12,7 +12,7 @@ import time
 import unicodedata
 from datetime import date, timedelta
 
-from .browser import LOGIN_TIMEOUT, SyncError, emit, known, main, settings
+from .browser import LOGIN_TIMEOUT, SyncError, emit, known, main, settings, try_auto_login
 
 BASE = "https://app.techoffer.jp"
 OFFER_URL = f"{BASE}/offer?type=unanswered"
@@ -184,7 +184,8 @@ def capture_lists(page) -> dict[str, list]:
         url = page.url
         now = time.time()
         if any(k in url for k in LOGIN_MARKERS):
-            emit("waiting_login", "sync.waiting_login", {"site": "TechOffer"})
+            if not try_auto_login(page, "TechOffer"):
+                emit("waiting_login", "sync.waiting_login", {"site": "TechOffer"})
         elif first_at is None and now - last_goto > 3 and (not url.startswith(OFFER_URL) or now - last_goto > 20):
             emit("fetching", "sync.logged_in")
             page.goto(OFFER_URL, wait_until="load", timeout=45000)
