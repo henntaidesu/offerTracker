@@ -417,7 +417,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         dict(r)
         for r in db.execute(
             """SELECT source, COUNT(*) AS total,
-                      SUM(status IN ('casual','interviewing','offered','accepted')) AS progressed,
+                      SUM(status IN ('interviewing','offered','accepted')) AS progressed,
                       SUM(status IN ('offered','accepted')) AS offered
                FROM offers GROUP BY source ORDER BY total DESC"""
         )

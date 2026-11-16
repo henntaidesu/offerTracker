@@ -7,6 +7,7 @@ export default {
     status_changed: '状态：{from} → {to}',
     next_action: '{text}',
     next_done: '已完成：{text}',
+    schedule_added: '日程：{title}',
     snapshot_before_restore: '恢复前自动备份',
   },
   en: {
@@ -14,6 +15,7 @@ export default {
     status_changed: 'Status: {from} → {to}',
     next_action: '{text}',
     next_done: 'Done: {text}',
+    schedule_added: 'Schedule: {title}',
     snapshot_before_restore: 'Automatic backup before restore',
   },
   ja: {
@@ -21,6 +23,7 @@ export default {
     status_changed: 'ステータス：{from} → {to}',
     next_action: '{text}',
     next_done: '完了：{text}',
+    schedule_added: '日程：{title}',
     snapshot_before_restore: '復元前の自動バックアップ',
   },
 };

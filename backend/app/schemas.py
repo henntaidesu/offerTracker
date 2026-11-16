@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-Status = Literal["reviewing", "casual", "interviewing", "offered", "accepted", "declined", "closed"]
+Status = Literal["reviewing", "interviewing", "offered", "accepted", "declined", "closed"]
 EventType = Literal["message", "casual", "interview", "test", "offer", "note", "next", "status"]
 
 STATUS_LABELS = {
@@ -16,9 +16,9 @@ STATUS_LABELS = {
     "declined": "已拒绝",
     "closed": "已结束",
 }
-ACTIVE_STATUSES = ("reviewing", "casual", "interviewing", "offered")
+ACTIVE_STATUSES = ("reviewing", "interviewing", "offered")
 # status only moves forward along FLOW (skipping is fine); accepted / declined / closed end it from any open state
-STATUS_FLOW = ("reviewing", "casual", "interviewing", "offered")
+STATUS_FLOW = ("reviewing", "interviewing", "offered")
 FINAL_STATUSES = ("accepted", "declined", "closed")
 
 

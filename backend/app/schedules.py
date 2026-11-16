@@ -1,9 +1,10 @@
+import json
 import sqlite3
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .database import get_db, now_iso
+from .database import add_coded_event, get_db, now_iso
 from .schemas import ACTIVE_STATUSES, ScheduleIn, SchedulePatch
 
 router = APIRouter(prefix="/api")
@@ -14,6 +15,20 @@ SCHEDULE_SELECT = (
 )
 TEXT_FIELDS = {"location", "url", "note"}
 NULLABLE_FIELDS = {"end_at", "remind_minutes"}  # sent as null = clear
+# timeline event type a 日程 is recorded as
+EVENT_TYPE = {"interview": "interview", "casual": "casual", "briefing": "casual", "test": "test"}
+# the timeline entry of a 日程 (its title_params carry the schedule id)
+EVENT_WHERE = "title_code = 'events.schedule_added' AND json_extract(title_params, '$.id') = ?"
+
+
+def sync_event(db: sqlite3.Connection, schedule: dict) -> None:
+    """Keep the 进展 entry of a 日程 in step with it (the form autosaves, so the first save is rarely the final one)."""
+    db.execute(
+        f"UPDATE events SET type = ?, title_params = ?, happened_at = ?, note = ? WHERE offer_id = ? AND {EVENT_WHERE}",
+        (EVENT_TYPE.get(schedule["type"], "note"),
+         json.dumps({"id": schedule["id"], "title": schedule["title"], "type": schedule["type"]}, ensure_ascii=False),
+         schedule["start_at"], schedule["note"], schedule["offer_id"], schedule["id"]),
+    )
 
 
 def local_iso(dt: datetime | None) -> str | None:
@@ -39,11 +54,12 @@ def offer_schedules(db: sqlite3.Connection, offer_id: int) -> list[dict]:
 
 
 def normalize(values: dict) -> dict:
-    """All-day schedules start at 00:00 and have no end time."""
+    """All-day schedules start at 00:00; their end (if any) is a later day at 00:00, otherwise none."""
     if values.get("all_day"):
         if values.get("start_at"):
             values["start_at"] = values["start_at"][:10] + "T00:00:00"
-        values["end_at"] = None
+        end = values.get("end_at")
+        values["end_at"] = end[:10] + "T00:00:00" if end and values.get("start_at") and end[:10] > values["start_at"][:10] else None
     return values
 
 
@@ -104,6 +120,9 @@ def create_schedule(offer_id: int, payload: ScheduleIn, db: sqlite3.Connection =
     cols = ", ".join(data)
     schedule_id = db.execute(f"INSERT INTO schedules ({cols}) VALUES ({', '.join('?' * len(data))})", list(data.values())).lastrowid
     db.execute("UPDATE offers SET updated_at = ? WHERE id = ?", (data["updated_at"], offer_id))
+    # a new 日程 also goes into the 进展 timeline, dated at its start
+    add_coded_event(db, offer_id, EVENT_TYPE.get(data["type"], "note"), "events.schedule_added", data["start_at"],
+                    {"id": schedule_id, "title": data["title"], "type": data["type"]}, note=data["note"])
     db.commit()
     return get_schedule(db, schedule_id)
 
@@ -129,6 +148,7 @@ def update_schedule(schedule_id: int, payload: SchedulePatch, db: sqlite3.Connec
     changes.update({k: merged[k] for k in ("start_at", "end_at")})
     changes["updated_at"] = now_iso()
     db.execute(f"UPDATE schedules SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", [*changes.values(), schedule_id])
+    sync_event(db, get_schedule(db, schedule_id))
     db.commit()
     return get_schedule(db, schedule_id)
 
@@ -137,5 +157,6 @@ def update_schedule(schedule_id: int, payload: SchedulePatch, db: sqlite3.Connec
 def delete_schedule(schedule_id: int, db: sqlite3.Connection = Depends(get_db)):
     if db.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,)).rowcount == 0:
         raise HTTPException(404, detail={"code": "errors.schedule_not_found"})
+    db.execute(f"DELETE FROM events WHERE {EVENT_WHERE}", (schedule_id,))
     db.commit()
     return Response(status_code=204)

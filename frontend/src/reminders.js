@@ -64,7 +64,7 @@ function check() {
   for (const s of reminders.upcoming) {
     if (s.remind_minutes == null) continue
     const start = startMs(s)
-    const until = s.all_day ? start + 86400000 : s.end_at ? new Date(s.end_at).getTime() : start + LATE_MS
+    const until = s.all_day ? (s.end_at ? new Date(s.end_at).getTime() : start) + 86400000 : s.end_at ? new Date(s.end_at).getTime() : start + LATE_MS
     // the key includes the time and lead, so moving a schedule reminds again
     const key = `${s.id}@${s.start_at}@${s.remind_minutes}`
     if (now >= start - s.remind_minutes * 60000 && now < until && !sent.includes(key)) {

@@ -361,6 +361,8 @@ def init_db() -> None:
         conn.execute("UPDATE offers SET status = 'reviewing' WHERE status = 'new'")
         # ES提出 was merged into 选考中
         conn.execute("UPDATE offers SET status = 'interviewing' WHERE status = 'es'")
+        # 说明会/面谈 was merged into 选考中
+        conn.execute("UPDATE offers SET status = 'interviewing' WHERE status = 'casual'")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_external ON offers(external_source, external_id) "
             "WHERE external_id IS NOT NULL"

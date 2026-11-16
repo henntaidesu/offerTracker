@@ -269,10 +269,6 @@ function deadlineClass(o) {
             <td @click.stop>
               <div class="status-cell">
                 <StatusBadge :status="o.status" />
-                <button
-                  v-if="nextStatus(o.status)" class="btn ghost sm step-next"
-                  :title="$t('offers.nextStep', { status: STATUS_MAP[nextStatus(o.status)].label })" @click="changeStatus(o, nextStatus(o.status))"
-                >→</button>
               </div>
             </td>
             <td class="r num">{{ formatSalary(o) }}</td>
@@ -352,8 +348,6 @@ function deadlineClass(o) {
 .soon { color: var(--warn); }
 
 .status-cell { display: inline-flex; align-items: center; gap: 4px; }
-.step-next { height: 22px; padding: 0 7px; opacity: 0; }
-tr:hover .step-next { opacity: 1; }
 .heart { color: var(--danger); margin-right: 5px; }
 
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }

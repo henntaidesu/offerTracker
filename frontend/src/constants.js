@@ -13,18 +13,17 @@ function option(group, key, extra = {}) {
 
 export const STATUSES = [
   option('status', 'reviewing', { color: '#a78bfa' }),
-  option('status', 'casual', { color: '#38bdf8' }),
   option('status', 'interviewing', { color: '#f5a524' }),
   option('status', 'offered', { color: '#34d399' }),
   option('status', 'accepted', { color: '#22c55e' }),
   option('status', 'declined', { color: '#f472b6' }),
   option('status', 'closed', { color: '#5b6472' }),
 ]
-// 'new' (新收到) was merged into reviewing and 'es' (ES提出) into interviewing; kept in the map so old status-change events still get a label
-export const STATUS_MAP = Object.fromEntries([...STATUSES, option('status', 'new', { color: '#8b95a7' }), option('status', 'es', { color: '#2dd4bf' })].map((s) => [s.key, s]))
-export const ACTIVE_STATUSES = ['reviewing', 'casual', 'interviewing', 'offered']
+// 'new' (新收到) was merged into reviewing, 'es' (ES提出) and 'casual' (说明会/面谈) into interviewing; kept in the map so old status-change events still get a label
+export const STATUS_MAP = Object.fromEntries([...STATUSES, option('status', 'new', { color: '#8b95a7' }), option('status', 'es', { color: '#2dd4bf' }), option('status', 'casual', { color: '#38bdf8' })].map((s) => [s.key, s]))
+export const ACTIVE_STATUSES = ['reviewing', 'interviewing', 'offered']
 // status only moves forward (mirrors schemas.can_move); accepted / declined / closed end an open offer
-export const STATUS_FLOW = ['reviewing', 'casual', 'interviewing', 'offered']
+export const STATUS_FLOW = ['reviewing', 'interviewing', 'offered']
 export const FINAL_STATUSES = ['accepted', 'declined', 'closed']
 
 /** The status the 下一步 button moves to, or null when the offer is finished. */
@@ -83,11 +82,12 @@ export function remindLabel(minutes) {
   return t('schedule.remind.minutes', { n: minutes })
 }
 
-/** "10:00–11:00", "10:00" or 全天 */
+/** "10:00–11:00", "10:00", 全天, or with the end date when it falls on another day ("10:00–11/18 11:00", "全天–11/18") */
 export function scheduleTime(s) {
-  if (s.all_day) return t('schedule.allDay')
+  const endDay = s.end_at && s.end_at.slice(0, 10) !== s.start_at.slice(0, 10) ? `${s.end_at.slice(5, 10).replace('-', '/')} ` : ''
+  if (s.all_day) return endDay ? `${t('schedule.allDay')}–${endDay.trim()}` : t('schedule.allDay')
   const start = s.start_at.slice(11, 16)
-  return s.end_at ? `${start}–${s.end_at.slice(11, 16)}` : start
+  return s.end_at ? `${start}–${endDay}${s.end_at.slice(11, 16)}` : start
 }
 
 /** Local Date -> "2026-11-12" (no UTC shift). */

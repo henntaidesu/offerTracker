@@ -101,8 +101,8 @@ function relDay(iso) {
   return n === 0 ? t('schedule.today') : n === 1 ? t('schedule.tomorrow') : t('schedule.inDays', { n })
 }
 
+// the form autosaves; refresh after each save while it stays open
 async function onSaved() {
-  editing.value = null
   await Promise.all([load(), refreshReminders()])
 }
 
