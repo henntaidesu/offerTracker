@@ -40,6 +40,13 @@ export const ES_STATUSES = [
 ]
 export const ES_STATUS_MAP = Object.fromEntries(ES_STATUSES.map((s) => [s.key, s]))
 // kinds of 設問 a sheet can hold: section = heading only; choice = pick one; multi = pick several
+// 公司性质: how much I want this company; '' = unset
+export const INTERESTS = [
+  option('interest', 'want', { color: '#f05d6c' }),
+  option('interest', 'follow', { color: '#f5a524' }),
+  option('interest', 'practice', { color: '#60a5fa' }),
+]
+export const INTEREST_MAP = Object.fromEntries(INTERESTS.map((s) => [s.key, s]))
 export const SOURCES = ['TechOffer', 'OfferBox']
 // stored values stay in Chinese (existing rows depend on them); workStyleLabel() translates them for display
 export const WORK_STYLES = ['远程', '混合', '现场']

@@ -41,6 +41,11 @@ export default {
       hybrid: '混合',
       onsite: '现场',
     },
+    interest: {
+      want: '想去',
+      follow: '关注',
+      practice: '练手',
+    },
     salary: {
       man: '{n}万',
       k: '¥{n}K',
@@ -87,6 +92,11 @@ export default {
       hybrid: 'Hybrid',
       onsite: 'On-site',
     },
+    interest: {
+      want: 'Dream',
+      follow: 'Watching',
+      practice: 'Practice',
+    },
     salary: {
       man: '{n}万',
       k: '¥{n}K',
@@ -132,6 +142,11 @@ export default {
       remote: 'リモート',
       hybrid: 'ハイブリッド',
       onsite: '出社',
+    },
+    interest: {
+      want: '本命',
+      follow: '気になる',
+      practice: '練習',
     },
     salary: {
       man: '{n}万円',

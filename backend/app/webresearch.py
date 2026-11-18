@@ -10,6 +10,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -100,25 +101,33 @@ LEGAL_FORMS = r"株式会社|（株）|\(株\)|有限会社|合同会社|Co\.,?\
 
 
 def core_name(company: str) -> str:
-    """'横河レンタ・リース株式会社' -> '横河レンタリース' (for matching page text)."""
-    return re.sub(r"[\s・･\u3000.,、]", "", re.sub(LEGAL_FORMS, "", company))
+    """'横河レンタ・リース株式会社' -> '横河レンタリース' (for matching page text); full-width 'Ｗ２' -> 'W2'."""
+    return re.sub(r"[\s・･\u3000.,、]", "", re.sub(LEGAL_FORMS, "", unicodedata.normalize("NFKC", company)))
 
 
 def name_variants(company: str) -> list[str]:
     """Names a page may use for the company: the whole name and, for 'Parent Division' style names,
     each part. '株式会社テクノプロ テクノプロ・デザイン社' -> [テクノプロテクノプロデザイン社, テクノプロデザイン社, テクノプロ]"""
     parts = [core_name(x) for x in re.split(r"[\s\u3000]+", re.sub(LEGAL_FORMS, " ", company)) if x.strip()]
-    variants = [core_name(company), *parts]
-    return sorted({v for v in variants if len(v) >= 3}, key=len, reverse=True)
+    # a short whole name still counts ('W2株式会社' -> 'W2'); short parts of a longer name are too loose
+    core = core_name(company)
+    return sorted({v for v in [core, *parts] if len(v) >= 3 or (v == core and len(v) >= 2)}, key=len, reverse=True)
 
 
 def mentions(company: str, *texts: str) -> bool:
     squashed = "".join(_squash(t) for t in texts)
-    return any(v in squashed for v in name_variants(company))
+    return any(_name_in(v, squashed) for v in name_variants(company))
+
+
+def _name_in(name: str, text: str) -> bool:
+    """A short latin name ('W2') must stand alone, so it doesn't match inside 'AW23'."""
+    if len(name) >= 3 or not name.isascii():
+        return name in text
+    return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", text, re.I) is not None
 
 
 def _squash(text: str) -> str:
-    return re.sub(r"[\s・･　]", "", text)
+    return re.sub(r"[\s・･　]", "", unicodedata.normalize("NFKC", text))
 
 
 def _get(url: str, data: bytes | None = None) -> tuple[str, str]:

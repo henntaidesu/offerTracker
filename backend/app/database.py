@@ -210,12 +210,13 @@ MIGRATIONS = [
     ("external_status", "TEXT NOT NULL DEFAULT ''"),
     ("postings_checked_at", "TEXT"),  # when the site's 募集要項 list was last read; set -> skipped on sync
     ("messages_synced_at", "TEXT"),   # when the message thread was last read
-    ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # 关注: companies I especially like
+    ("favorite", "INTEGER NOT NULL DEFAULT 0"),  # old 关注 flag, superseded by interest
     ("next_action_note", "TEXT NOT NULL DEFAULT ''"),  # 备注 of the 下一步行动
     ("next_action_type", "TEXT NOT NULL DEFAULT ''"),  # its record type, typed freely (面试 / 笔试 / ...)
     ("mypage_url", "TEXT NOT NULL DEFAULT ''"),       # 会社マイページ: the company's own applicant site
     ("mypage_account", "TEXT NOT NULL DEFAULT ''"),   # its login id / email
     ("mypage_password", "TEXT NOT NULL DEFAULT ''"),  # stored as typed, like the sync logins
+    ("interest", "TEXT NOT NULL DEFAULT ''"),  # 公司性质: want (想去) / follow (关注) / practice (练手) / '' unset
 ]
 
 
@@ -350,6 +351,9 @@ def init_db() -> None:
         for name, definition in MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE offers ADD COLUMN {name} {definition}")
+        if "interest" not in existing:
+            # the old 关注 flag becomes 公司性质 = 关注
+            conn.execute("UPDATE offers SET interest = 'follow' WHERE favorite = 1")
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(es_questions)")}
         for name, definition in ES_QUESTION_MIGRATIONS:
             if name not in existing:

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, model_validator
 
 Status = Literal["reviewing", "interviewing", "offered", "accepted", "declined", "closed"]
 EventType = Literal["message", "casual", "interview", "test", "offer", "note", "next", "status"]
+Interest = Literal["", "want", "follow", "practice"]  # 公司性质: 想去 / 关注 / 练手, "" = unset
 
 STATUS_LABELS = {
     "reviewing": "考虑中",
@@ -50,7 +51,7 @@ class OfferIn(BaseModel):
     next_action_note: str = ""
     next_action_type: str = Field("", max_length=50)
     rating: int = Field(0, ge=0, le=5)
-    favorite: bool = False
+    interest: Interest = ""
     tags: str = ""
     notes: str = ""
     mypage_url: str = Field("", max_length=2000)
@@ -83,7 +84,7 @@ class OfferPatch(BaseModel):
     next_action_note: str | None = None
     next_action_type: str | None = Field(None, max_length=50)
     rating: int | None = Field(None, ge=0, le=5)
-    favorite: bool | None = None
+    interest: Interest | None = None
     tags: str | None = None
     notes: str | None = None
     mypage_url: str | None = Field(None, max_length=2000)

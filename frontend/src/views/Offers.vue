@@ -9,7 +9,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { ACTIVE_STATUSES, EVENT_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, eventTitle, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
+import { ACTIVE_STATUSES, EVENT_MAP, INTERESTS, INTEREST_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, eventTitle, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,7 +26,7 @@ const filters = ref({
   q: route.query.q ?? '',
   status: route.query.status ?? '',
   source: route.query.source ?? '',
-  favorite: route.query.favorite ?? '',
+  interest: route.query.interest ?? '',
   sort: route.query.sort ?? 'received',
 })
 const view = ref(readView())
@@ -80,7 +80,7 @@ watch(
 )
 
 function resetFilters() {
-  filters.value = { q: '', status: '', source: '', favorite: '', sort: 'received' }
+  filters.value = { q: '', status: '', source: '', interest: '', sort: 'received' }
 }
 
 async function changeStatus(offer, status) {
@@ -97,6 +97,20 @@ async function changeStatus(offer, status) {
     }
   } catch (e) {
     offer.status = prev
+    toast(e.message, 'err')
+  }
+}
+
+async function setInterest(offer, interest) {
+  const prev = offer.interest
+  offer.interest = interest
+  try {
+    await api.updateOffer(offer.id, { interest })
+    if (filters.value.interest && filters.value.interest !== interest) {
+      offers.value = offers.value.filter((o) => o.id !== offer.id)
+    }
+  } catch (e) {
+    offer.interest = prev
     toast(e.message, 'err')
   }
 }
@@ -145,6 +159,7 @@ function batchErrorText(e) {
 }
 
 async function pollBatch() {
+  clearTimeout(poller)
   try {
     const prevDone = batch.value.done
     batch.value = await api.batchResearchStatus()
@@ -170,6 +185,24 @@ async function startBatch() {
   } catch (e) {
     toast(e.message, 'err')
   }
+}
+
+// per-row research: joins the same queue as the batch, so clicked companies run one after another
+async function enqueueResearch(offer) {
+  try {
+    batch.value = await api.enqueueResearch(offer.id)
+    pollBatch()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+// a row's place in the research queue: 0 = being researched, n = n-th waiting, -1 = not queued
+function queuePos(o) {
+  if (!batch.value.running) return -1
+  if (batch.value.current_id === o.id) return 0
+  const i = batch.value.queued?.indexOf(o.id) ?? -1
+  return i < 0 ? -1 : i + 1
 }
 
 async function cancelBatch() {
@@ -233,13 +266,14 @@ function deadlineClass(o) {
         <option v-for="s in SOURCES" :key="s" :value="s">{{ s }}</option>
         <option v-if="filters.source && !SOURCES.includes(filters.source)" :value="filters.source">{{ sourceLabel(filters.source) }}</option>
       </select>
-      <button class="btn fav" :class="{ on: filters.favorite }" @click="filters.favorite = filters.favorite ? '' : '1'">
-        {{ filters.favorite ? '♥' : '♡' }} {{ $t('offers.favOnly') }}
-      </button>
+      <select v-model="filters.interest" class="select">
+        <option value="">{{ $t('offers.allInterests') }}</option>
+        <option v-for="s in INTERESTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+      </select>
       <select v-model="filters.sort" class="select">
         <option v-for="s in sortOptions" :key="s.key" :value="s.key">{{ $t('offers.sortBy', { label: s.label }) }}</option>
       </select>
-      <button v-if="filters.q || filters.status || filters.source || filters.favorite" class="btn ghost" @click="resetFilters">{{ $t('offers.clearFilters') }}</button>
+      <button v-if="filters.q || filters.status || filters.source || filters.interest" class="btn ghost" @click="resetFilters">{{ $t('offers.clearFilters') }}</button>
     </div>
 
     <!-- table -->
@@ -263,7 +297,7 @@ function deadlineClass(o) {
         <tbody>
           <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
-              <div class="company"><span v-if="o.favorite" class="heart" :title="$t('offers.favorited')">♥</span>{{ o.company }}</div>
+              <div class="company">{{ o.company }}</div>
             </td>
             <td><SourceIcon :source="o.source" /></td>
             <td @click.stop>
@@ -275,11 +309,22 @@ function deadlineClass(o) {
             <td class="text-2">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</td>
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
-            <td><Stars :model-value="o.rating" /></td>
+            <td @click.stop>
+              <select
+                class="select interest-select cell-select" :class="{ on: o.interest }" :style="{ '--c': INTEREST_MAP[o.interest]?.color }"
+                :value="o.interest" @change="setInterest(o, $event.target.value)"
+              >
+                <option value="">—</option>
+                <option v-for="s in INTERESTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+              </select>
+            </td>
             <td class="r num score" :style="{ color: scoreColor(o.research_score) }"
               :title="o.research_relative != null ? $t('offers.rawScore', { total: o.research_score }) : undefined">
               <span v-if="o.research_dispatch === 1" class="dispatch-tag" :title="$t('offers.dispatchTitle')">{{ $t('offers.dispatch') }}</span>
-              {{ o.research_relative ?? o.research_score ?? '—' }}
+              <template v-if="o.research_score != null">{{ o.research_relative ?? o.research_score }}</template>
+              <span v-else-if="queuePos(o) === 0" class="queue-tag">{{ $t('offers.rowResearching') }}</span>
+              <span v-else-if="queuePos(o) > 0" class="queue-tag">{{ $t('offers.rowQueued', { n: queuePos(o) }) }}</span>
+              <button v-else class="btn sm research-btn" @click.stop="enqueueResearch(o)">{{ $t('offers.rowResearch') }}</button>
             </td>
             <td class="progress text-2" :title="latestEventText(o) && `${formatDate(o.latest_event.happened_at)} ${latestEventText(o)}`">{{ latestEventText(o) || '—' }}</td>
             <td class="next text-2">{{ o.next_action || '—' }}</td>
@@ -303,7 +348,7 @@ function deadlineClass(o) {
           v-for="o in col.items" :key="o.id" :to="`/offers/${o.id}`" class="kcard"
           draggable="true" @dragstart="dragId = o.id" @dragend="dragId = overCol = null"
         >
-          <div class="company"><span v-if="o.favorite" class="heart" :title="$t('offers.favorited')">♥</span>{{ o.company }}</div>
+          <div class="company"><span v-if="INTEREST_MAP[o.interest]" class="interest-tag" :style="{ '--c': INTEREST_MAP[o.interest].color }">{{ INTEREST_MAP[o.interest].label }}</span> {{ o.company }}</div>
           <div class="kmeta">
             <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
@@ -326,6 +371,8 @@ function deadlineClass(o) {
 .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .score { font-weight: 600; }
 .dispatch-tag { font: 600 11px var(--font); padding: 0 6px; margin-right: 4px; border-radius: 4px; background: var(--danger-soft); color: var(--danger); }
+.research-btn { height: 24px; padding: 0 10px; font-size: 12px; font-weight: 500; }
+.queue-tag { font: 500 12px var(--font); color: var(--muted); }
 .filters { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .filters .search { flex: 1 1 260px; }
 .filters .select { width: auto; min-width: 130px; }
@@ -348,7 +395,7 @@ function deadlineClass(o) {
 .soon { color: var(--warn); }
 
 .status-cell { display: inline-flex; align-items: center; gap: 4px; }
-.heart { color: var(--danger); margin-right: 5px; }
+.cell-select { width: auto; height: 26px; padding: 0 6px; font-size: 12px; }
 
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
 .col {

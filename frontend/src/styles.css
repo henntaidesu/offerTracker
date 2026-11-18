@@ -76,7 +76,12 @@ h2 { font-size: 15px; }
 .btn.primary:hover { background: #4a7cf0; }
 .btn.danger { color: var(--danger); border-color: rgba(240, 93, 108, .35); background: transparent; }
 .btn.danger:hover { background: var(--danger-soft); }
-.btn.fav.on { color: var(--danger); border-color: rgba(240, 93, 108, .35); background: var(--danger-soft); }
+/* 公司性质 (想去 / 关注 / 练手): --c is the option's color */
+.interest-tag {
+  display: inline-block; padding: 0 6px; border-radius: 4px; font: 500 11px/18px var(--font); vertical-align: 1px;
+  color: color-mix(in srgb, var(--c) 75%, white); background: color-mix(in srgb, var(--c) 16%, transparent);
+}
+.select.interest-select.on { color: color-mix(in srgb, var(--c) 75%, white); border-color: color-mix(in srgb, var(--c) 45%, transparent); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .btn.ghost:hover { background: var(--surface-2); color: var(--text); }
 .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }

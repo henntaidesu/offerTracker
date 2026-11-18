@@ -102,7 +102,7 @@ def list_offers(
     status: str | None = None,
     source: str | None = None,
     q: str | None = None,
-    favorite: bool = False,
+    interest: str | None = None,
     sort: str = "received",
     db: sqlite3.Connection = Depends(get_db),
 ):
@@ -126,8 +126,9 @@ def list_offers(
     if source:
         sql += " AND o.source = ?"
         params.append(source)
-    if favorite:
-        sql += " AND o.favorite = 1"
+    if interest:
+        sql += " AND o.interest = ?"
+        params.append(interest)
     if q:
         sql += " AND (o.company LIKE ? OR o.position LIKE ? OR o.tags LIKE ? OR o.notes LIKE ? OR o.location LIKE ?)"
         params += [f"%{q}%"] * 5
@@ -166,7 +167,7 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
         raise HTTPException(422, detail={"code": "errors.company_required"})
     if "status" in changes and changes["status"] is None:
         del changes["status"]
-    for key in ("rating", "favorite"):
+    for key in ("rating", "interest"):
         if changes.get(key) is None:
             changes.pop(key, None)
     if "status" in changes and not can_move(current["status"], changes["status"]):
@@ -394,6 +395,13 @@ def research_batch_status():
 def research_batch_start(refresh: bool = False, lang: str = Depends(get_lang)):
     if not batch_research.start(refresh, lang):
         raise HTTPException(409, detail={"code": "errors.batch_research_running"})
+    return batch_research.snapshot()
+
+
+@app.post("/api/research/batch/{offer_id}", status_code=202)
+def research_batch_enqueue(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """Adds one offer to the research queue; queued offers run one after another, not in parallel."""
+    batch_research.enqueue([fetch_offer(db, offer_id)], lang)
     return batch_research.snapshot()
 
 

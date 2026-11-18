@@ -1287,51 +1287,79 @@ research_jobs = ResearchJobs()
 
 
 class BatchResearch:
-    """Background job: research every active offer's company that has no report yet."""
+    """Background research queue: offers are researched one at a time, in the order they were queued."""
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._cancel = threading.Event()
-        self._state = {"running": False, "total": 0, "done": 0, "current": "", "code": "", "params": {},
-                       "errors": [], "finished_at": None}
+        self._queue: list[tuple[dict, str]] = []  # (offer, lang) waiting their turn
+        self._state = self._fresh(running=False)
+
+    @staticmethod
+    def _fresh(running: bool = True) -> dict:
+        return {"running": running, "total": 0, "done": 0, "current": "", "current_id": None, "code": "", "params": {},
+                "errors": [], "finished_at": None}
 
     def snapshot(self) -> dict:
         with self._lock:
-            return {**self._state, "errors": list(self._state["errors"])}
+            return {**self._state, "errors": list(self._state["errors"]), "queued": [o["id"] for o, _ in self._queue]}
 
     def _update(self, **kw):
         with self._lock:
             self._state.update(kw)
 
-    def start(self, refresh: bool = False, lang: str = "zh") -> bool:
+    def enqueue(self, offers: list[dict], lang: str = "zh") -> int:
+        """Appends offers to the queue (one per company), starting the worker when idle; returns how many were added."""
         with self._lock:
-            if self._state["running"]:
-                return False
-            self._state = {"running": True, "total": 0, "done": 0, "current": "", "code": "", "params": {},
-                           "errors": [], "finished_at": None}
-        self._cancel.clear()
-        threading.Thread(target=self._run, args=(refresh, lang), daemon=True).start()
-        return True
+            idle = not self._state["running"]
+            if idle:
+                self._state, self._queue = self._fresh(), []
+            busy = {o["company"] for o, _ in self._queue} | {self._state["current"]}
+            added = 0
+            for offer in offers:
+                if offer["company"] not in busy:
+                    busy.add(offer["company"])
+                    self._queue.append((offer, lang))
+                    added += 1
+            self._state["total"] += added
+            if idle and not added:
+                self._state["running"] = False
+        if idle and added:
+            threading.Thread(target=self._run, daemon=True).start()
+        return added
 
-    def cancel(self):
-        self._cancel.set()
-
-    def _run(self, refresh: bool, lang: str):
+    def start(self, refresh: bool = False, lang: str = "zh") -> bool:
+        """Queues every active offer's company that has no report yet (all of them with refresh)."""
+        if self.snapshot()["running"]:
+            return False
         db = connect()
         try:
             marks = ",".join("?" * len(ACTIVE_STATUSES))
             rows = db.execute(f"SELECT * FROM offers WHERE status IN ({marks}) ORDER BY updated_at DESC", ACTIVE_STATUSES)
             done_companies = set() if refresh else {r[0] for r in db.execute("SELECT company FROM company_reports")}
-            targets, seen = [], set()
-            for r in rows:
-                if r["company"] not in seen and r["company"] not in done_companies:
-                    seen.add(r["company"])
-                    targets.append(dict(r))
-            self._update(total=len(targets))
-            for i, offer in enumerate(targets):
-                if self._cancel.is_set():
-                    break
-                self._update(current=offer["company"], code="", params={})
+            targets = [dict(r) for r in rows if r["company"] not in done_companies]
+        finally:
+            db.close()
+        self.enqueue(targets, lang)
+        return True
+
+    def cancel(self):
+        """Drops the waiting offers; the one being researched finishes."""
+        with self._lock:
+            self._queue.clear()
+            self._state["total"] = self._state["done"] + (1 if self._state["current"] else 0)
+
+    def _run(self):
+        db = connect()
+        try:
+            while True:
+                with self._lock:
+                    if not self._queue:
+                        # decided under the lock, so an enqueue either lands in this run or starts a new one
+                        self._state.update(running=False, current="", current_id=None, code="", params={},
+                                           finished_at=now_iso())
+                        return
+                    offer, lang = self._queue.pop(0)
+                    self._state.update(current=offer["company"], current_id=offer["id"], code="", params={})
                 try:
                     research_offer(db, offer,
                                    lambda code, done, total: self._update(code=code, params={"done": done, "total": total}),
@@ -1340,14 +1368,20 @@ class BatchResearch:
                     with self._lock:
                         self._state["errors"].append({"company": offer["company"], "code": e.code, "params": e.params})
                     if e.code == "research.no_api_key":
-                        break
-                self._update(done=i + 1)
-        except Exception as e:  # keep the job state consistent on unexpected failures
-            with self._lock:
-                self._state["errors"].append({"company": "", "code": "research.batch_interrupted", "params": {"detail": str(e)}})
+                        self.cancel()
+                except Exception as e:  # one failed company must not stop the queue
+                    with self._lock:
+                        self._state["errors"].append({"company": offer["company"], "code": "research.failed",
+                                                      "params": {"detail": str(e)}})
+                with self._lock:
+                    self._state["done"] += 1
         finally:
             db.close()
-            self._update(running=False, current="", code="", params={}, finished_at=now_iso())
+            with self._lock:
+                if self._state["running"]:  # only left running when the loop itself blew up
+                    self._queue.clear()
+                    self._state.update(running=False, current="", current_id=None, code="", params={},
+                                       finished_at=now_iso())
 
 
 batch_research = BatchResearch()

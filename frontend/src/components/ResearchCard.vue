@@ -191,39 +191,47 @@ const pct = (r) => `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)}%`
 const moneyCards = computed(() => {
   const p = report.value?.pay
   const a = report.value?.salary_analysis
-  if (!p || (p.monthly_total == null && p.base_salary == null)) return []
+  if (!p) return [] // report from before the pay cards existed
+  // the starting pay may not be public anywhere: the cards still show bonus / housing, salary ones read 未知
+  const known = p.monthly_total != null || p.base_salary != null
+  const unknown = t('researchCard.unknown')
   const bonusTimes = p.bonus_times ? t('researchCard.money.bonusTimes', { n: p.bonus_times }) : ''
   const cards = [
     {
       label: t('researchCard.money.total'),
-      value: man(p.monthly_total),
+      value: known ? man(p.monthly_total) : unknown,
       sub: p.fixed_overtime_pay
         ? t('researchCard.money.overtime', {
           amount: man(p.fixed_overtime_pay),
           hours: p.fixed_overtime_hours ? t('researchCard.money.overtimeHours', { h: p.fixed_overtime_hours }) : '',
         })
-        : t('researchCard.money.noOvertime'),
+        : p.fixed_overtime_hours ? t('researchCard.money.overtimeHoursOnly', { h: p.fixed_overtime_hours })
+          : known ? t('researchCard.money.noOvertime') : t('researchCard.money.salaryUnknown'),
+      tone: known ? '' : 'muted',
     },
     {
       label: t('researchCard.money.regular'),
-      value: man(a?.regular ?? p.base_salary),
+      value: known ? man(a?.regular ?? p.base_salary) : unknown,
       sub: a ? t('researchCard.money.regularSub', { label: backendText(a.benchmark_code), amount: man(a.benchmark), ratio: pct(a.regular_ratio) }) : '',
-      tone: a ? (a.regular_ratio >= 1 ? 'up' : 'down') : '',
+      tone: a ? (a.regular_ratio >= 1 ? 'up' : 'down') : known ? '' : 'muted',
     },
     {
       label: t('researchCard.money.bonus'),
       value: a
         ? t('researchCard.money.bonusMonths', { n: a.bonus_months_used })
-        : p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : t('researchCard.unknown'),
+        : p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : unknown,
       sub: a?.bonus_assumed
         ? t('researchCard.money.bonusAssumed', { times: bonusTimes })
-        : t('researchCard.money.bonusEstimate', { times: bonusTimes, amount: man(p.base_salary * (p.bonus_months ?? 0)) }),
-      tone: a?.bonus_assumed ? 'muted' : '',
+        : p.base_salary != null
+          ? t('researchCard.money.bonusEstimate', { times: bonusTimes, amount: man(p.base_salary * (p.bonus_months ?? 0)) })
+          : p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }) : '',
+      tone: a?.bonus_assumed || (!a && p.bonus_months == null) ? 'muted' : '',
     },
     {
       label: t('researchCard.money.annual'),
-      value: man(a?.estimated_annual),
+      value: a ? man(a.estimated_annual) : unknown,
       sub: t('researchCard.money.annualSub'),
+      tone: a ? '' : 'muted',
     },
     {
       label: t('researchCard.money.housing'),

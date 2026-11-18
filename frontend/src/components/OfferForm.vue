@@ -5,7 +5,7 @@ import Modal from './Modal.vue'
 import Stars from './Stars.vue'
 import { api } from '../api'
 import { toast } from '../toast'
-import { SOURCES, WORK_STYLES, localNow, workStyleLabel } from '../constants'
+import { INTERESTS, SOURCES, WORK_STYLES, localNow, workStyleLabel } from '../constants'
 
 const props = defineProps({ offer: { type: Object, default: null } })
 const emit = defineEmits(['close', 'saved'])
@@ -15,12 +15,11 @@ const DEFAULTS = {
   company: '', position: '', source: 'TechOffer', source_url: '',
   salary_min: '', salary_max: '', location: '', work_style: '', contact: '',
   received_at: localNow().slice(0, 10), deadline: '',
-  next_action: '', next_action_at: '', rating: 0, favorite: false, tags: '', notes: '',
+  next_action: '', next_action_at: '', rating: 0, interest: '', tags: '', notes: '',
 }
 const form = reactive(
   Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, props.offer ? props.offer[k] ?? '' : DEFAULTS[k]])),
 )
-form.favorite = !!form.favorite
 const saving = ref(false)
 
 function payload() {
@@ -61,11 +60,12 @@ async function submit() {
         <input v-model="form.source" class="input" list="source-list" />
         <datalist id="source-list"><option v-for="s in SOURCES" :key="s" :value="s" /></datalist>
       </label>
-      <div class="field"><span>{{ $t('offerForm.label.favorite') }}</span>
-        <button type="button" class="btn fav" :class="{ on: form.favorite }" @click="form.favorite = !form.favorite">
-          {{ form.favorite ? $t('offerForm.favorited') : $t('offerForm.favoriteBtn') }}
-        </button>
-      </div>
+      <label class="field"><span>{{ $t('offerForm.label.interest') }}</span>
+        <select v-model="form.interest" class="select">
+          <option value="">{{ $t('offerForm.undecided') }}</option>
+          <option v-for="s in INTERESTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+        </select>
+      </label>
       <label class="field span2"><span>{{ $t('offerForm.label.sourceUrl') }}</span>
         <input v-model="form.source_url" class="input" placeholder="https://" />
       </label>

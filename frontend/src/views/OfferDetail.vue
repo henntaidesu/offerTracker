@@ -14,7 +14,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
-  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
+  ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
   SOURCES, WORK_STYLES, daysUntil, scheduleTime, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
 } from '../constants'
 
@@ -193,10 +193,10 @@ async function finishNext() {
   if (await patch({ next_action: '', next_action_at: null, next_action_note: '', next_action_type: '' })) toast(t('offerDetail.nextDoneToast'))
 }
 
-async function toggleFavorite() {
+async function setInterest(interest) {
   try {
-    offer.value = await api.updateOffer(offer.value.id, { favorite: !offer.value.favorite })
-    toast(offer.value.favorite ? t('offerDetail.followed') : t('offerDetail.unfollowed'))
+    offer.value = await api.updateOffer(offer.value.id, { interest })
+    toast(t('offerDetail.interestSaved'))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -252,9 +252,13 @@ async function removeEvent(e) {
         </p>
       </div>
       <div class="actions">
-        <button class="btn fav" :class="{ on: offer.favorite }" @click="toggleFavorite">
-          {{ offer.favorite ? $t('offerDetail.favorited') : $t('offerDetail.favorite') }}
-        </button>
+        <select
+          class="select interest-select" :class="{ on: offer.interest }" :style="{ '--c': INTEREST_MAP[offer.interest]?.color }"
+          :value="offer.interest" @change="setInterest($event.target.value)"
+        >
+          <option value="">{{ $t('offerDetail.interestUnset') }}</option>
+          <option v-for="s in INTERESTS" :key="s.key" :value="s.key">{{ s.label }}</option>
+        </select>
         <template v-if="open">
           <button class="btn" @click="setStatus('declined')">{{ $t('offerDetail.decline') }}</button>
           <button class="btn" @click="setStatus('closed')">{{ $t('offerDetail.end') }}</button>

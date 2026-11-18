@@ -92,6 +92,7 @@ export const api = {
   researchRun: (runId) => request('GET', `/research/runs/${runId}`),
   batchResearchStatus: () => request('GET', '/research/batch'),
   startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
+  enqueueResearch: (id) => request('POST', `/research/batch/${id}`),
   cancelBatchResearch: () => request('DELETE', '/research/batch'),
   getSettings: () => request('GET', '/settings'),
   runBenchmarkResearch: () => request('POST', '/research/benchmark'),
