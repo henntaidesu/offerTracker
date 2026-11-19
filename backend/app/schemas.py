@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Status = Literal["reviewing", "interviewing", "offered", "accepted", "declined", "closed"]
 EventType = Literal["message", "casual", "interview", "test", "offer", "note", "next", "status"]
@@ -153,6 +153,34 @@ class EsCardOrder(BaseModel):
 
 class EsAnswerIn(BaseModel):
     text: str = Field("", max_length=20000)
+
+
+class ImageGroupIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ImagePatch(BaseModel):
+    group_id: int | None = None  # null = 未分组
+
+
+class QuestionIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    category: str = Field("", max_length=50)
+    question: str = Field(min_length=1, max_length=1000)
+    note: str = Field("", max_length=5000)
+    offer_id: int | None = None  # None = for any company
+    starred: bool = False
+
+
+class QuestionPatch(BaseModel):
+    """Partial update; only fields that are sent get written (offer_id sent as null = for any company)."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    category: str | None = Field(None, max_length=50)
+    question: str | None = Field(None, min_length=1, max_length=1000)
+    note: str | None = Field(None, max_length=5000)
+    offer_id: int | None = None
+    starred: bool | None = None
 
 
 class EventIn(BaseModel):

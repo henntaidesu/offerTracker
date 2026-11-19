@@ -29,11 +29,13 @@ function errorMessage(res, data) {
 
 async function request(method, url, body, { keepalive = false } = {}) {
   const headers = { 'Accept-Language': currentLocale() }
-  if (body) headers['Content-Type'] = 'application/json'
+  // a File / Blob is sent as is (image upload), anything else as JSON
+  const raw = body instanceof Blob
+  if (body) headers['Content-Type'] = raw ? body.type : 'application/json'
   const res = await fetch('/api' + url, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? (raw ? body : JSON.stringify(body)) : undefined,
     keepalive, // lets the last auto-save finish while the tab is closing
   })
   if (!res.ok) {
@@ -62,6 +64,14 @@ export const api = {
   deleteOffer: (id) => request('DELETE', `/offers/${id}`),
   addEvent: (id, data) => request('POST', `/offers/${id}/events`, data),
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
+  uploadImage: (offerId, file, groupId) =>
+    request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
+  moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),
+  deleteImage: (id) => request('DELETE', `/images/${id}`),
+  imageUrl: (id) => `/api/images/${id}`,
+  createImageGroup: (offerId, name) => request('POST', `/offers/${offerId}/image-groups`, { name }),
+  renameImageGroup: (id, name) => request('PATCH', `/image-groups/${id}`, { name }),
+  deleteImageGroup: (id) => request('DELETE', `/image-groups/${id}`),
   stats: () => request('GET', '/stats'),
   listSchedules: (start, end) => request('GET', '/schedules' + query({ start, end })),
   upcomingSchedules: (days) => request('GET', '/schedules/upcoming' + query({ days })),
@@ -94,6 +104,11 @@ export const api = {
   startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
   enqueueResearch: (id) => request('POST', `/research/batch/${id}`),
   cancelBatchResearch: () => request('DELETE', '/research/batch'),
+  listQuestions: () => request('GET', '/questions'),
+  createQuestion: (data) => request('POST', '/questions', data),
+  updateQuestion: (id, data) => request('PATCH', `/questions/${id}`, data),
+  deleteQuestion: (id) => request('DELETE', `/questions/${id}`),
+  addSuggestedQuestions: () => request('POST', '/questions/suggested'),
   getSettings: () => request('GET', '/settings'),
   runBenchmarkResearch: () => request('POST', '/research/benchmark'),
   benchmarkResearchStatus: (known = []) => request('GET', '/research/benchmark/status' + query({ known: known.join(',') })),

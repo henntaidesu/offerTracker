@@ -1,23 +1,27 @@
 import json
 import sqlite3
 import sys
+import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .database import add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso, save_settings
+from .database import (IMAGES_DIR, add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso,
+                       save_settings)
 from .i18n import get_lang
 from .research import (ResearchError, batch_research, benchmark, benchmark_offer, key_status, list_models, list_runs,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
-from .schemas import ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, OfferIn, OfferPatch, SettingsPatch
+from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, OfferIn, OfferPatch,
+                      SettingsPatch)
 from .entry_sheets import ensure_all_standard
 from .entry_sheets import router as entry_sheets_router
+from .questions import router as questions_router
 from .schedules import offer_schedules
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
@@ -25,6 +29,8 @@ from .sync import JOBS, login_status, save_login
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
                "mypage_url", "mypage_account", "mypage_password"}
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
+IMAGE_MAX_BYTES = 20 * 1024 * 1024
 SORTS = {
     "updated": "o.updated_at DESC",
     "received": "o.received_at IS NULL, o.received_at DESC, o.id DESC",
@@ -46,6 +52,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
 app.include_router(schedules_router)
+app.include_router(questions_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],
@@ -90,6 +97,15 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             "SELECT v.id, v.name, v.status, v.deadline, s.id AS sheet_id, s.title AS sheet_title "
             "FROM es_versions v JOIN entry_sheets s ON s.id = v.sheet_id WHERE v.offer_id = ? ORDER BY v.id",
             (offer_id,),
+        )
+    ]
+    offer["image_groups"] = [
+        dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
+    ]
+    offer["images"] = [
+        dict(r)
+        for r in db.execute(
+            "SELECT id, group_id, name, mime, size, created_at FROM offer_images WHERE offer_id = ? ORDER BY id", (offer_id,)
         )
     ]
     return offer
@@ -207,8 +223,11 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
 @app.delete("/api/offers/{offer_id}", status_code=204)
 def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     fetch_offer(db, offer_id)
+    files = [r["filename"] for r in db.execute("SELECT filename FROM offer_images WHERE offer_id = ?", (offer_id,))]
     db.execute("DELETE FROM offers WHERE id = ?", (offer_id,))
     db.commit()
+    for name in files:  # the rows went with the offer (cascade); the files have to be removed by hand
+        (IMAGES_DIR / name).unlink(missing_ok=True)
     return Response(status_code=204)
 
 
@@ -229,6 +248,107 @@ def delete_event(event_id: int, db: sqlite3.Connection = Depends(get_db)):
     if db.execute("DELETE FROM events WHERE id = ?", (event_id,)).rowcount == 0:
         raise HTTPException(404, detail={"code": "errors.event_not_found"})
     db.commit()
+    return Response(status_code=204)
+
+
+# ---------- images ----------
+
+def fetch_image(db: sqlite3.Connection, image_id: int) -> dict:
+    row = db.execute("SELECT * FROM offer_images WHERE id = ?", (image_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.image_not_found"})
+    return dict(row)
+
+
+def fetch_image_group(db: sqlite3.Connection, group_id: int) -> dict:
+    row = db.execute("SELECT * FROM offer_image_groups WHERE id = ?", (group_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.image_group_not_found"})
+    return dict(row)
+
+
+def check_image_group(db: sqlite3.Connection, offer_id: int, group_id: int | None) -> None:
+    """group_id must be None (未分组) or a group of this offer."""
+    if group_id is not None and fetch_image_group(db, group_id)["offer_id"] != offer_id:
+        raise HTTPException(404, detail={"code": "errors.image_group_not_found"})
+
+
+@app.post("/api/offers/{offer_id}/image-groups", status_code=201)
+def create_image_group(offer_id: int, payload: ImageGroupIn, db: sqlite3.Connection = Depends(get_db)):
+    fetch_offer(db, offer_id)
+    db.execute("INSERT INTO offer_image_groups (offer_id, name, created_at) VALUES (?, ?, ?)", (offer_id, payload.name, now_iso()))
+    db.commit()
+    return offer_detail(db, offer_id)
+
+
+@app.patch("/api/image-groups/{group_id}")
+def rename_image_group(group_id: int, payload: ImageGroupIn, db: sqlite3.Connection = Depends(get_db)):
+    group = fetch_image_group(db, group_id)
+    db.execute("UPDATE offer_image_groups SET name = ? WHERE id = ?", (payload.name, group_id))
+    db.commit()
+    return offer_detail(db, group["offer_id"])
+
+
+@app.delete("/api/image-groups/{group_id}")
+def delete_image_group(group_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """The group's images are kept and become 未分组."""
+    group = fetch_image_group(db, group_id)
+    db.execute("UPDATE offer_images SET group_id = NULL WHERE group_id = ?", (group_id,))
+    db.execute("DELETE FROM offer_image_groups WHERE id = ?", (group_id,))
+    db.commit()
+    return offer_detail(db, group["offer_id"])
+
+
+@app.post("/api/offers/{offer_id}/images", status_code=201)
+async def upload_image(offer_id: int, request: Request, name: str = "", group_id: int | None = None,
+                       db: sqlite3.Connection = Depends(get_db)):
+    """The body is the raw image file (Content-Type = its type), so no multipart parser is needed."""
+    fetch_offer(db, offer_id)
+    check_image_group(db, offer_id, group_id)
+    mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if mime not in IMAGE_TYPES:
+        raise HTTPException(415, detail={"code": "errors.image_type"})
+    data = await request.body()
+    if not data:
+        raise HTTPException(422, detail={"code": "errors.image_empty"})
+    if len(data) > IMAGE_MAX_BYTES:
+        raise HTTPException(413, detail={"code": "errors.image_too_large", "params": {"mb": IMAGE_MAX_BYTES // 1024 // 1024}})
+    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+    filename = uuid.uuid4().hex + IMAGE_TYPES[mime]
+    (IMAGES_DIR / filename).write_bytes(data)
+    db.execute(
+        "INSERT INTO offer_images (offer_id, group_id, filename, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (offer_id, group_id, filename, name[:255], mime, len(data), now_iso()),
+    )
+    db.commit()
+    return offer_detail(db, offer_id)
+
+
+@app.get("/api/images/{image_id}")
+def get_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
+    image = fetch_image(db, image_id)
+    file = IMAGES_DIR / image["filename"]
+    if not file.is_file():
+        raise HTTPException(404, detail={"code": "errors.image_not_found"})
+    return FileResponse(file, media_type=image["mime"], headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@app.patch("/api/images/{image_id}")
+def move_image(image_id: int, payload: ImagePatch, db: sqlite3.Connection = Depends(get_db)):
+    """Moves the image to another group (null = 未分组)."""
+    image = fetch_image(db, image_id)
+    check_image_group(db, image["offer_id"], payload.group_id)
+    db.execute("UPDATE offer_images SET group_id = ? WHERE id = ?", (payload.group_id, image_id))
+    db.commit()
+    return offer_detail(db, image["offer_id"])
+
+
+@app.delete("/api/images/{image_id}", status_code=204)
+def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
+    image = fetch_image(db, image_id)
+    db.execute("DELETE FROM offer_images WHERE id = ?", (image_id,))
+    db.commit()
+    (IMAGES_DIR / image["filename"]).unlink(missing_ok=True)
     return Response(status_code=204)
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 # 打包成 exe 后数据放在 exe 同级的 data 目录；别用 __file__，那是每次启动现解压的临时目录
 DATA_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent) / "data"
 DB_PATH = Path(os.environ.get("OFFER_DB", DATA_DIR / "offers.db"))
+IMAGES_DIR = DB_PATH.parent / "images"  # uploaded offer images; the DB only keeps their file names
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS offers (
@@ -188,6 +189,39 @@ CREATE TABLE IF NOT EXISTS schedules (
     updated_at     TEXT    NOT NULL
 );
 
+-- named groups the images of an offer are sorted into (面试资料, 宣讲会, …)
+CREATE TABLE IF NOT EXISTS offer_image_groups (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL,
+    created_at TEXT    NOT NULL
+);
+
+-- images uploaded on the offer detail page; the file itself is IMAGES_DIR / filename
+CREATE TABLE IF NOT EXISTS offer_images (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    group_id   INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL,  -- NULL = 未分组
+    filename   TEXT    NOT NULL,
+    name       TEXT    NOT NULL DEFAULT '',  -- original file name, as uploaded
+    mime       TEXT    NOT NULL,
+    size       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL
+);
+
+-- 逆質問: questions to ask a company in a 面談 / interview; offer_id NULL = for any company
+CREATE TABLE IF NOT EXISTS interview_questions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER REFERENCES offers(id) ON DELETE CASCADE,
+    category   TEXT    NOT NULL DEFAULT '',
+    question   TEXT    NOT NULL,
+    note       TEXT    NOT NULL DEFAULT '',  -- why ask it / what to listen for / their answer
+    starred    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_offer_images ON offer_images(offer_id, id);
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_schedules_start ON schedules(start_at);
 CREATE INDEX IF NOT EXISTS idx_schedules_offer ON schedules(offer_id, start_at);
@@ -364,6 +398,8 @@ def init_db() -> None:
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+        if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
+            conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中
         conn.execute("UPDATE offers SET status = 'reviewing' WHERE status = 'new'")
         # ES提出 was merged into 选考中

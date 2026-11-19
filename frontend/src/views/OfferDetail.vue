@@ -6,6 +6,7 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import ComboInput from '../components/ComboInput.vue'
+import ImagesCard from '../components/ImagesCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
@@ -57,6 +58,7 @@ const tabs = computed(() => [
   { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
   { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
+  { key: 'images', label: t('offerDetail.tabs.images'), count: offer.value.images?.length ?? 0 },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0 },
 ])
 // the tab counts schedules still ahead, so a finished one stops drawing attention
@@ -310,6 +312,8 @@ async function removeEvent(e) {
         </div>
       </form>
     </div>
+
+    <ImagesCard v-else-if="tab === 'images'" v-model:offer="offer" />
 
     <template v-else-if="tab === 'messages'">
       <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />

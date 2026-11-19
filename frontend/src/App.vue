@@ -67,6 +67,9 @@ function onCreated(offer) {
         <RouterLink to="/entry-sheets" class="nav" active-class="on" :title="collapsed ? $t('nav.entrySheets') : null">
           <span class="ico">✎</span><span class="label">{{ $t('nav.entrySheets') }}</span>
         </RouterLink>
+        <RouterLink to="/questions" class="nav" active-class="on" :title="collapsed ? $t('nav.questions') : null">
+          <span class="ico">？</span><span class="label">{{ $t('nav.questions') }}</span>
+        </RouterLink>
         <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
           <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
         </RouterLink>
