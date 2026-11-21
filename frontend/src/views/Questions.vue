@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
+import Modal from '../components/Modal.vue'
 import QuestionForm from '../components/QuestionForm.vue'
 
 const route = useRoute()
@@ -121,6 +122,54 @@ async function copy(x) {
   }
 }
 
+// ✦ 根据背调生成: DeepSeek writes candidates for the picked company; the ticked ones are added as its own questions
+const generating = ref(false)
+const candidates = ref(null) // null = dialog closed
+const picked = ref(new Set()) // indexes into candidates
+const adding = ref(false)
+
+async function generate() {
+  const offerId = scopeOffer.value
+  generating.value = true
+  try {
+    const { questions: list } = await api.generateQuestions(offerId)
+    if (scopeOffer.value !== offerId) return // the company was switched while waiting
+    if (!list.length) {
+      candidates.value = null
+      return toast(t('questions.generatedNone'))
+    }
+    candidates.value = list
+    picked.value = new Set(list.keys())
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    generating.value = false
+  }
+}
+
+function togglePick(i) {
+  const next = new Set(picked.value)
+  next.has(i) ? next.delete(i) : next.add(i)
+  picked.value = next
+}
+
+async function addPicked() {
+  adding.value = true
+  let n = 0
+  try {
+    for (const i of [...picked.value].sort((a, b) => a - b)) {
+      questions.value.push(await api.createQuestion({ ...candidates.value[i], offer_id: scopeOffer.value }))
+      n++
+    }
+    candidates.value = null
+    toast(t('questions.added', { n }))
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    adding.value = false
+  }
+}
+
 const suggesting = ref(false)
 async function addSuggested() {
   suggesting.value = true
@@ -164,10 +213,39 @@ async function addSuggested() {
       </div>
       <span class="muted small count">{{ $t('questions.count', { n: visible.length }) }}</span>
     </div>
-    <p v-if="scopeCompany" class="scope-hint muted small">
-      {{ $t('questions.scopeHint', { company: scopeCompany }) }} ·
-      <RouterLink :to="`/offers/${scopeOffer}`" class="link">{{ scopeCompany }} ↗</RouterLink>
-    </p>
+    <div v-if="scopeCompany" class="scope-bar">
+      <span class="muted small">{{ $t('questions.scopeHint', { company: scopeCompany }) }}</span>
+      <RouterLink :to="`/offers/${scopeOffer}`" class="link small">{{ $t('questions.openCompany') }} ↗</RouterLink>
+      <button class="btn sm gen" :disabled="generating" @click="generate">
+        {{ generating ? $t('questions.generating') : $t('questions.generate') }}
+      </button>
+    </div>
+
+    <Modal
+      v-if="candidates" :title="$t('questions.generatedTitle', { company: scopeCompany })" width="760px"
+      @close="adding || (candidates = null)"
+    >
+      <p class="muted small gen-hint">{{ $t('questions.generatedHint') }}</p>
+      <ul class="cands">
+        <li v-for="(c, i) in candidates" :key="i" :class="{ off: !picked.has(i) }">
+          <label>
+            <input type="checkbox" :checked="picked.has(i)" @change="togglePick(i)" />
+            <div>
+              <div class="q-text"><span v-if="c.category" class="tag">{{ c.category }}</span> {{ c.question }}</div>
+              <div v-if="c.note" class="q-note">{{ c.note }}</div>
+            </div>
+          </label>
+        </li>
+      </ul>
+      <template #footer>
+        <button class="btn" :disabled="generating || adding" @click="generate">
+          {{ generating ? $t('questions.generating') : $t('questions.regenerate') }}
+        </button>
+        <button class="btn primary" :disabled="!picked.size || adding || generating" @click="addPicked">
+          {{ $t('questions.addSelected', { n: picked.size }) }}
+        </button>
+      </template>
+    </Modal>
 
     <div v-if="editing === 'new'" class="card new-card">
       <div class="card-body">
@@ -226,7 +304,15 @@ async function addSuggested() {
 .search { width: 260px; }
 .count { margin-left: auto; }
 .small { font-size: 12px; }
-.scope-hint { margin: 0 0 10px; }
+.scope-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.gen { margin-left: auto; }
+.gen-hint { margin: 0 0 12px; }
+.cands { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cands label { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
+.cands label:hover { border-color: var(--border-strong); }
+.cands input { margin-top: 4px; }
+.cands .off { opacity: .5; }
+.cands .tag { margin-right: 4px; }
 .link { color: var(--accent); }
 .link:hover { text-decoration: underline; }
 .new-card { margin-bottom: 14px; border-color: var(--accent); }

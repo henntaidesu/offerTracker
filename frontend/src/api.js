@@ -109,6 +109,7 @@ export const api = {
   updateQuestion: (id, data) => request('PATCH', `/questions/${id}`, data),
   deleteQuestion: (id) => request('DELETE', `/questions/${id}`),
   addSuggestedQuestions: () => request('POST', '/questions/suggested'),
+  generateQuestions: (offerId) => request('POST', `/offers/${offerId}/questions/generate`),
   getSettings: () => request('GET', '/settings'),
   runBenchmarkResearch: () => request('POST', '/research/benchmark'),
   benchmarkResearchStatus: (known = []) => request('GET', '/research/benchmark/status' + query({ known: known.join(',') })),

@@ -254,6 +254,9 @@ async function removeEvent(e) {
         </p>
       </div>
       <div class="actions">
+        <RouterLink :to="`/questions?offer=${offer.id}`" class="btn">
+          {{ $t('offerDetail.prepareQuestions') }}<span v-if="offer.question_count" class="num q-cnt">{{ offer.question_count }}</span>
+        </RouterLink>
         <select
           class="select interest-select" :class="{ on: offer.interest }" :style="{ '--c': INTEREST_MAP[offer.interest]?.color }"
           :value="offer.interest" @change="setInterest($event.target.value)"
@@ -519,6 +522,7 @@ async function removeEvent(e) {
 .co-link { color: inherit; }
 .co-link:hover { color: var(--accent); text-decoration: underline; }
 .actions { display: flex; gap: 8px; }
+.q-cnt { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); }
 
 .stepper { display: flex; align-items: center; gap: 10px; padding: 6px; margin-bottom: 14px; flex-wrap: wrap; }
 .steps { flex: 1; display: flex; gap: 4px; overflow-x: auto; }

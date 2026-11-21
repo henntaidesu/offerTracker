@@ -5,6 +5,7 @@ export default {
     openSource: '打开原 Offer',
     mypage: { title: '会社マイページ', url: '网址', account: '账号', password: '密码' },
     noPosition: '未填写职位',
+    prepareQuestions: '准备提问',
     tabs: {
       overview: '概览',
       research: '公司背调',
@@ -91,6 +92,7 @@ export default {
     openSource: 'Open original offer',
     mypage: { title: 'Company My Page', url: 'URL', account: 'Account', password: 'Password' },
     noPosition: 'No position set',
+    prepareQuestions: 'Prepare questions',
     tabs: {
       overview: 'Overview',
       research: 'Company research',
@@ -177,6 +179,7 @@ export default {
     openSource: '元のオファーを開く',
     mypage: { title: '会社マイページ', url: 'URL', account: 'ID', password: 'パスワード' },
     noPosition: '職種未入力',
+    prepareQuestions: '逆質問を準備',
     tabs: {
       overview: '概要',
       research: '企業調査',

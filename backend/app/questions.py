@@ -1,10 +1,13 @@
 """逆質問: questions to ask a company in a 面談 / interview. offer_id NULL = a question for any company."""
+import json
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .database import get_db, now_iso
 from .i18n import get_lang
+from .research import ResearchError, _chat, load_report, model_name
 from .schemas import QuestionIn, QuestionPatch
 
 router = APIRouter(prefix="/api")
@@ -170,6 +173,55 @@ SUGGESTIONS = [
 ]
 
 
+GENERATE_COUNT = 8
+NOTE_LANG = {"zh": "用简体中文写", "en": "write in English", "ja": "日本語で書く"}
+# the parts of a research report that tell what is worth asking this company
+REPORT_KEYS = ("official_name", "summary", "business", "financials", "reputation", "dispatch", "employment",
+               "positives", "risks", "verify_at", "questions_to_ask")
+CITATION = re.compile(r"\s*\[\d+\]")
+
+GENERATE_PROMPT = """你在帮一名在日本求职的求职者，准备面谈或面试时向公司「{company}」提出的问题（逆質問）。
+下面是这家公司的背调结果和求职者已经准备好的问题。请生成 {count} 个这家公司专属的问题：
+- 问题要针对这家公司的具体情况：背调里的风险点、没有公开或未知的信息、业务和技术方向、工作形态（派遣 / SES / 自社开发等）、待遇里不清楚的地方。不要问官网或招聘资料上一查就知道的事。
+- 问题用自然、礼貌的日语（です・ます体），可以直接在面谈里说出口；提到具体事实时自然带入，例如「〇〇事業に力を入れていると拝見しましたが…」。不要写来源编号。
+- 不要和「已有的问题」重复，也不要只是换个说法。
+- 薪资、加班、离职率等敏感话题措辞要委婉，并在备注里提醒适合在哪个阶段问。
+- 每个问题配一条备注（{note_lang}）：为什么问（对应背调里的哪一点）、想确认什么、听回答时注意什么。一两句话。
+- category 从这些分类里选最合适的一个：{categories}；都不合适时可以写一个新的简短分类名（{note_lang}）。
+只输出一个 JSON 对象：{{"questions": [{{"category": "分类", "question": "日语问题", "note": "备注"}}]}}"""
+
+
+def generate_for_offer(offer: dict, report: dict, existing: list[str], lang: str) -> list[dict]:
+    """DeepSeek writes questions for this company from its research report; returns candidates, nothing is saved."""
+    facts = {k: report[k] for k in REPORT_KEYS if report.get(k)}
+    facts_text = CITATION.sub("", json.dumps(facts, ensure_ascii=False, indent=1))
+    system = GENERATE_PROMPT.format(
+        company=offer["company"], count=GENERATE_COUNT, note_lang=NOTE_LANG[lang],
+        categories="、".join(c[lang] for c in CATEGORIES.values()),
+    )
+    user = "\n\n".join(filter(None, [
+        f"公司：{offer['company']}" + (f"\n职位：{offer['position']}" if offer.get("position") else ""),
+        f"背调结果：\n{facts_text}",
+        "已有的问题：\n" + "\n".join(f"- {q}" for q in existing) if existing else "",
+    ]))
+    out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.7)
+    have = set(existing)
+    questions = []
+    for item in out.get("questions") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("question"), str):
+            continue
+        question = item["question"].strip()[:1000]
+        if not question or question in have:
+            continue
+        have.add(question)
+        questions.append({
+            "category": str(item.get("category") or "").strip()[:50],
+            "question": question,
+            "note": str(item.get("note") or "").strip()[:5000],
+        })
+    return questions
+
+
 def question_dict(row) -> dict:
     out = dict(row)
     out["starred"] = bool(out["starred"])
@@ -179,7 +231,7 @@ def question_dict(row) -> dict:
 def get_question(db: sqlite3.Connection, question_id: int) -> dict:
     row = db.execute(f"{QUESTION_SELECT} WHERE q.id = ?", (question_id,)).fetchone()
     if row is None:
-        raise HTTPException(404, detail={"code": "errors.question_not_found"})
+        raise HTTPException(404, detail={"code": "errors.interview_question_not_found"})
     return question_dict(row)
 
 
@@ -228,6 +280,26 @@ def add_suggested(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(
     return {"added": added, "questions": all_questions(db)}
 
 
+@router.post("/offers/{offer_id}/questions/generate")
+def generate_questions(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """Candidate questions for this company written from its 公司背调 report (one DeepSeek call, up to a few minutes
+    with a thinking model). Nothing is saved: the page lets the user pick which ones to add."""
+    row = db.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
+    offer = dict(row)
+    report = load_report(db, offer["company"])
+    if report is None:
+        raise HTTPException(400, detail={"code": "errors.no_research_report"})
+    existing = [r["question"] for r in db.execute(
+        "SELECT question FROM interview_questions WHERE offer_id IS NULL OR offer_id = ? ORDER BY id", (offer_id,)
+    )]
+    try:
+        return {"questions": generate_for_offer(offer, report, existing, lang)}
+    except ResearchError as e:
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+
+
 @router.patch("/questions/{question_id}")
 def update_question(question_id: int, payload: QuestionPatch, db: sqlite3.Connection = Depends(get_db)):
     current = get_question(db, question_id)
@@ -253,6 +325,6 @@ def update_question(question_id: int, payload: QuestionPatch, db: sqlite3.Connec
 @router.delete("/questions/{question_id}", status_code=204)
 def delete_question(question_id: int, db: sqlite3.Connection = Depends(get_db)):
     if db.execute("DELETE FROM interview_questions WHERE id = ?", (question_id,)).rowcount == 0:
-        raise HTTPException(404, detail={"code": "errors.question_not_found"})
+        raise HTTPException(404, detail={"code": "errors.interview_question_not_found"})
     db.commit()
     return Response(status_code=204)

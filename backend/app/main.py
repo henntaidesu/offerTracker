@@ -99,6 +99,8 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             (offer_id,),
         )
     ]
+    # 逆質問 written for this company only (the 准备提问 button shows the count)
+    offer["question_count"] = db.execute("SELECT COUNT(*) FROM interview_questions WHERE offer_id = ?", (offer_id,)).fetchone()[0]
     offer["image_groups"] = [
         dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
     ]
