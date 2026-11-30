@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import DatePicker from './DatePicker.vue'
 import Modal from './Modal.vue'
 import { api } from '../api'
 import { toast } from '../toast'
@@ -156,13 +157,13 @@ async function close() {
       <div class="field span2">
         <span>{{ $t('schedule.label.start') }}<em>*</em><i v-if="allDay" class="tag">{{ $t('schedule.allDay') }}</i></span>
         <div class="pair">
-          <input v-model="form.start_date" type="date" class="input" />
+          <DatePicker v-model="form.start_date" class="date" :clearable="false" />
           <input v-model="form.start_time" type="time" class="input" :title="$t('schedule.allDayHint')" />
         </div>
       </div>
       <div class="field span2"><span>{{ $t('schedule.label.end') }}</span>
         <div class="pair">
-          <input v-model="form.end_date" type="date" class="input" :min="form.start_date" />
+          <DatePicker v-model="form.end_date" class="date" :min="form.start_date" />
           <input v-if="!allDay" v-model="form.end_time" type="time" class="input" />
         </div>
       </div>
@@ -207,7 +208,7 @@ async function close() {
 }
 .pair { display: flex; gap: 8px; }
 .pair .input { min-width: 0; flex: 1 1 0; }
-.pair .input[type='date'] { flex-grow: 1.4; }
+.pair .date { flex: 1.4 1 0; min-width: 0; }
 .tag { margin-left: 8px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-style: normal; font-size: 11px; }
 .status { min-height: 18px; margin-top: -4px; font-size: 12px; color: var(--muted); text-align: right; }
 .status.err { color: var(--danger); }

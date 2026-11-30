@@ -42,6 +42,7 @@ onMounted(async () => {
     return
   }
   benchmarkInput.value = settings.value.benchmark_company
+  gmailHelpOpen.value = !gmailReady.value
   loadModels()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
 })
@@ -119,7 +120,9 @@ const keyPlaceholder = computed(() => {
 
 // site logins used by sync to fill the login form; the password is never sent back, only whether one is stored
 const LOGIN_SITES = [{ key: 'offerbox', label: 'OfferBox' }, { key: 'techoffer', label: 'TechOffer' }]
-const loginInputs = ref({ offerbox: { email: null, password: '' }, techoffer: { email: null, password: '' } })
+const loginInputs = ref({
+  offerbox: { email: null, password: '' }, techoffer: { email: null, password: '' }, gmail: { email: null, password: '' },
+})
 
 function loginEmail(site) {
   return loginInputs.value[site].email ?? settings.value.logins?.[site]?.email ?? ''
@@ -140,6 +143,40 @@ async function saveLogin(site, clear = false) {
 async function saveKey(key) {
   if (await save({ deepseek_api_key: key })) keyInput.value = ''
 }
+
+// Gmail: the login above is saved with the same saveLogin; this is a test of what is saved
+const GMAIL_LINKS = [
+  { url: 'https://myaccount.google.com/security', msg: 'settings.gmailLinkSecurity' },
+  { url: 'https://myaccount.google.com/apppasswords', msg: 'settings.gmailLinkAppPasswords' },
+]
+const gmailReady = computed(() => !!(settings.value?.logins?.gmail?.email && settings.value.logins.gmail.has_password))
+const testingGmail = ref(false)
+
+// the app password field: null = untouched (the saved one is shown), otherwise what was typed. Saved when the field
+// is left; emptying it removes the saved password
+const gmailPassword = ref(null)
+async function saveGmailPassword() {
+  if (gmailPassword.value == null) return
+  const value = gmailPassword.value.trim()
+  if (value === (settings.value.logins?.gmail?.password ?? '')) {
+    gmailPassword.value = null
+    return
+  }
+  if (await save({ logins: { gmail: { password: value } } })) gmailPassword.value = null
+}
+const gmailHelpOpen = ref(false) // the how-to is open only until Gmail is set up
+
+async function testGmail() {
+  testingGmail.value = true
+  try {
+    await api.testMail()
+    toast(t('settings.gmailTestOk'))
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    testingGmail.value = false
+  }
+}
 </script>
 
 <template>
@@ -150,132 +187,186 @@ async function saveKey(key) {
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><h2>{{ $t('settings.languageTitle') }}</h2></div>
-      <div class="card-body">
-        <div class="options">
-          <label v-for="l in LOCALES" :key="l.code" class="opt" :class="{ on: locale === l.code }">
-            <input type="radio" name="locale" :value="l.code" :checked="locale === l.code"
-              @change="setLocale(l.code)" />
-            {{ l.label }}
-          </label>
+    <div class="stack">
+      <div class="card">
+        <div class="card-head"><h2>{{ $t('settings.generalTitle') }}</h2></div>
+        <div class="card-body rows">
+          <div class="row">
+            <div class="label">{{ $t('settings.languageTitle') }}</div>
+            <div class="seg">
+              <button v-for="l in LOCALES" :key="l.code" type="button" :class="{ on: locale === l.code }"
+                :aria-pressed="locale === l.code" @click="setLocale(l.code)">{{ l.label }}</button>
+            </div>
+          </div>
+
+          <template v-if="settings">
+            <div class="row">
+              <div class="label">{{ $t('settings.degreeTitle') }}</div>
+              <div class="seg">
+                <button v-for="d in DEGREES" :key="d.key" type="button" :class="{ on: settings.degree === d.key }"
+                  :aria-pressed="settings.degree === d.key"
+                  @click="settings.degree !== d.key && save({ degree: d.key })">{{ $t(d.msg) }}</button>
+              </div>
+            </div>
+
+            <div class="row">
+              <div class="label">{{ $t('settings.benchmarkTitle') }}</div>
+              <div class="ctl">
+                <form class="inline" @submit.prevent="saveBenchmark">
+                  <!-- the benchmark's own score: it counts as 100, its raw total and grade beside it -->
+                  <div v-if="settings.benchmark?.total != null" class="score" :style="{ '--c': scoreColor(settings.benchmark.total) }">
+                    <span class="num big">100</span>
+                    <span class="grade">{{ settings.benchmark.grade }} · {{ settings.benchmark.total }}</span>
+                  </div>
+                  <input v-model="benchmarkInput" class="input" autocomplete="off" />
+                  <button class="btn primary" :disabled="benchmarkInput.trim() === settings.benchmark_company">{{ $t('common.save') }}</button>
+                  <RouterLink v-if="settings.benchmark_company && benchmarkInput.trim() === settings.benchmark_company"
+                    to="/settings/benchmark" class="btn">{{ $t('settings.view') }}</RouterLink>
+                  <button v-if="settings.benchmark_company" type="button" class="btn ghost"
+                    @click="benchmarkInput = ''; saveBenchmark()">{{ $t('settings.clearKey') }}</button>
+                </form>
+                <p v-if="benchmarkJob" class="note">{{ benchmarkJobText }}</p>
+                <p v-else-if="settings.benchmark && settings.benchmark.total == null" class="note err">
+                  {{ $t('settings.benchmarkPending') }}
+                </p>
+              </div>
+            </div>
+          </template>
         </div>
       </div>
-    </div>
 
-    <div v-if="settings" class="card">
-      <div class="card-head"><h2>{{ $t('settings.degreeTitle') }}</h2></div>
-      <div class="card-body">
-        <div class="options">
-          <label v-for="d in DEGREES" :key="d.key" class="opt" :class="{ on: settings.degree === d.key }">
-            <input type="radio" name="degree" :value="d.key" :checked="settings.degree === d.key"
-              @change="save({ degree: d.key })" />
-            {{ $t(d.msg) }}
-          </label>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="settings" class="card">
-      <div class="card-head"><h2>{{ $t('settings.benchmarkTitle') }}</h2></div>
-      <div class="card-body">
-        <div class="bench-row">
-        <!-- the benchmark's own score: it counts as 100, its raw total and grade underneath -->
-        <div v-if="settings.benchmark?.total != null" class="score" :style="{ '--c': scoreColor(settings.benchmark.total) }">
-          <span class="num big">100</span>
-          <span class="grade">{{ settings.benchmark.grade }} · {{ settings.benchmark.total }}</span>
-        </div>
-        <form class="key-row grow" @submit.prevent="saveBenchmark">
-          <input v-model="benchmarkInput" class="input grow" autocomplete="off" />
-          <button class="btn primary" :disabled="benchmarkInput.trim() === settings.benchmark_company">{{ $t('common.save') }}</button>
-          <RouterLink v-if="settings.benchmark_company && benchmarkInput.trim() === settings.benchmark_company"
-            to="/settings/benchmark" class="btn">{{ $t('settings.view') }}</RouterLink>
-          <button v-if="settings.benchmark_company" type="button" class="btn ghost"
-            @click="benchmarkInput = ''; saveBenchmark()">{{ $t('settings.clearKey') }}</button>
-        </form>
-        </div>
-        <p v-if="benchmarkJob" class="desc note">{{ benchmarkJobText }}</p>
-        <p v-else-if="settings.benchmark && settings.benchmark.total == null" class="desc note">
-          <span class="err">{{ $t('settings.benchmarkPending') }}</span>
-        </p>
-      </div>
-    </div>
-
-    <div v-if="settings" class="card">
-      <div class="card-head"><h2>{{ $t('settings.loginTitle') }}</h2></div>
-      <div class="card-body">
-        <div v-for="(site, i) in LOGIN_SITES" :key="site.key" class="login-form" :class="{ gap: i }">
-          <div class="sub">{{ site.label }}</div>
-          <div class="key-row">
-            <input :value="loginEmail(site.key)" @input="loginInputs[site.key].email = $event.target.value"
-              @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
-              type="email" class="input" :placeholder="$t('settings.loginEmail')" autocomplete="off" />
-            <input v-model="loginInputs[site.key].password" type="password" class="input" autocomplete="new-password"
-              @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
-              :placeholder="settings.logins?.[site.key]?.has_password ? $t('settings.loginPasswordSaved') : $t('settings.loginPassword')" />
-            <button v-if="settings.logins?.[site.key]?.email || settings.logins?.[site.key]?.has_password" type="button"
-              class="btn ghost" @click="saveLogin(site.key, true)">{{ $t('settings.clearKey') }}</button>
+      <template v-if="settings">
+        <div class="card">
+          <div class="card-head"><h2>{{ $t('settings.loginTitle') }}</h2></div>
+          <div class="card-body rows">
+            <div v-for="site in LOGIN_SITES" :key="site.key" class="row">
+              <div class="label">{{ site.label }}</div>
+              <div class="creds">
+                <input :value="loginEmail(site.key)" @input="loginInputs[site.key].email = $event.target.value"
+                  @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
+                  type="email" class="input" :placeholder="$t('settings.loginEmail')" autocomplete="off" />
+                <input v-model="loginInputs[site.key].password" type="password" class="input" autocomplete="new-password"
+                  @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
+                  :placeholder="settings.logins?.[site.key]?.has_password ? $t('settings.loginPasswordSaved') : $t('settings.loginPassword')" />
+                <button v-if="settings.logins?.[site.key]?.email || settings.logins?.[site.key]?.has_password" type="button"
+                  class="btn ghost" @click="saveLogin(site.key, true)">{{ $t('settings.clearKey') }}</button>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-    </div>
 
-    <div v-if="settings" class="card">
-      <div class="card-head"><h2>DeepSeek</h2></div>
-      <div class="card-body">
-        <div class="sub">{{ $t('settings.keyLabel') }}</div>
-        <div class="key-row">
-          <input v-model="keyInput" type="password" class="input" :placeholder="keyPlaceholder" autocomplete="new-password"
-            @change="keyInput.trim() && saveKey(keyInput)" @keyup.enter="$event.target.blur()" />
-          <button v-if="settings.deepseek_key && !settings.deepseek_key_from_env" type="button" class="btn ghost"
-            @click="saveKey('')">{{ $t('settings.clearKey') }}</button>
+        <div class="card">
+          <div class="card-head"><h2>{{ $t('settings.gmailTitle') }}</h2></div>
+          <div class="card-body rows">
+            <div class="row full">
+              <details class="help" :open="gmailHelpOpen" @toggle="gmailHelpOpen = $event.target.open">
+                <summary>{{ $t('settings.gmailHowTo') }}</summary>
+                <p>{{ $t('settings.gmailHelp') }}</p>
+                <div class="links">
+                  <a v-for="l in GMAIL_LINKS" :key="l.url" :href="l.url" target="_blank" rel="noopener noreferrer">{{ $t(l.msg) }} ↗</a>
+                </div>
+              </details>
+            </div>
+            <div class="row">
+              <div class="label">Gmail</div>
+              <div class="creds">
+                <input :value="loginEmail('gmail')" @input="loginInputs.gmail.email = $event.target.value"
+                  @change="saveLogin('gmail')" @keyup.enter="$event.target.blur()"
+                  type="email" class="input" :placeholder="$t('settings.gmailAddress')" autocomplete="off" />
+                <!-- the app password is shown as it is saved (plain text); an empty field shows nothing -->
+                <input :value="gmailPassword ?? settings.logins?.gmail?.password ?? ''" @input="gmailPassword = $event.target.value"
+                  @change="saveGmailPassword" @keyup.enter="$event.target.blur()"
+                  type="text" class="input" autocomplete="off" spellcheck="false" :placeholder="$t('settings.gmailPassword')" />
+                <button v-if="settings.logins?.gmail?.email || settings.logins?.gmail?.has_password" type="button"
+                  class="btn ghost" @click="saveLogin('gmail', true); gmailPassword = null">{{ $t('settings.clearKey') }}</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">{{ $t('settings.gmailTest') }}</div>
+              <div class="inline">
+                <button type="button" class="btn" :disabled="!gmailReady || testingGmail" @click="testGmail">
+                  {{ testingGmail ? $t('settings.gmailTesting') : $t('settings.gmailTest') }}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div class="sub gap">{{ $t('settings.modelLabel') }}</div>
-        <div class="model-row">
-          <select class="input" :value="settings.deepseek_model" @change="save({ deepseek_model: $event.target.value })">
-            <option v-if="!models.includes(settings.deepseek_model)" :value="settings.deepseek_model">
-              {{ settings.deepseek_model }}
-            </option>
-            <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
-          </select>
-          <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
+        <div class="card">
+          <div class="card-head"><h2>DeepSeek</h2></div>
+          <div class="card-body rows">
+            <div class="row">
+              <div class="label">{{ $t('settings.keyLabel') }}</div>
+              <div class="inline">
+                <input v-model="keyInput" type="password" class="input" :placeholder="keyPlaceholder" autocomplete="new-password"
+                  @change="keyInput.trim() && saveKey(keyInput)" @keyup.enter="$event.target.blur()" />
+                <button v-if="settings.deepseek_key && !settings.deepseek_key_from_env" type="button" class="btn ghost"
+                  @click="saveKey('')">{{ $t('settings.clearKey') }}</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">{{ $t('settings.modelLabel') }}</div>
+              <div class="ctl">
+                <div class="inline">
+                  <select class="input" :value="settings.deepseek_model" @change="save({ deepseek_model: $event.target.value })">
+                    <option v-if="!models.includes(settings.deepseek_model)" :value="settings.deepseek_model">
+                      {{ settings.deepseek_model }}
+                    </option>
+                    <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
+                  </select>
+                  <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
+                </div>
+                <p v-if="modelsError" class="note err">{{ modelsError }}</p>
+              </div>
+            </div>
+          </div>
         </div>
-        <p v-if="modelsError" class="desc err">{{ modelsError }}</p>
-      </div>
+      </template>
+      <div v-else class="empty">{{ $t('common.loading') }}</div>
     </div>
-    <div v-else class="empty">{{ $t('common.loading') }}</div>
   </div>
 </template>
 
 <style scoped>
-.card { margin-bottom: 16px; }
-.key-row { display: flex; gap: 8px; }
-.key-row .input { flex: 1; }
-.desc { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
-.options { display: flex; flex-direction: column; gap: 8px; }
-.opt {
-  display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer;
-  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
-}
-.opt:hover { border-color: var(--border-strong); }
-.opt.on { border-color: var(--accent); background: var(--accent-soft); }
-.opt input { accent-color: var(--accent); margin: 0; }
-.model-row { display: flex; gap: 8px; }
-.model-row .input { flex: 1; }
+/* label on the left, control on the right; one hairline between rows */
+.stack { max-width: 880px; }
+.card { margin-bottom: 12px; }
+.card-head { padding-top: 12px; }
+.card-body.rows { padding: 2px 16px; }
+.row { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 6px 16px; padding: 10px 0; }
+.row + .row { border-top: 1px solid var(--border); }
+.row.full { display: block; }
+.label { font-size: 13px; color: var(--text-2); line-height: 1.4; }
+.row .seg { justify-self: start; max-width: 100%; }
+.row .input, .row .btn { height: 32px; }
+.row .btn.ghost { padding: 0 10px; }
+
+.inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inline .input { flex: 1 1 180px; min-width: 0; }
+.creds { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px; gap: 8px; align-items: center; }
+.creds .btn { width: 100%; padding: 0 4px; }
+
+.note { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .err { color: var(--danger, #c0392b); }
-.note { margin: 10px 0 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.grow { flex: 1; }
-.bench-row { display: flex; align-items: center; gap: 16px; }
+
 .score {
-  flex: none; width: 76px; height: 76px; border-radius: 12px; display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
+  flex: none; display: inline-flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--c) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent);
-  color: color-mix(in srgb, var(--c) 75%, white);
+  color: color-mix(in srgb, var(--c) 75%, white); align-self: center; line-height: 32px;
 }
-.big { font-size: 28px; font-weight: 600; line-height: 1; }
-.grade { font-size: 12px; font-weight: 600; margin-top: 4px; }
-.sub { margin: 0 0 8px; font-size: 13px; font-weight: 600; }
-.sub.gap { margin-top: 20px; }
-.login-form.gap { margin-top: 20px; }
+.big { font-size: 15px; font-weight: 600; }
+.grade { font-size: 12px; font-weight: 600; }
+
+.help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
+.help summary:hover { color: var(--text); }
+.help p { margin: 8px 0 6px; font-size: 12px; line-height: 1.7; color: var(--text-2); }
+.links { display: flex; gap: 6px 20px; flex-wrap: wrap; font-size: 12px; }
+.links a { color: var(--accent); }
+.links a:hover { text-decoration: underline; }
+
+@media (max-width: 760px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .creds { grid-template-columns: minmax(0, 1fr); }
+  .creds .btn { width: auto; justify-self: start; padding: 0 10px; }
+}
 </style>

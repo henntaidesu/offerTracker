@@ -7,14 +7,16 @@ import Settings from './views/Settings.vue'
 import BenchmarkResearch from './views/BenchmarkResearch.vue'
 import Calendar from './views/Calendar.vue'
 import Questions from './views/Questions.vue'
+import Mail from './views/Mail.vue'
 
 export default createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/offers', name: 'offers', component: Offers },
-    { path: '/offers/:id/:tab(schedule|research|notes|images|messages)?', name: 'offer', component: OfferDetail, props: true },
+    { path: '/offers/:id/:tab(schedule|research|notes|images|messages|mail)?', name: 'offer', component: OfferDetail, props: true },
     { path: '/calendar', name: 'calendar', component: Calendar },
+    { path: '/mail', name: 'mail', component: Mail },
     { path: '/entry-sheets', name: 'entry-sheets', component: EntrySheet },
     // older links named a sheet; there is only one ES now, so they keep just the picked version
     { path: '/entry-sheets/:id', redirect: (to) => ({ path: '/entry-sheets', query: to.query }) },

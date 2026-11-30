@@ -1,6 +1,7 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import DatePicker from './DatePicker.vue'
 import Modal from './Modal.vue'
 import Stars from './Stars.vue'
 import { api } from '../api'
@@ -87,10 +88,10 @@ async function submit() {
       </label>
 
       <label class="field"><span>{{ $t('offerForm.label.received') }}</span>
-        <input v-model="form.received_at" class="input" type="date" />
+        <DatePicker v-model="form.received_at" />
       </label>
       <label class="field"><span>{{ $t('offerForm.label.deadline') }}</span>
-        <input v-model="form.deadline" class="input" type="date" />
+        <DatePicker v-model="form.deadline" />
       </label>
       <label class="field span2"><span>{{ $t('offerForm.label.contact') }}</span>
         <input v-model="form.contact" class="input" :placeholder="$t('offerForm.placeholder.contact')" />
@@ -100,7 +101,7 @@ async function submit() {
         <input v-model="form.next_action" class="input" :placeholder="$t('offerForm.placeholder.nextAction')" />
       </label>
       <label class="field"><span>{{ $t('offerForm.label.nextDate') }}</span>
-        <input v-model="form.next_action_at" class="input" type="date" />
+        <DatePicker v-model="form.next_action_at" />
       </label>
 
       <label class="field span3"><span>{{ $t('offerForm.label.tags') }}</span>

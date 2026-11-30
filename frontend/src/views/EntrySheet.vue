@@ -4,6 +4,7 @@ import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import DatePicker from '../components/DatePicker.vue'
 import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
 import { confirmDialog } from '../confirm'
@@ -419,8 +420,7 @@ function selectVersion(id) {
                   </select>
                 </label>
                 <label class="field"><span>{{ $t('entrySheet.deadline') }}</span>
-                  <input :value="version.deadline ?? ''" class="input" type="date"
-                    @change="patchVersion({ deadline: $event.target.value || null })" />
+                  <DatePicker :model-value="version.deadline ?? ''" @update:model-value="patchVersion({ deadline: $event || null })" />
                 </label>
                 <div class="field vdel"><span>&nbsp;</span>
                   <div class="vlinks">

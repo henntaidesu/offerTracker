@@ -221,6 +221,32 @@ CREATE TABLE IF NOT EXISTS interview_questions (
     updated_at TEXT    NOT NULL
 );
 
+-- 邮件: mails read from Gmail over IMAP. A mail is in one of three states: assigned (offer_id), ignored, or neither (待分配)
+CREATE TABLE IF NOT EXISTS emails (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id  TEXT    NOT NULL UNIQUE,       -- Message-ID header: a mail is stored once however often it is fetched
+    offer_id    INTEGER REFERENCES offers(id) ON DELETE SET NULL,
+    assigned_by TEXT    NOT NULL DEFAULT '',   -- 'auto' = put there by the matcher, 'manual' = decided by hand (never touched again), '' = undecided
+    ignored     INTEGER NOT NULL DEFAULT 0,    -- 1 = not about any company; hidden from 待分配
+    excluded    INTEGER NOT NULL DEFAULT 0,    -- 1 = from an excluded sender (mail_excluded): only the 已剔除 tab shows it; always without a company
+    unread      INTEGER NOT NULL DEFAULT 0,    -- 1 = stored by a fetch after the first one and not opened yet; what the first fetch stored is read
+    sender_name TEXT    NOT NULL DEFAULT '',
+    sender_addr TEXT    NOT NULL DEFAULT '',   -- lower case
+    subject     TEXT    NOT NULL DEFAULT '',
+    body        TEXT    NOT NULL DEFAULT '',   -- plain text (HTML mails are converted)
+    sent_at     TEXT,                          -- local time, YYYY-MM-DDTHH:MM:SS
+    fetched_at  TEXT    NOT NULL
+);
+
+-- 剔除的发件人: their mails (stored ones and later ones) are flagged emails.excluded and shown only under 已剔除; removing the
+-- sender from here flags them back. Mails the user assigned to a company by hand are exempt.
+CREATE TABLE IF NOT EXISTS mail_excluded (
+    pattern    TEXT PRIMARY KEY,   -- 'name@host' = that address, '@host' = that domain and its subdomains; lower case
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_emails_offer ON emails(offer_id, sent_at);
+CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at);
 CREATE INDEX IF NOT EXISTS idx_offer_images ON offer_images(offer_id, id);
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_schedules_start ON schedules(start_at);
@@ -398,6 +424,10 @@ def init_db() -> None:
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+        if "excluded" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
+            conn.execute("ALTER TABLE emails ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
+        if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
+            conn.execute("ALTER TABLE emails ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the mails stored so far count as read
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
             conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中

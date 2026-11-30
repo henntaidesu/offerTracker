@@ -6,7 +6,9 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import ComboInput from '../components/ComboInput.vue'
+import DatePicker from '../components/DatePicker.vue'
 import ImagesCard from '../components/ImagesCard.vue'
+import MailCard from '../components/MailCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
@@ -16,7 +18,7 @@ import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import {
   ES_STATUS_MAP, EVENT_MAP, EVENT_TYPES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SCHEDULE_MAP, STATUS_FLOW, STATUS_MAP,
-  SOURCES, WORK_STYLES, daysUntil, scheduleTime, eventTitle, nextStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
+  SOURCES, WORK_STYLES, daysUntil, scheduleTime, eventTitle, nextStatus, swapStatus, formatDate, formatDateTime, formatSalary, localNow, workStyleLabel,
 } from '../constants'
 
 const props = defineProps({ id: { type: String, required: true }, tab: { type: String, default: '' } })
@@ -60,6 +62,7 @@ const tabs = computed(() => [
   { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
   { key: 'images', label: t('offerDetail.tabs.images'), count: offer.value.images?.length ?? 0 },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0 },
+  { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0, unread: offer.value.emails?.filter((m) => m.unread).length ?? 0 },
 ])
 // the tab counts schedules still ahead, so a finished one stops drawing attention
 const upcomingSchedules = computed(() => {
@@ -120,8 +123,9 @@ function dueText(d) {
 }
 
 const next = computed(() => nextStatus(offer.value.status))
+const swap = computed(() => swapStatus(offer.value.status))
 const open = computed(() => !FINAL_STATUSES.includes(offer.value.status))
-// stepper shows the main flow; an accepted / declined / closed offer additionally shows where it ended
+// stepper shows the main flow; an accepted / declined / rejected / closed offer additionally shows where it ended
 const steps = computed(() => {
   const cur = offer.value.status
   const flow = STATUS_FLOW.includes(cur) ? STATUS_FLOW : [...STATUS_FLOW, cur]
@@ -131,7 +135,8 @@ const steps = computed(() => {
 
 async function setStatus(status) {
   const label = STATUS_MAP[status].label
-  if (!(await confirmDialog(t('offerDetail.confirmAdvance', { status: label }), { title: t('offerDetail.advanceTitle'), okText: t('offerDetail.advance') }))) return
+  // 选考中 <-> 暂挂 can be undone, so it needs no "cannot go back" confirmation
+  if (swapStatus(offer.value.status) !== status && !(await confirmDialog(t('offerDetail.confirmAdvance', { status: label }), { title: t('offerDetail.advanceTitle'), okText: t('offerDetail.advance') }))) return
   try {
     offer.value = await api.updateOffer(offer.value.id, { status })
     toast(t('offerDetail.statusUpdated', { status: STATUS_MAP[status].label }))
@@ -266,6 +271,7 @@ async function removeEvent(e) {
         </select>
         <template v-if="open">
           <button class="btn" @click="setStatus('declined')">{{ $t('offerDetail.decline') }}</button>
+          <button class="btn" @click="setStatus('rejected')">{{ $t('offerDetail.reject') }}</button>
           <button class="btn" @click="setStatus('closed')">{{ $t('offerDetail.end') }}</button>
         </template>
         <button class="btn danger" @click="remove">{{ $t('common.delete') }}</button>
@@ -279,8 +285,9 @@ async function removeEvent(e) {
           :style="{ '--c': s.color }"
         >{{ s.done ? '✓ ' : '' }}{{ s.label }}</span>
       </div>
-      <div v-if="next" class="step-actions">
-        <button class="btn primary" @click="setStatus(next)">{{ $t('offerDetail.nextStep', { status: STATUS_MAP[next].label }) }}</button>
+      <div v-if="next || swap" class="step-actions">
+        <button v-if="swap" class="btn" @click="setStatus(swap)">{{ $t('offerDetail.swapStep', { status: STATUS_MAP[swap].label }) }}</button>
+        <button v-if="next" class="btn primary" @click="setStatus(next)">{{ $t('offerDetail.nextStep', { status: STATUS_MAP[next].label }) }}</button>
       </div>
     </div>
 
@@ -291,6 +298,7 @@ async function removeEvent(e) {
         {{ t.label }}
         <span v-if="t.count" class="num cnt">{{ t.count }}</span>
         <span v-else-if="t.dot" class="tdot" />
+        <span v-if="t.unread" class="num cnt hot" :title="$t('mail.unreadTip')">{{ t.unread }}</span>
       </RouterLink>
     </nav>
 
@@ -317,6 +325,8 @@ async function removeEvent(e) {
     </div>
 
     <ImagesCard v-else-if="tab === 'images'" v-model:offer="offer" />
+
+    <MailCard v-else-if="tab === 'mail'" v-model:offer="offer" />
 
     <template v-else-if="tab === 'messages'">
       <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />
@@ -363,10 +373,10 @@ async function removeEvent(e) {
               </select>
             </label>
             <label class="field"><span>{{ $t('offerForm.label.received') }}</span>
-              <input v-model="infoForm.received_at" class="input" type="date" />
+              <DatePicker v-model="infoForm.received_at" />
             </label>
             <label class="field"><span>{{ $t('offerForm.label.deadline') }}</span>
-              <input v-model="infoForm.deadline" class="input" type="date" />
+              <DatePicker v-model="infoForm.deadline" />
             </label>
             <label class="field span2"><span>{{ $t('offerForm.label.contact') }}</span>
               <input v-model="infoForm.contact" class="input" :placeholder="$t('offerForm.placeholder.contact')" />
@@ -481,7 +491,7 @@ async function removeEvent(e) {
               <input ref="nextInput" v-model="nextForm.next_action" class="input" />
             </label>
             <label class="field"><span>{{ $t('offerDetail.nextDate') }}</span>
-              <input v-model="nextForm.next_action_at" type="date" class="input" />
+              <DatePicker v-model="nextForm.next_action_at" />
             </label>
             <button class="btn primary" :disabled="saving">{{ $t('common.save') }}</button>
           </div>
@@ -574,6 +584,7 @@ async function removeEvent(e) {
 .tab:hover { color: var(--text); }
 .tab.on { color: var(--text); border-bottom-color: var(--accent); }
 .cnt { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); }
+.cnt.hot { background: var(--accent); color: #fff; }
 .tdot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
 .notes-form { display: flex; flex-direction: column; gap: 10px; }

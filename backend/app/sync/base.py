@@ -32,12 +32,15 @@ def save_login(db, source: str, email: str | None = None, password: str | None =
             db.execute("DELETE FROM settings WHERE key = ?", (key,))
 
 
-def login_status(db, sources) -> dict:
-    """For the settings page: the email and whether a password is stored; the password itself never leaves."""
+def login_status(db, sources, reveal=()) -> dict:
+    """For the settings page: the email and whether a password is stored. The password itself only leaves for the
+    sources in reveal (the Gmail app password, which the page shows); the site passwords never do."""
     out = {}
     for source in sources:
         login = get_login(db, source)
         out[source] = {"email": login.get("email", ""), "has_password": bool(login.get("password"))}
+        if source in reveal:
+            out[source]["password"] = login.get("password", "")
     return {"logins": out}
 
 

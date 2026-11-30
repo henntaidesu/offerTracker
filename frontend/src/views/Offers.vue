@@ -9,7 +9,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
-import { ACTIVE_STATUSES, EVENT_MAP, INTERESTS, INTEREST_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, eventTitle, formatDate, formatSalary, nextStatus, scoreColor, workStyleLabel } from '../constants'
+import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, swapStatus, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,8 +18,8 @@ const { t, te } = useI18n()
 const SORT_KEYS = ['received', 'updated', 'deadline', 'salary', 'rating', 'research']
 const sortOptions = computed(() => SORT_KEYS.map((key) => ({ key, label: t(`offers.sort.${key}`) })))
 
-// declined / closed offers are hidden unless the status filter is "all" or explicitly one of them
-const HIDDEN_BY_DEFAULT = ['declined', 'closed']
+// declined / rejected / closed offers are hidden unless the status filter is "all" or explicitly one of them
+const HIDDEN_BY_DEFAULT = ['declined', 'rejected', 'closed']
 const DEFAULT_STATUSES = STATUSES.map((s) => s.key).filter((k) => !HIDDEN_BY_DEFAULT.includes(k)).join(',')
 
 const filters = ref({
@@ -45,11 +45,18 @@ function setView(v) {
 // 其他 is the stored value for "other" sources; show it translated
 const sourceLabel = (s) => (s === '其他' ? t('common.other') : s)
 
-const statusOptions = computed(() => {
-  const opts = STATUSES.map((s) => ({ value: s.key, label: s.label }))
+// the status filter: the two catch-all choices, then each status under the group it belongs to
+const statusGroups = computed(() =>
+  [['active', ACTIVE_STATUSES], ['final', FINAL_STATUSES]].map(([key, keys]) => ({
+    key,
+    label: t(`offers.statusGroup.${key}`),
+    options: keys.map((k) => ({ value: k, label: STATUS_MAP[k].label })),
+  })),
+)
+// a link (e.g. from the dashboard) can filter by several statuses at once; show that combination as its own choice
+const customStatus = computed(() => {
   const cur = filters.value.status
-  if (cur.includes(',')) opts.unshift({ value: cur, label: cur.split(',').map((k) => STATUS_MAP[k]?.label).join(' / ') })
-  return opts
+  return cur.includes(',') ? { value: cur, label: cur.split(',').map((k) => STATUS_MAP[k]?.label).join(' / ') } : null
 })
 
 let timer
@@ -85,8 +92,11 @@ function resetFilters() {
 
 async function changeStatus(offer, status) {
   if (offer.status === status) return
-  const message = t('offers.confirmAdvance', { company: offer.company, status: STATUS_MAP[status].label })
-  if (!(await confirmDialog(message, { title: t('offers.advanceTitle'), okText: t('offers.advance') }))) return
+  // 选考中 <-> 暂挂 can be undone, so it needs no "cannot go back" confirmation
+  if (swapStatus(offer.status) !== status) {
+    const message = t('offers.confirmAdvance', { company: offer.company, status: STATUS_MAP[status].label })
+    if (!(await confirmDialog(message, { title: t('offers.advanceTitle'), okText: t('offers.advance') }))) return
+  }
   const prev = offer.status
   offer.status = status
   try {
@@ -123,10 +133,10 @@ const columns = computed(() =>
 const dragId = ref(null)
 const overCol = ref(null)
 
-// a card can only be dropped on its next step's column, or on declined / closed while it is still open
+// a card can only be dropped on its next step's column (or its 选考中 / 暂挂 counterpart), or on declined / rejected / closed while it is still open
 function canDrop(offer, key) {
   const next = nextStatus(offer.status)
-  return !!next && (key === next || key === 'declined' || key === 'closed')
+  return !!next && (key === next || key === swapStatus(offer.status) || key === 'declined' || key === 'rejected' || key === 'closed')
 }
 
 const dragged = computed(() => offers.value.find((o) => o.id === dragId.value))
@@ -216,12 +226,10 @@ async function cancelBatch() {
 api.batchResearchStatus().then((s) => { batch.value = s; if (s.running) pollBatch() }).catch(() => {})
 onUnmounted(() => clearTimeout(poller))
 
-// latest progress record as "<kind> · <title>", the same wording as the detail timeline
-function latestEventText(o) {
-  const e = o.latest_event
-  if (!e) return ''
-  const kind = e.title_params?.kind || EVENT_MAP[e.type]?.label || e.type
-  return [kind, eventTitle(e)].filter(Boolean).join(' · ')
+// hover text of the latest-progress cell: next step with its type, date and note
+function nextActionTitle(o) {
+  if (!o.next_action) return undefined
+  return [o.next_action_type, o.next_action, o.next_action_at && formatDate(o.next_action_at), o.next_action_note].filter(Boolean).join(' · ')
 }
 
 function deadlineClass(o) {
@@ -254,11 +262,14 @@ function deadlineClass(o) {
 
     <div class="filters">
       <input v-model="filters.q" class="input search" :placeholder="$t('offers.searchPlaceholder')" />
-      <select v-model="filters.status" class="select">
+      <select v-model="filters.status" class="select" :title="$t('offers.statusHint')">
         <option value="">{{ $t('offers.statusActive') }}</option>
         <option value="all">{{ $t('offers.statusAll') }}</option>
         <template v-if="view === 'table'">
-          <option v-for="s in statusOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
+          <option v-if="customStatus" :value="customStatus.value">{{ customStatus.label }}</option>
+          <optgroup v-for="g in statusGroups" :key="g.key" :label="g.label">
+            <option v-for="s in g.options" :key="s.value" :value="s.value">{{ s.label }}</option>
+          </optgroup>
         </template>
       </select>
       <select v-model="filters.source" class="select">
@@ -282,7 +293,6 @@ function deadlineClass(o) {
         <thead>
           <tr>
             <th>{{ $t('offers.col.company') }}</th>
-            <th>{{ $t('offers.col.source') }}</th>
             <th>{{ $t('offers.col.status') }}</th>
             <th class="r">{{ $t('offers.col.salary') }}</th>
             <th>{{ $t('offers.col.location') }}</th>
@@ -291,15 +301,16 @@ function deadlineClass(o) {
             <th>{{ $t('offers.col.rating') }}</th>
             <th class="r">{{ $t('offers.col.research') }}</th>
             <th>{{ $t('offers.col.progress') }}</th>
-            <th>{{ $t('offers.col.next') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
-              <div class="company">{{ o.company }}</div>
+              <div class="co-line">
+                <SourceIcon :source="o.source" icon-only />
+                <span class="company">{{ o.company }}</span>
+              </div>
             </td>
-            <td><SourceIcon :source="o.source" /></td>
             <td @click.stop>
               <div class="status-cell">
                 <StatusBadge :status="o.status" />
@@ -326,8 +337,7 @@ function deadlineClass(o) {
               <span v-else-if="queuePos(o) > 0" class="queue-tag">{{ $t('offers.rowQueued', { n: queuePos(o) }) }}</span>
               <button v-else class="btn sm research-btn" @click.stop="enqueueResearch(o)">{{ $t('offers.rowResearch') }}</button>
             </td>
-            <td class="progress text-2" :title="latestEventText(o) && `${formatDate(o.latest_event.happened_at)} ${latestEventText(o)}`">{{ latestEventText(o) || '—' }}</td>
-            <td class="next text-2">{{ o.next_action || '—' }}</td>
+            <td class="progress text-2" :title="nextActionTitle(o)">{{ o.next_action || '—' }}</td>
           </tr>
         </tbody>
       </table>
@@ -378,7 +388,7 @@ function deadlineClass(o) {
 .filters .select { width: auto; min-width: 130px; }
 
 .table-wrap { overflow-x: auto; }
-.tbl { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 980px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 900px; }
 .tbl th {
   text-align: left; font-weight: 500; font-size: 12px; color: var(--muted);
   padding: 11px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
@@ -389,8 +399,9 @@ function deadlineClass(o) {
 .tbl tbody tr:last-child td { border-bottom: 0; }
 .r { text-align: right !important; }
 .co { max-width: 260px; }
-.company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.next, .progress { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.co-line { display: flex; align-items: center; gap: 8px; }
+.company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.progress { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 

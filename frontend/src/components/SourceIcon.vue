@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps({ source: String })
+const props = defineProps({ source: String, iconOnly: Boolean })
 const { t } = useI18n()
 
 // Platform favicons live in public/sources/; unknown sources fall back to a text tag.
@@ -13,8 +13,8 @@ const label = computed(() => (props.source === '其他' ? t('common.other') : pr
 </script>
 
 <template>
-  <span v-if="icon" class="source">
-    <img :src="`/sources/${icon}`" alt="" />{{ source }}
+  <span v-if="icon" class="source" :title="iconOnly ? source : undefined">
+    <img :src="`/sources/${icon}`" :alt="iconOnly ? source : ''" />{{ iconOnly ? '' : source }}
   </span>
   <span v-else-if="source" class="tag">{{ label }}</span>
 </template>

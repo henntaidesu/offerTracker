@@ -14,22 +14,30 @@ function option(group, key, extra = {}) {
 export const STATUSES = [
   option('status', 'reviewing', { color: '#a78bfa' }),
   option('status', 'interviewing', { color: '#f5a524' }),
+  option('status', 'onhold', { color: '#38bdf8' }),
   option('status', 'offered', { color: '#34d399' }),
   option('status', 'accepted', { color: '#22c55e' }),
   option('status', 'declined', { color: '#f472b6' }),
+  option('status', 'rejected', { color: '#ef4444' }),
   option('status', 'closed', { color: '#5b6472' }),
 ]
 // 'new' (新收到) was merged into reviewing, 'es' (ES提出) and 'casual' (说明会/面谈) into interviewing; kept in the map so old status-change events still get a label
 export const STATUS_MAP = Object.fromEntries([...STATUSES, option('status', 'new', { color: '#8b95a7' }), option('status', 'es', { color: '#2dd4bf' }), option('status', 'casual', { color: '#38bdf8' })].map((s) => [s.key, s]))
-export const ACTIVE_STATUSES = ['reviewing', 'interviewing', 'offered']
-// status only moves forward (mirrors schemas.can_move); accepted / declined / closed end an open offer
-export const STATUS_FLOW = ['reviewing', 'interviewing', 'offered']
-export const FINAL_STATUSES = ['accepted', 'declined', 'closed']
+export const ACTIVE_STATUSES = ['reviewing', 'interviewing', 'onhold', 'offered']
+// status only moves forward (mirrors schemas.can_move); accepted / declined / rejected / closed end an open offer
+export const STATUS_FLOW = ['reviewing', 'interviewing', 'onhold', 'offered']
+export const FINAL_STATUSES = ['accepted', 'declined', 'rejected', 'closed']
 
-/** The status the 下一步 button moves to, or null when the offer is finished. */
+/** The status the 下一步 button moves to, or null when the offer is finished. 暂挂 is optional, so 选考中 goes straight to 内定. */
 export function nextStatus(status) {
   if (FINAL_STATUSES.includes(status)) return null
-  return STATUS_FLOW[STATUS_FLOW.indexOf(status) + 1] ?? null
+  const next = STATUS_FLOW[STATUS_FLOW.indexOf(status) + 1] ?? null
+  return next === 'onhold' ? 'offered' : next
+}
+
+/** 选考中 and 暂挂 swap in either direction (the one move that is not forward); null for any other status. */
+export function swapStatus(status) {
+  return status === 'interviewing' ? 'onhold' : status === 'onhold' ? 'interviewing' : null
 }
 
 export const ES_STATUSES = [
@@ -74,6 +82,7 @@ export const SCHEDULE_TYPES = [
   option('scheduleType', 'casual', { color: '#38bdf8' }),
   option('scheduleType', 'briefing', { color: '#a78bfa' }),
   option('scheduleType', 'test', { color: '#2dd4bf' }),
+  option('scheduleType', 'internship', { color: '#34d399' }),
   option('scheduleType', 'deadline', { color: '#f05d6c' }),
   option('scheduleType', 'other', { color: '#8b95a7' }),
 ]

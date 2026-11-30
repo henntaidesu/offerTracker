@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Status = Literal["reviewing", "interviewing", "offered", "accepted", "declined", "closed"]
+Status = Literal["reviewing", "interviewing", "onhold", "offered", "accepted", "declined", "rejected", "closed"]
 EventType = Literal["message", "casual", "interview", "test", "offer", "note", "next", "status"]
 Interest = Literal["", "want", "follow", "practice"]  # 公司性质: 想去 / 关注 / 练手, "" = unset
 
@@ -12,15 +12,19 @@ STATUS_LABELS = {
     "casual": "说明会/面谈",
     "es": "ES提出",
     "interviewing": "选考中",
+    "onhold": "暂挂",
     "offered": "内定",
     "accepted": "已接受",
     "declined": "已拒绝",
+    "rejected": "被拒绝",
     "closed": "已结束",
 }
-ACTIVE_STATUSES = ("reviewing", "interviewing", "offered")
-# status only moves forward along FLOW (skipping is fine); accepted / declined / closed end it from any open state
-STATUS_FLOW = ("reviewing", "interviewing", "offered")
-FINAL_STATUSES = ("accepted", "declined", "closed")
+ACTIVE_STATUSES = ("reviewing", "interviewing", "onhold", "offered")
+# status only moves forward along FLOW (skipping is fine); accepted / declined / rejected / closed end it from any open state
+STATUS_FLOW = ("reviewing", "interviewing", "onhold", "offered")
+FINAL_STATUSES = ("accepted", "declined", "rejected", "closed")
+# 暂挂 is the one exception to "forward only": it swaps with 选考中 in either direction
+SWAP_STATUSES = ("interviewing", "onhold")
 
 
 def can_move(current: str, new: str) -> bool:
@@ -29,6 +33,8 @@ def can_move(current: str, new: str) -> bool:
     if current in FINAL_STATUSES:
         return False
     if new in FINAL_STATUSES:
+        return True
+    if current in SWAP_STATUSES and new in SWAP_STATUSES:
         return True
     return STATUS_FLOW.index(new) > STATUS_FLOW.index(current)
 
@@ -96,7 +102,7 @@ Degree = Literal["bachelor", "master", "doctor"]
 class LoginPatch(BaseModel):
     """Site login used by sync to fill the login form; None leaves a field as is, '' clears it."""
     email: str | None = Field(None, max_length=200)
-    password: str | None = Field(None, max_length=200)  # never echoed back
+    password: str | None = Field(None, max_length=200)  # not echoed back, except the gmail one (the settings page shows it)
 
 
 class SettingsPatch(BaseModel):
@@ -104,7 +110,8 @@ class SettingsPatch(BaseModel):
     deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /models
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
-    logins: dict[Literal["offerbox", "techoffer"], LoginPatch] | None = None
+    # gmail: email = the address, password = a Google app password (not the account password)
+    logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 
 
 EsStatus = Literal["draft", "submitted", "passed", "failed"]
@@ -183,6 +190,19 @@ class QuestionPatch(BaseModel):
     starred: bool | None = None
 
 
+class MailPatch(BaseModel):
+    """Only the fields that are sent change: offer_id (null = take it out of its company), ignored and read."""
+    offer_id: int | None = None
+    ignored: bool | None = None
+    read: bool | None = None
+
+
+class MailExcludeIn(BaseModel):
+    """A sender to leave out: 'name@host' (one address) or '@host' (a whole domain); a bare 'host' means the domain."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    pattern: str = Field(min_length=1, max_length=320)
+
+
 class EventIn(BaseModel):
     type: EventType = "note"
     title: str = Field(min_length=1, max_length=300)
@@ -190,7 +210,7 @@ class EventIn(BaseModel):
     note: str = ""
 
 
-ScheduleType = Literal["briefing", "casual", "interview", "test", "deadline", "other"]
+ScheduleType = Literal["briefing", "casual", "interview", "test", "internship", "deadline", "other"]
 
 
 class ScheduleIn(BaseModel):

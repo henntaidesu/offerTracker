@@ -64,6 +64,9 @@ function onCreated(offer) {
           <span class="ico">▤</span><span class="label">{{ $t('nav.calendar') }}</span>
           <span v-if="reminders.todayCount" class="nbadge num">{{ reminders.todayCount }}</span>
         </RouterLink>
+        <RouterLink to="/mail" class="nav" active-class="on" :title="collapsed ? $t('nav.mail') : null">
+          <span class="ico">✉</span><span class="label">{{ $t('nav.mail') }}</span>
+        </RouterLink>
         <RouterLink to="/entry-sheets" class="nav" active-class="on" :title="collapsed ? $t('nav.entrySheets') : null">
           <span class="ico">✎</span><span class="label">{{ $t('nav.entrySheets') }}</span>
         </RouterLink>

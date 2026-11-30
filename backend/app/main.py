@@ -21,6 +21,8 @@ from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGr
                       SettingsPatch)
 from .entry_sheets import ensure_all_standard
 from .entry_sheets import router as entry_sheets_router
+from .mail import apply_exclusions, offer_mails
+from .mail import router as mail_router
 from .questions import router as questions_router
 from .schedules import offer_schedules
 from .schedules import router as schedules_router
@@ -46,6 +48,7 @@ async def lifespan(_: FastAPI):
     init_db()
     with connect() as conn:
         ensure_all_standard(conn)  # every sheet carries the built-in questions, including ones made before they existed
+        apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
     yield
 
 
@@ -53,6 +56,7 @@ app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
 app.include_router(schedules_router)
 app.include_router(questions_router)
+app.include_router(mail_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],
@@ -91,6 +95,7 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
         )
     ]
     offer["schedules"] = offer_schedules(db, offer_id)
+    offer["emails"] = offer_mails(db, offer_id)
     offer["entry_versions"] = [  # エントリーシート versions tied to this offer
         dict(r)
         for r in db.execute(
@@ -358,7 +363,7 @@ def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return {**get_settings(db), **key_status(), **login_status(db, JOBS), "benchmark": benchmark(db)}
+    return {**get_settings(db), **key_status(), **login_status(db, [*JOBS, "gmail"], reveal=("gmail",)), "benchmark": benchmark(db)}
 
 
 @app.put("/api/settings")
@@ -548,7 +553,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         dict(r)
         for r in db.execute(
             """SELECT source, COUNT(*) AS total,
-                      SUM(status IN ('interviewing','offered','accepted')) AS progressed,
+                      SUM(status IN ('interviewing','onhold','offered','accepted')) AS progressed,
                       SUM(status IN ('offered','accepted')) AS offered
                FROM offers GROUP BY source ORDER BY total DESC"""
         )

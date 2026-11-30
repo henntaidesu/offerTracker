@@ -23,7 +23,9 @@ A personal offer management system for tracking offers received from platforms s
   - Also includes a company overview, financials, reputation, strengths / risks, and questions to confirm in interviews. Reports are saved by company name, so multiple offers from companies with the same name share one report
   - Web search: searches with Google through the local Chrome (no extra key needed; if Google asks for a human check, a Chrome window opens for you to complete it) and automatically identifies and crawls the company's official website (company overview, recruitment, benefits and welfare, 数字で見る, etc.), then fetches pages from Mynavi, OpenWork, 就活会議, 転職会議, エン評判, etc. DeepSeek first extracts facts page by page, then summarizes them into the report; [n] in the text links to the source web pages. Housing support (company housing, housing allowance) is only used when the web page provides a source for it. The report determines whether the company is a dispatch / SES company and gives the basis for that judgment. Search results are cached for one day (`backend/data/search_cache`), and requests are rate-limited. If the search engine throttles requests, an error is shown; try again later. A research run takes about 1–5 minutes and runs in the background
 
-Status flow: New → Reviewing → Casual talk → In selection → Offered → Accepted / Declined / Closed
+- **Mail (Gmail)**: reads your Gmail inbox and assigns mails to companies (pick one by hand, or automatically by company name / sender); the "Mail" tab of an offer shows that company's mails. See "Mail (Gmail)" below
+
+Status flow: New → Reviewing → Casual talk → In selection ⇄ On hold → Offered → Accepted / Declined / Closed
 
 ## Syncing from OfferBox / TechOffer
 
@@ -37,6 +39,18 @@ On the "Offer list" page, click "Sync from OfferBox" or "Sync from TechOffer":
 - Duplicates are detected by the company / Offer ID on the site. New offers are added automatically and recorded in the timeline. Existing offers get their reply deadline and site status updated
 - When the site status changes, the local status is updated automatically only if you have not changed it manually. Content you have edited, such as notes, is not overwritten
 - If an error occurs, check `backend/data/<source>_sync.log`
+
+## Mail (Gmail)
+
+1. In your Google Account → Security, turn on 2-Step Verification and create an "App password" (this is not your Google account password)
+2. In the app's "Settings", enter the address and the app password under "Gmail"; "Test connection" checks them
+3. On the "Mail" page, click "First fetch": the **whole inbox** is read over IMAP in the background, with live progress. After that, click "Fetch new mail" to read only the **mails that arrived since the last fetch** (the time of the last fetch is shown beside the buttons). "Fetch everything again" reads the whole inbox once more; mails already stored are not duplicated
+
+- **Read-only**: the inbox is opened read-only, so nothing is marked as read, moved or deleted. Mails are de-duplicated by Message-ID and never downloaded twice; the first fetch has no cap (a big inbox can take a long time; stop whenever you like; Gmail limits daily download volume, so if it reports an error, click again the next day). "The last fetch" is marked by the IMAP UID and only moves forward when a fetch has been read completely: one that was stopped or failed does not move it, so the next click carries on from where it was and never downloads a mail twice. Only the inbox is read, so archived mails that are not in it are not fetched; mails over 8 MB are stored with their headers only, attachments are not stored, and HTML mails are converted to plain text. If the connection fails, check that IMAP is enabled in Gmail settings
+- **Three states**: To assign / Assigned / Ignored. Pick a company for each mail on the "Mail" page to assign it, and click "Ignore" for mail unrelated to your job hunt. The "Mail" tab of an offer lists the mails assigned to that company, and each can be taken out again
+- **Automatic assignment** (marked "Auto"; picking a company confirms it): evidence from strongest to weakest: the company name in the subject / sender name, the company name in the sender's domain (recruit@sony.co.jp → Sony), the sender's address written in the offer's contact field; then an address you assigned mails from by hand before (job-site addresses excluded); finally the company name in the first lines of the text. A mail that points at several companies (such as a digest from a job site) is not assigned automatically. It runs after every fetch and after every manual assignment (other mails from the same sender follow), and "Auto-assign" runs it again on demand. Mails you assigned, took out or ignored by hand are never changed automatically
+- **Excluding senders**: click "Exclude sender" on a mail to leave out just that address or the whole domain (subdomains included, e.g. `@amazon.co.jp`; public providers such as gmail.com or yahoo.co.jp can only be excluded by address). The sender's mails, **the ones already stored and the ones that arrive later**, go to the "Excluded" tab: they no longer show up in To assign / Ignored / All and are not assigned automatically (a mail the matcher had put into a company is taken out of it). **Nothing is deleted**, and mails you put into a company by hand stay where they are. Under "Excluded" you can look at those mails, and "Take off" puts the sender's mails back where they were. "Excluded senders" on the page lists the senders, lets you add an address / domain by hand and take one off again
+- The app password is stored in plain text in the local database (like the other site logins). The settings page shows the saved password as it is (the field is empty when none is set); edit it in place, and emptying the field removes it. The OfferBox / TechOffer passwords are still never sent back
 
 ## Startup
 
@@ -80,3 +94,10 @@ The research model can be selected from the "DeepSeek Model" dropdown on the Set
 | GET / POST | `/api/entry-sheets/{id}/versions/{vid}/snapshots` | List save records / create one (save all changes; rejected if the content has not changed) |
 | GET / DELETE | `/api/entry-sheets/{id}/versions/{vid}/snapshots/{sid}` | View all answers in a save record / delete it |
 | POST | `/api/entry-sheets/{id}/versions/{vid}/snapshots/{sid}/restore` | Restore to this save record (the current content is first backed up as a save record) |
+| GET | `/api/mail?view=&offer_id=&q=&limit=&offset=` | Mail list (view: unassigned / assigned / ignored / excluded / all; returns items, total and the count of each tab) |
+| GET / PATCH | `/api/mail/{id}` | Full mail / assign to a company (`offer_id`, null = take out) or ignore (`ignored`); after an assignment, other unassigned mails from the same sender follow automatically |
+| GET / POST / DELETE | `/api/mail/fetch` | Fetch mail from Gmail: progress (with `first_done`, `last_fetched_at`) / start (`mode=first` reads everything, `mode=new` only what came after the last fetch, which needs the first fetch done) / stop (runs in the background) |
+| GET / POST / DELETE | `/api/mail/excluded` | Excluded senders: list / add (`pattern`: `name@host` or `@host`; flags the stored mails of the sender as excluded, returns `moved`) / take off (`?pattern=`, the mails are restored, returns `restored`) |
+| POST | `/api/mail/{id}/unexclude` | Take the sender of a mail off the excluded list (every address / domain entry that covers it); the sender's mails go back where they were |
+| POST | `/api/mail/match` | Run the automatic assignment again for the mails still to assign |
+| POST | `/api/mail/test` | Test the Gmail login with the saved address and app password |

@@ -1,0 +1,418 @@
+"""邮件: reads the Gmail inbox (IMAP + an app password) and lets every mail be assigned to a company (offer)."""
+import json
+import re
+import sqlite3
+import threading
+from email.utils import parseaddr
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from .database import connect, get_db, now_iso, save_settings
+from .mail_match import auto_assign
+from .mailbox import MailError, fetch_new, open_inbox
+from .mailbox import connect as imap_connect
+from .schemas import MailExcludeIn, MailPatch
+from .sync.base import get_login
+
+router = APIRouter(prefix="/api/mail")
+
+SOURCE = "gmail"  # the login lives in the settings table as login_gmail_email / login_gmail_password
+# settings key: JSON {validity, uid, at} = where the last completed fetch got to (the inbox's UIDVALIDITY, its highest UID,
+# when it finished). Without it the first fetch has not been done; a stopped or failed fetch does not move it.
+CURSOR = "mail_cursor"
+LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sender_name, e.sender_addr,"
+             " e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
+FROM = "FROM emails e LEFT JOIN offers o ON o.id = e.offer_id"
+VIEWS = {  # the tabs of the mail page; a mail of an excluded sender is only in 已剔除
+    "unassigned": "e.offer_id IS NULL AND e.ignored = 0 AND e.excluded = 0",
+    "assigned": "e.offer_id IS NOT NULL",
+    "ignored": "e.ignored = 1 AND e.excluded = 0",
+    "excluded": "e.excluded = 1",
+    "all": "e.excluded = 0",
+}
+
+
+def mail_dict(row) -> dict:
+    out = dict(row)
+    out["ignored"] = bool(out["ignored"])
+    out["excluded"] = bool(out["excluded"])
+    out["unread"] = bool(out["unread"])
+    return out
+
+
+def mail_counts(db: sqlite3.Connection) -> dict:
+    r = db.execute(
+        "SELECT COALESCE(SUM(excluded = 0), 0), COALESCE(SUM(offer_id IS NULL AND ignored = 0 AND excluded = 0), 0),"
+        " COALESCE(SUM(offer_id IS NOT NULL), 0), COALESCE(SUM(ignored = 1 AND excluded = 0), 0), COALESCE(SUM(excluded), 0)"
+        " FROM emails"
+    ).fetchone()
+    # unread: the same tabs, counting only what has not been opened yet
+    unread = {v: db.execute(f"SELECT COUNT(*) FROM emails e WHERE ({where}) AND e.unread = 1").fetchone()[0]
+              for v, where in VIEWS.items()}
+    return {"all": r[0], "unassigned": r[1], "assigned": r[2], "ignored": r[3], "excluded": r[4], "unread": unread}
+
+
+def offer_mails(db: sqlite3.Connection, offer_id: int) -> list[dict]:
+    """The mails assigned to an offer, newest first (the 邮件 tab of the offer page)."""
+    rows = db.execute(f"SELECT {LIST_COLS} {FROM} WHERE e.offer_id = ? ORDER BY e.sent_at DESC, e.id DESC", (offer_id,))
+    return [mail_dict(r) for r in rows]
+
+
+def fetch_mail(db: sqlite3.Connection, mail_id: int) -> dict:
+    row = db.execute(f"SELECT e.*, o.company, o.position {FROM} WHERE e.id = ?", (mail_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.mail_not_found"})
+    return mail_dict(row)
+
+
+def require_login(db: sqlite3.Connection) -> dict:
+    login = get_login(db, SOURCE)
+    if not login.get("email") or not login.get("password"):
+        raise HTTPException(400, detail={"code": "errors.mail_not_configured"})
+    return login
+
+
+# mailbox providers everyone uses: excluding the whole domain would cut off everybody, so only addresses can be excluded
+GENERIC_DOMAINS = ("gmail.com", "googlemail.com", "yahoo.co.jp", "yahoo.com", "outlook.com", "outlook.jp", "hotmail.com",
+                   "hotmail.co.jp", "live.com", "live.jp", "icloud.com", "me.com", "docomo.ne.jp", "ezweb.ne.jp",
+                   "softbank.ne.jp", "i.softbank.jp", "au.com", "nifty.com", "proton.me", "protonmail.com", "qq.com", "163.com")
+ADDRESS_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DOMAIN_RE = re.compile(r"^@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_pattern(value: str) -> str:
+    """'Name <a@b.c>' / 'A@B.c' / '@b.c' / 'b.c' -> 'a@b.c' or '@b.c'; anything else is refused."""
+    addr = parseaddr(value)[1] or value
+    p = addr.strip().lower()
+    if p and "@" not in p:
+        p = "@" + p  # a bare host
+    if DOMAIN_RE.match(p):
+        if p[1:] in GENERIC_DOMAINS:
+            raise HTTPException(422, detail={"code": "errors.mail_generic_domain", "params": {"domain": p[1:]}})
+        return p
+    if ADDRESS_RE.match(p):
+        return p
+    raise HTTPException(422, detail={"code": "errors.mail_exclude_invalid"})
+
+
+def is_excluded(addr: str, patterns) -> bool:
+    """Is a sender address covered by an exclusion ('@host' also covers the subdomains of host)?"""
+    addr = (addr or "").lower()
+    domain = addr.rpartition("@")[2]
+    for p in patterns:
+        if p.startswith("@"):
+            if domain == p[1:] or domain.endswith("." + p[1:]):
+                return True
+        elif addr == p:
+            return True
+    return False
+
+
+def excluded_patterns(db: sqlite3.Connection) -> list[str]:
+    return [r["pattern"] for r in db.execute("SELECT pattern FROM mail_excluded")]
+
+
+def excluded_info(db: sqlite3.Connection) -> dict:
+    items = [dict(r) for r in db.execute("SELECT pattern, created_at FROM mail_excluded ORDER BY created_at DESC, pattern")]
+    return {"items": items, "generic_domains": sorted(GENERIC_DOMAINS)}
+
+
+def in_chunks(db: sqlite3.Connection, sql: str, ids: list[int]) -> None:
+    """Runs sql with an `IN (…)` of ids, a few hundred at a time (sql has one {marks} placeholder)."""
+    for i in range(0, len(ids), 500):
+        part = ids[i:i + 500]
+        db.execute(sql.format(marks=",".join("?" * len(part))), part)
+
+
+def apply_exclusions(db: sqlite3.Connection) -> dict:
+    """Brings the `excluded` flag of every stored mail in line with the list of excluded senders.
+
+    A mail of an excluded sender is flagged and loses its company (the matcher's guess: it was never confirmed); one that
+    is no longer covered gets back among the undecided. A mail the user assigned to a company by hand is exempt.
+    Returns how many mails were flagged / unflagged. The caller commits."""
+    patterns = excluded_patterns(db)
+    flag, unflag = [], []
+    for r in db.execute("SELECT id, sender_addr, excluded, offer_id, assigned_by FROM emails"):
+        covered = is_excluded(r["sender_addr"], patterns) and not (r["offer_id"] is not None and r["assigned_by"] == "manual")
+        if covered and not r["excluded"]:
+            flag.append(r["id"])
+        elif not covered and r["excluded"]:
+            unflag.append(r["id"])
+    in_chunks(db, "UPDATE emails SET excluded = 1, offer_id = NULL, assigned_by = '' WHERE id IN ({marks})", flag)
+    in_chunks(db, "UPDATE emails SET excluded = 0 WHERE id IN ({marks})", unflag)
+    return {"flagged": len(flag), "unflagged": len(unflag)}
+
+
+def read_cursor(db: sqlite3.Connection) -> dict | None:
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (CURSOR,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+class MailFetch:
+    """Background run: connect, read the mails of the inbox, store the new ones, then assign what can be.
+
+    mode "first" reads the whole inbox; "new" only what came after the last completed fetch."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._state = {"state": "idle", "code": "", "params": {}, "result": None, "started_at": None, "finished_at": None}
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return dict(self._state)
+
+    def start(self, mode: str) -> bool:
+        with self._lock:
+            if self._state["state"] == "running":
+                return False
+            self._cancel.clear()
+            self._state = {"state": "running", "code": "mail.connecting", "params": {}, "result": None,
+                           "started_at": now_iso(), "finished_at": None}
+        threading.Thread(target=self._run, args=(mode,), daemon=True).start()
+        return True
+
+    def cancel(self) -> None:
+        self._cancel.set()  # _run notices between two batches
+
+    def _set(self, **kw) -> None:
+        with self._lock:
+            self._state.update(kw)
+
+    def _run(self, mode: str) -> None:
+        db = connect()
+        imap = None
+        added = 0
+        try:
+            login = get_login(db, SOURCE)
+            if not login.get("email") or not login.get("password"):
+                raise MailError("errors.mail_not_configured")
+            cursor = read_cursor(db)
+            if mode == "new" and cursor is None:
+                raise MailError("errors.mail_first_required")
+            known = {r[0] for r in db.execute("SELECT message_id FROM emails")}
+            patterns = excluded_patterns(db)
+            imap = imap_connect(login["email"], login["password"])
+            validity = open_inbox(imap)
+            # UIDs only mean something while UIDVALIDITY is unchanged; if the inbox was rebuilt, read it all again
+            # (cheap: the mails already stored are recognised by Message-ID and not downloaded)
+            after = cursor["uid"] if mode == "new" and cursor["validity"] == validity else None
+            self._set(code="mail.reading_all" if after is None else "mail.reading")
+
+            def save(mails: list[dict]) -> None:
+                nonlocal added
+                fetched = now_iso()
+                for m in mails:
+                    added += db.execute(
+                        "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, subject, body, sent_at, fetched_at, excluded, unread)"
+                        " VALUES (:message_id, :sender_name, :sender_addr, :subject, :body, :sent_at, :fetched_at, :excluded, :unread)",
+                        # a mail of an excluded sender is stored too, flagged, so that 已剔除 is complete and taking the sender
+                        # off the list brings every mail back, the ones that arrived meanwhile included
+                        {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)),
+                         # what the first fetch stores is read; afterwards, a mail above the last fetch's highest UID is new
+                         "unread": int(cursor is not None and cursor["validity"] == validity and m["uid"] > cursor["uid"])},
+                    ).rowcount
+                db.commit()  # each batch is kept even if a later one fails or the run is cancelled
+
+            top = fetch_new(
+                imap, after, known, save,
+                on_progress=lambda done, total: self._set(code="mail.fetching", params={"done": done, "total": total}),
+                cancelled=self._cancel.is_set,
+                on_scan=lambda done, total: self._set(code="mail.scanning", params={"done": done, "total": total}),
+            )
+            assigned = auto_assign(db)
+            db.commit()
+            result = {"added": added, "assigned": assigned}
+            if top is None:  # stopped: the cursor stays, so the next fetch starts from the same place and carries on
+                self._set(state="cancelled", code="mail.cancelled", params=result, result=result, finished_at=now_iso())
+            else:
+                save_settings(db, {CURSOR: {"validity": validity, "uid": top, "at": now_iso()}})
+                db.commit()
+                self._set(state="done", code="mail.done" if added else "mail.done_none", params=result, result=result,
+                          finished_at=now_iso())
+        except MailError as e:
+            self._set(state="error", code=e.code, params=e.params, finished_at=now_iso())
+        except Exception as e:  # noqa: BLE001  a dropped connection, a timeout, a refused command: the page has to learn the run is over
+            self._set(state="error", code="mail.failed", params={"error": str(e)}, finished_at=now_iso())
+        finally:
+            db.close()
+            if imap is not None:
+                try:
+                    imap.logout()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
+mail_fetch = MailFetch()
+
+
+# ---------- fetching ----------
+
+def fetch_info(db: sqlite3.Connection) -> dict:
+    """The run's state plus what the page needs to pick its buttons: has the first fetch been done, and when did the last end."""
+    cursor = read_cursor(db)
+    return {**mail_fetch.snapshot(), "first_done": cursor is not None, "last_fetched_at": cursor["at"] if cursor else None}
+
+
+@router.get("/fetch")
+def fetch_status(db: sqlite3.Connection = Depends(get_db)):
+    return fetch_info(db)
+
+
+@router.post("/fetch", status_code=202)
+def fetch_start(mode: Literal["first", "new"] = "new", db: sqlite3.Connection = Depends(get_db)):
+    """mode=first reads the whole inbox (again, if it was read before); mode=new what came after the last fetch."""
+    require_login(db)
+    if mode == "new" and read_cursor(db) is None:
+        raise HTTPException(409, detail={"code": "errors.mail_first_required"})
+    if not mail_fetch.start(mode):
+        raise HTTPException(409, detail={"code": "errors.mail_running"})
+    return fetch_info(db)
+
+
+@router.delete("/fetch")
+def fetch_cancel(db: sqlite3.Connection = Depends(get_db)):
+    mail_fetch.cancel()
+    return fetch_info(db)
+
+
+@router.post("/test")
+def test_login(db: sqlite3.Connection = Depends(get_db)):
+    """Logs in with the saved address and app password, to tell right away whether they work."""
+    login = require_login(db)
+    try:
+        imap = imap_connect(login["email"], login["password"])
+    except MailError as e:
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+    try:
+        imap.logout()
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True}
+
+
+@router.post("/match")
+def match_all(db: sqlite3.Connection = Depends(get_db)):
+    """Assigns the mails nobody has decided about again, e.g. after new offers were added."""
+    assigned = auto_assign(db)
+    db.commit()
+    return {"assigned": assigned, "counts": mail_counts(db)}
+
+
+@router.post("/read")
+def read_all(view: str = "all", offer_id: int | None = None, db: sqlite3.Connection = Depends(get_db)):
+    """Marks every unread mail of a tab (of one company, with offer_id) as read."""
+    where = [VIEWS.get(view, VIEWS["all"]), "e.unread = 1"]
+    params: list = []
+    if offer_id is not None:
+        where.append("e.offer_id = ?")
+        params.append(offer_id)
+    marked = db.execute(f"UPDATE emails SET unread = 0 WHERE id IN (SELECT e.id {FROM} WHERE {' AND '.join(where)})", params).rowcount
+    db.commit()
+    return {"marked": marked, "counts": mail_counts(db)}
+
+
+# ---------- excluded senders ----------
+
+@router.get("/excluded")
+def list_excluded(db: sqlite3.Connection = Depends(get_db)):
+    return excluded_info(db)
+
+
+@router.post("/excluded", status_code=201)
+def add_excluded(payload: MailExcludeIn, db: sqlite3.Connection = Depends(get_db)):
+    """Leaves a sender out: every stored mail of it (and every later one) moves to 已剔除, nothing is deleted.
+    `moved` = how many stored mails moved now. Mails in a company by the user's hand stay there."""
+    pattern = normalize_pattern(payload.pattern)
+    db.execute("INSERT OR IGNORE INTO mail_excluded (pattern, created_at) VALUES (?, ?)", (pattern, now_iso()))
+    moved = apply_exclusions(db)["flagged"]
+    db.commit()
+    return {**excluded_info(db), "pattern": pattern, "moved": moved, "counts": mail_counts(db)}
+
+
+@router.delete("/excluded")
+def remove_excluded(pattern: str, db: sqlite3.Connection = Depends(get_db)):
+    """Takes a sender off the list: its mails come back out of 已剔除 (and the matcher looks at them again).
+    `restored` = how many."""
+    if db.execute("DELETE FROM mail_excluded WHERE pattern = ?", (pattern.strip().lower(),)).rowcount == 0:
+        raise HTTPException(404, detail={"code": "errors.mail_exclude_not_found"})
+    restored = apply_exclusions(db)["unflagged"]
+    auto_assign(db)
+    db.commit()
+    return {**excluded_info(db), "restored": restored, "counts": mail_counts(db)}
+
+
+# ---------- the mails ----------
+
+@router.get("")
+def list_mail(
+    view: str = "unassigned",
+    offer_id: int | None = None,
+    q: str | None = None,
+    full: bool = False,  # with the text of each mail (the company page's timeline cuts the conversations out of it)
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    where = [VIEWS.get(view, VIEWS["unassigned"])]
+    params: list = []
+    if offer_id is not None:
+        where.append("e.offer_id = ?")
+        params.append(offer_id)
+    if q:
+        where.append("(e.subject LIKE ? OR e.sender_name LIKE ? OR e.sender_addr LIKE ? OR e.body LIKE ?)")
+        params += [f"%{q}%"] * 4
+    clause = " AND ".join(where)
+    total = db.execute(f"SELECT COUNT(*) {FROM} WHERE {clause}", params).fetchone()[0]
+    rows = db.execute(
+        f"SELECT {LIST_COLS}{', e.body' if full else ''} {FROM} WHERE {clause} ORDER BY e.sent_at DESC, e.id DESC LIMIT ? OFFSET ?",
+        [*params, limit, offset],
+    )
+    return {"items": [mail_dict(r) for r in rows], "total": total, "counts": mail_counts(db)}
+
+
+@router.get("/{mail_id}")
+def get_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
+    return fetch_mail(db, mail_id)
+
+
+@router.post("/{mail_id}/unexclude")
+def unexclude_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Takes the sender of a mail off the excluded list (every entry that covers it, the address and its domain alike):
+    all that sender's mails come back out of 已剔除. `patterns` = the entries removed, `restored` = how many mails."""
+    mail = fetch_mail(db, mail_id)
+    covering = [p for p in excluded_patterns(db) if is_excluded(mail["sender_addr"], [p])]
+    in_chunks(db, "DELETE FROM mail_excluded WHERE pattern IN ({marks})", covering)
+    restored = apply_exclusions(db)["unflagged"]
+    auto_assign(db)
+    db.commit()
+    return {**excluded_info(db), "patterns": covering, "restored": restored, "counts": mail_counts(db)}
+
+
+@router.patch("/{mail_id}")
+def update_mail(mail_id: int, payload: MailPatch, db: sqlite3.Connection = Depends(get_db)):
+    """Assign to a company (offer_id), take out of one (offer_id null), ignore, or mark read / unread. A decision made here
+    is final: the matcher never touches the mail again, and a mail decided on counts as read.
+    `matched` = other mails the new assignment let the matcher place."""
+    fetch_mail(db, mail_id)
+    changes = payload.model_dump(exclude_unset=True)
+    if changes.get("read") is not None:
+        db.execute("UPDATE emails SET unread = ? WHERE id = ?", (0 if changes["read"] else 1, mail_id))
+    if changes.get("ignored"):
+        offer_id, ignored, by = None, 1, "manual"
+    elif "offer_id" in changes:
+        offer_id, ignored, by = changes["offer_id"], 0, "manual"
+        if offer_id is not None and db.execute("SELECT 1 FROM offers WHERE id = ?", (offer_id,)).fetchone() is None:
+            raise HTTPException(404, detail={"code": "errors.offer_not_found"})
+    elif "ignored" in changes:  # un-ignored: back among the undecided
+        offer_id, ignored, by = None, 0, ""
+    else:  # only read / unread
+        db.commit()
+        return {"mail": fetch_mail(db, mail_id), "matched": 0, "counts": mail_counts(db)}
+    # putting a mail into a company by hand lifts it out of 已剔除 (a decision of the user beats the sender's exclusion)
+    db.execute("UPDATE emails SET offer_id = ?, ignored = ?, assigned_by = ?, unread = 0,"
+               " excluded = CASE WHEN ? IS NULL THEN excluded ELSE 0 END WHERE id = ?", (offer_id, ignored, by, offer_id, mail_id))
+    matched = auto_assign(db) if offer_id is not None else 0  # mails from the same address follow
+    db.commit()
+    return {"mail": fetch_mail(db, mail_id), "matched": matched, "counts": mail_counts(db)}

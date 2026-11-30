@@ -91,10 +91,15 @@ if not exist "%ROOT%frontend\dist\index.html" (
 rem ===== Build exe =====
 rem Console window stays open: it shows the server log and closing it stops the server.
 rem frontend\dist is bundled and read from _MEIPASS at runtime (backend/app/main.py).
+rem --runtime-tmpdir: extract into "runtime" next to the exe, NOT %TEMP%. Storage Sense /
+rem Disk Cleanup delete %TEMP% files after ~7 days and gut a long-running exe (see
+rem backend/meipass_lock.py). The %% are doubled so cmd passes the variable through
+rem literally; the bootloader expands it (it holds the exe path) at startup.
 echo.
 echo [4/4] Building %EXE_NAME% (single file; frontend bundled in) ...
 python -m PyInstaller --onefile --console --clean --noconfirm ^
     --name OfferManager ^
+    --runtime-tmpdir "%%_PYI_ARCHIVE_FILE%%\..\runtime" ^
     --icon "%ROOT%frontend\public\favicon.ico" ^
     --add-data "%ROOT%frontend\dist;frontend/dist" ^
     --hidden-import uvicorn.lifespan.on ^

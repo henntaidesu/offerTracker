@@ -17,6 +17,10 @@ export default {
     notSet: '未设置',
     other: '其他',
     confirmTitle: '请确认',
+    clear: '清除',
+    today: '今天',
+    prev: '上一个',
+    next: '下一个',
   },
   en: {
     save: 'Save',
@@ -35,6 +39,10 @@ export default {
     notSet: 'Not set',
     other: 'Other',
     confirmTitle: 'Please confirm',
+    clear: 'Clear',
+    today: 'Today',
+    prev: 'Previous',
+    next: 'Next',
   },
   ja: {
     save: '保存',
@@ -53,5 +61,9 @@ export default {
     notSet: '未設定',
     other: 'その他',
     confirmTitle: 'ご確認ください',
+    clear: 'クリア',
+    today: '今日',
+    prev: '前へ',
+    next: '次へ',
   },
 }
