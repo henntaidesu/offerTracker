@@ -5,6 +5,7 @@ Read-only (never clicks or sends anything). Reads the offer list tabs, each comp
 it as read on OfferBox; threads of finished offers are opened only once. Offer detail pages are
 never opened.
 """
+import base64
 import re
 from datetime import date, timedelta
 from urllib.parse import urljoin
@@ -17,6 +18,7 @@ LOGIN_MARKERS = ("slogin", "sadduser", "sgooglelogin", "ssocial", "accounts.goog
 MAX_PAGES = 30
 MAX_POSTINGS = 5  # 募集要項 per company
 MAX_MESSAGE_PAGES = 10  # 20 messages per page
+LOGO_MAX = 300 * 1024  # a logo thumbnail is a few KB; a bigger file is not taken
 # settings.degree -> substrings of OfferBox's salary.items[].school_type
 SCHOOL_TYPES = {"bachelor": ("大卒", "学部", "大学"), "master": ("修士",), "doctor": ("博士",)}
 SKIP_SALARY_LABELS = ("辞退", "取り消し", "取消", "期限切れ", "終了", "見送")  # don't bother with dead offers
@@ -119,6 +121,7 @@ def normalize(raw: dict) -> dict | None:
         "received_at": parse_received(raw["date"]),
         "tags": ", ".join(x for x in (meeting, raw["business"], raw["listing"]) if x),
         "notes": notes,
+        "logo": raw["logo"],
     }
 
 
@@ -241,8 +244,37 @@ def read_messages(page, company_id: str, known_ids: set[str]) -> dict:
     return {"messages": messages, "messages_checked": True}
 
 
+def keep_logos(page, bodies: dict[str, bytes]) -> None:
+    """Keeps the bytes of the company logos the list pages load for their own display: OfferBox serves them only to the
+    logged-in session, so the backend cannot fetch them by their address."""
+    def on_response(resp):
+        try:
+            if resp.ok and "/upload/c/" in resp.url and resp.url not in bodies:
+                body = resp.body()
+                if 0 < len(body) <= LOGO_MAX:
+                    bodies[resp.url] = body
+        except Exception:  # no body for this response (e.g. served from the cache): read_logo asks again
+            pass
+
+    page.on("response", on_response)
+
+
+def read_logo(page, url: str, bodies: dict[str, bytes]) -> str:
+    """A company's logo image as base64, or '': what the list page loaded, else read through the logged-in session."""
+    body = bodies.get(url)
+    if body is None:
+        try:
+            resp = page.context.request.get(url, headers={"Referer": page.url}, timeout=15000)
+            body = resp.body() if resp.ok else b""
+        except Exception:  # one logo failing must not cost the sync
+            body = b""
+    return base64.b64encode(body).decode() if 0 < len(body) <= LOGO_MAX else ""
+
+
 def read_offers(page) -> list[dict]:
     offers: dict[str, dict] = {}
+    logo_bodies: dict[str, bytes] = {}
+    keep_logos(page, logo_bodies)
     for tab in LIST_TABS:
         url = f"{BASE}/v2/soffer?type={tab}"
         for _ in range(MAX_PAGES):
@@ -268,6 +300,11 @@ def read_offers(page) -> list[dict]:
     seen = known()
     finished = lambda o: any(k in o["status_label"] for k in SKIP_SALARY_LABELS)  # noqa: E731
     state = lambda o: seen.get(o["external_id"], {})  # noqa: E731
+
+    # logos: only for the companies whose thumbnail is not stored yet
+    for item in offers.values():
+        if item.get("logo") and not state(item).get("logo_cached"):
+            item["logo_data"] = read_logo(page, item["logo"], logo_bodies)
 
     # 募集要項: once per company — companies already read are skipped
     todo = [o for o in offers.values() if not finished(o) and not state(o).get("postings_checked")]

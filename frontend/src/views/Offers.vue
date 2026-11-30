@@ -9,6 +9,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
+import CompanyLogo from '../components/CompanyLogo.vue'
 import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, swapStatus, workStyleLabel } from '../constants'
 
 const route = useRoute()
@@ -307,6 +308,7 @@ function deadlineClass(o) {
           <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
               <div class="co-line">
+                <CompanyLogo :offer="o" :size="36" />
                 <SourceIcon :source="o.source" icon-only />
                 <span class="company">{{ o.company }}</span>
               </div>
@@ -358,7 +360,10 @@ function deadlineClass(o) {
           v-for="o in col.items" :key="o.id" :to="`/offers/${o.id}`" class="kcard"
           draggable="true" @dragstart="dragId = o.id" @dragend="dragId = overCol = null"
         >
-          <div class="company"><span v-if="INTEREST_MAP[o.interest]" class="interest-tag" :style="{ '--c': INTEREST_MAP[o.interest].color }">{{ INTEREST_MAP[o.interest].label }}</span> {{ o.company }}</div>
+          <div class="company kco">
+            <CompanyLogo :offer="o" :size="28" />
+            <span class="kname"><span v-if="INTEREST_MAP[o.interest]" class="interest-tag" :style="{ '--c': INTEREST_MAP[o.interest].color }">{{ INTEREST_MAP[o.interest].label }}</span> {{ o.company }}</span>
+          </div>
           <div class="kmeta">
             <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
@@ -393,13 +398,13 @@ function deadlineClass(o) {
   text-align: left; font-weight: 500; font-size: 12px; color: var(--muted);
   padding: 11px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
 }
-.tbl td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.tbl td { height: 56px; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
 .tbl tbody tr { cursor: pointer; transition: background .1s; }
 .tbl tbody tr:hover { background: var(--surface-2); }
 .tbl tbody tr:last-child td { border-bottom: 0; }
 .r { text-align: right !important; }
-.co { max-width: 260px; }
-.co-line { display: flex; align-items: center; gap: 8px; }
+.co { max-width: 300px; }
+.co-line { display: flex; align-items: center; gap: 10px; }
 .company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .progress { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .overdue { color: var(--danger); }
@@ -425,6 +430,8 @@ function deadlineClass(o) {
 }
 .kcard:hover { border-color: var(--border-strong); }
 .kcard:active { cursor: grabbing; }
+.kco { display: flex; align-items: center; gap: 8px; }
+.kname { min-width: 0; overflow-wrap: anywhere; }
 .kmeta { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; }
 .col-empty { color: var(--muted); font-size: 12px; text-align: center; padding: 18px 0; border: 1px dashed var(--border); border-radius: 8px; }
 </style>

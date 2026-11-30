@@ -1,4 +1,5 @@
 """Background sync job: runs a scraper subprocess and upserts its offers into SQLite."""
+import base64
 import json
 import os
 import subprocess
@@ -7,10 +8,22 @@ import threading
 from pathlib import Path
 
 from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso, save_settings
+from ..logos import cached_logo, forget_logo, store_logo
 from ..schemas import can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
+EXIT_GRACE = 8  # seconds a scraper gets to close its browser and exit once it has handed over its result
+
+
+def stop_tree(proc: subprocess.Popen) -> None:
+    """Ends a scraper and everything it started (Playwright's driver and the Chrome window), not just the Python process."""
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        proc.kill()
 
 
 def get_login(db, source: str) -> dict:
@@ -82,8 +95,8 @@ class SyncJob:
             return
         self._set(state="cancelled", code="sync.cancelled", params={}, finished_at=now_iso())
         proc = self._proc
-        if proc and proc.poll() is None:
-            proc.kill()  # closes the Chrome window with it
+        if proc:
+            stop_tree(proc)  # the Chrome window goes with it
 
     # ---- internals ----
 
@@ -130,6 +143,12 @@ class SyncJob:
                     else:
                         self._set(state=ev.get("state", "fetching"), code=ev.get("code") or "",
                                   params=ev.get("params") or {})
+                    if ev.get("state") in ("result", "error"):
+                        # the scraper has nothing left to do: its browser must be gone now, even if closing it hangs
+                        try:
+                            self._proc.wait(timeout=EXIT_GRACE)
+                        except subprocess.TimeoutExpired:
+                            stop_tree(self._proc)
                 self._proc.wait()
         except Exception as e:
             self._set(state="error", code="sync.failed", params={"error": str(e)}, finished_at=now_iso())
@@ -145,9 +164,9 @@ class SyncJob:
         known = {
             r["external_id"]: {"postings_checked": bool(r["postings_checked_at"]),
                                "messages_synced": bool(r["messages_synced_at"]), "message_ids": [],
-                               "last_message_at": r["last_message_at"]}
+                               "last_message_at": r["last_message_at"], "logo_cached": cached_logo(r["id"]).exists()}
             for r in db.execute(
-                "SELECT o.external_id, o.postings_checked_at, o.messages_synced_at, "
+                "SELECT o.id, o.external_id, o.postings_checked_at, o.messages_synced_at, "
                 "(SELECT MAX(sent_at) FROM messages m WHERE m.offer_id = o.id) AS last_message_at "
                 "FROM offers o WHERE o.external_source = ?", (self.source,))
         }
@@ -173,6 +192,11 @@ class SyncJob:
                     updated += 1
                 postings += self._save_postings(db, offer_id, it)
                 messages += self._save_messages(db, offer_id, it)
+                if it.get("logo_data"):  # the logo image as the logged-in browser read it (base64)
+                    try:
+                        store_logo(offer_id, base64.b64decode(it["logo_data"]))
+                    except ValueError:
+                        pass
             db.commit()
         finally:
             db.close()
@@ -234,12 +258,12 @@ class SyncJob:
             offer_id = db.execute(
                 """INSERT INTO offers (company, position, source, source_url, status, salary_min, salary_max,
                                        location, received_at, deadline, tags, notes, external_source,
-                                       external_id, external_status, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                       external_id, external_status, logo, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (it["company"], it.get("position") or "", self.label, it.get("url") or "", status,
                  None, None, it.get("location") or "",
                  received[:10] if received else None, it.get("deadline"), it.get("tags") or "", notes,
-                 self.source, ext_id, label, now, now),
+                 self.source, ext_id, label, it.get("logo") or "", now, now),
             ).lastrowid
             if label:
                 add_coded_event(db, offer_id, "message", "sync.event_new_offer_external", received or now,
@@ -248,6 +272,11 @@ class SyncJob:
                 add_coded_event(db, offer_id, "message", "sync.event_new_offer", received or now,
                                 {"source": self.label, "note": it.get("position") or ""})
             return True, offer_id
+
+        if it.get("logo") and it["logo"] != row["logo"]:
+            # not a change of the offer (no updated_at, not counted): just a newer logo address, so the thumbnail is made again
+            db.execute("UPDATE offers SET logo = ? WHERE id = ?", (it["logo"], row["id"]))
+            forget_logo(row["id"])
 
         changes: dict = {}
         if it.get("deadline") and it["deadline"] != row["deadline"]:

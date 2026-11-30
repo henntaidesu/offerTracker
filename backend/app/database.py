@@ -277,6 +277,7 @@ MIGRATIONS = [
     ("mypage_account", "TEXT NOT NULL DEFAULT ''"),   # its login id / email
     ("mypage_password", "TEXT NOT NULL DEFAULT ''"),  # stored as typed, like the sync logins
     ("interest", "TEXT NOT NULL DEFAULT ''"),  # 公司性质: want (想去) / follow (关注) / practice (练手) / '' unset
+    ("logo", "TEXT NOT NULL DEFAULT ''"),      # the company's logo address as the sync site gives it (see logos.py)
 ]
 
 
@@ -414,6 +415,15 @@ def init_db() -> None:
         if "interest" not in existing:
             # the old 关注 flag becomes 公司性质 = 关注
             conn.execute("UPDATE offers SET interest = 'follow' WHERE favorite = 1")
+        try:  # TechOffer's company image is in the posting details stored by earlier syncs: take it over as the logo
+            conn.execute(
+                "UPDATE offers SET logo = (SELECT json_extract(p.data, '$.cuserImage') FROM job_postings p"
+                " WHERE p.offer_id = offers.id AND json_extract(p.data, '$.cuserImage') LIKE 'http%' LIMIT 1)"
+                " WHERE logo = '' AND EXISTS (SELECT 1 FROM job_postings p WHERE p.offer_id = offers.id"
+                " AND json_extract(p.data, '$.cuserImage') LIKE 'http%')"
+            )
+        except sqlite3.OperationalError:
+            pass  # an SQLite without JSON functions: the next sync fills the logos instead
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(es_questions)")}
         for name, definition in ES_QUESTION_MIGRATIONS:
             if name not in existing:

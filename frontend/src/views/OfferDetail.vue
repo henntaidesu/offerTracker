@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
+import CompanyLogo from '../components/CompanyLogo.vue'
 import ComboInput from '../components/ComboInput.vue'
 import DatePicker from '../components/DatePicker.vue'
 import ImagesCard from '../components/ImagesCard.vue'
@@ -59,10 +60,10 @@ const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },
   { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
-  { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
-  { key: 'images', label: t('offerDetail.tabs.images'), count: offer.value.images?.length ?? 0 },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0 },
   { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0, unread: offer.value.emails?.filter((m) => m.unread).length ?? 0 },
+  { key: 'images', label: t('offerDetail.tabs.images'), count: offer.value.images?.length ?? 0 },
+  { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
 ])
 // the tab counts schedules still ahead, so a finished one stops drawing attention
 const upcomingSchedules = computed(() => {
@@ -245,18 +246,21 @@ async function removeEvent(e) {
     <RouterLink to="/offers" class="back">{{ $t('offerDetail.backToList') }}</RouterLink>
 
     <div class="page-head">
-      <div class="title">
-        <div class="t1">
-          <h1>
-            <a v-if="offer.source_url" :href="offer.source_url" target="_blank" rel="noopener" class="co-link" :title="$t('offerDetail.openSource')">{{ offer.company }}</a>
-            <template v-else>{{ offer.company }}</template>
-          </h1>
-          <StatusBadge :status="offer.status" />
+      <div class="head-main">
+        <CompanyLogo :offer="offer" :size="56" />
+        <div class="title">
+          <div class="t1">
+            <h1>
+              <a v-if="offer.source_url" :href="offer.source_url" target="_blank" rel="noopener" class="co-link" :title="$t('offerDetail.openSource')">{{ offer.company }}</a>
+              <template v-else>{{ offer.company }}</template>
+            </h1>
+            <StatusBadge :status="offer.status" />
+          </div>
+          <p>
+            {{ offer.position || $t('offerDetail.noPosition') }} ·
+            <SourceIcon :source="offer.source" />
+          </p>
         </div>
-        <p>
-          {{ offer.position || $t('offerDetail.noPosition') }} ·
-          <SourceIcon :source="offer.source" />
-        </p>
       </div>
       <div class="actions">
         <RouterLink :to="`/questions?offer=${offer.id}`" class="btn">
@@ -527,6 +531,7 @@ async function removeEvent(e) {
 .es-dl { margin-left: auto; font-size: 12px; }
 .back { display: inline-block; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
 .back:hover { color: var(--text); }
+.head-main { display: flex; align-items: center; gap: 16px; min-width: 0; }
 .t1 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .title p { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 14px; }
 .co-link { color: inherit; }

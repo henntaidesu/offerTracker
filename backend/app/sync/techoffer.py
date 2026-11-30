@@ -85,6 +85,7 @@ def normalize(raw: dict, status_label: str) -> dict | None:
         "received_at": parse_received(raw.get("maxMessageRegist")),
         "tags": ", ".join(tags),
         "notes": notes,
+        "logo": raw.get("cuserImage") if str(raw.get("cuserImage") or "").startswith("http") else "",
         "_latest_message": parse_received(raw.get("maxMessageRegist")),
     }
 

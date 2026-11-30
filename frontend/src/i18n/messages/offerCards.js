@@ -5,7 +5,6 @@ export default {
       title: '消息',
       me: '我',
       company: '企业',
-      more: '显示更早的消息（还有 {n} 条）',
     },
     postings: {
       title: '募集要項',
@@ -26,7 +25,6 @@ export default {
       title: 'Messages',
       me: 'Me',
       company: 'Company',
-      more: 'Show earlier messages ({n} more)',
     },
     postings: {
       title: 'Job postings',
@@ -47,7 +45,6 @@ export default {
       title: 'メッセージ',
       me: '自分',
       company: '企業',
-      more: 'それ以前のメッセージを表示（あと {n} 件）',
     },
     postings: {
       title: '募集要項',

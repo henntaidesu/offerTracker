@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 import sys
@@ -14,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from .database import (IMAGES_DIR, add_coded_event, add_event, connect, event_dict, get_db, get_settings, init_db, now_iso,
                        save_settings)
 from .i18n import get_lang
+from .logos import cached_logo, forget_logo, load_logo
 from .research import (ResearchError, batch_research, benchmark, benchmark_offer, key_status, list_models, list_runs,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
@@ -235,7 +237,23 @@ def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     db.commit()
     for name in files:  # the rows went with the offer (cascade); the files have to be removed by hand
         (IMAGES_DIR / name).unlink(missing_ok=True)
+    forget_logo(offer_id)
     return Response(status_code=204)
+
+
+LOGO_SLOTS = asyncio.Semaphore(3)  # the first load of a list asks for every logo at once; few downloads at a time
+
+
+@app.get("/api/offers/{offer_id}/logo")
+async def offer_logo(offer_id: int):
+    """The company's logo as a small PNG (made on the first request from the address the sync stored); 404 when it has none."""
+    file = cached_logo(offer_id)
+    if not file.exists():
+        async with LOGO_SLOTS:
+            file = await asyncio.to_thread(load_logo, offer_id)
+    if file is None:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    return FileResponse(file, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ---------- events ----------

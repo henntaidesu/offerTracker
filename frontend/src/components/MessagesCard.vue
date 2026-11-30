@@ -1,13 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { formatDateTime } from '../constants'
 
 const props = defineProps({ messages: { type: Array, required: true } })
-const PAGE = 10
-const shown = ref(PAGE)
 
-// newest first; older ones behind a "show more" button
-const visible = computed(() => [...props.messages].reverse().slice(0, shown.value))
+// newest first, all of them
+const visible = computed(() => [...props.messages].reverse())
 </script>
 
 <template>
@@ -24,9 +22,6 @@ const visible = computed(() => [...props.messages].reverse().slice(0, shown.valu
           <div class="body">{{ m.body }}</div>
         </li>
       </ul>
-      <button v-if="shown < messages.length" class="btn ghost sm more" @click="shown += PAGE">
-        {{ $t('offerCards.messages.more', { n: messages.length - shown }) }}
-      </button>
     </div>
   </div>
 </template>
@@ -38,6 +33,5 @@ const visible = computed(() => [...props.messages].reverse().slice(0, shown.valu
 .head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
 .who { color: var(--text-2); font-weight: 500; }
 .when { margin-left: auto; }
-.body { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.7; max-height: 320px; overflow-y: auto; }
-.more { margin-top: 10px; width: 100%; }
+.body { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.7; }
 </style>
