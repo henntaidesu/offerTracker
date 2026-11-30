@@ -47,7 +47,7 @@ onMounted(async () => {
 watch(() => props.offer.id, load)
 
 const days = computed(() => (mails.value ? buildTimeline(mails.value, mine.value) : []))
-const cutCount = computed(() => days.value.reduce((n, d) => n + d.nodes.filter((x) => x.derived).length, 0))
+const cutCount = computed(() => days.value.reduce((n, d) => n + d.nodes.reduce((k, x) => k + x.children.length, 0), 0))
 
 // taking a mail out sends it back to 待分配 on the mail page
 async function unassign(node) {
@@ -91,13 +91,13 @@ async function readAll() {
   }
 }
 
-// a message cut out of a mail points back to that mail
+// a quoted message that is shown elsewhere already points to that card
 const flash = ref('')
-async function goto(mailId) {
-  flash.value = `m${mailId}`
+async function goto(key) {
+  flash.value = key
   await nextTick()
-  document.getElementById(`mail-m${mailId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  setTimeout(() => { if (flash.value === `m${mailId}`) flash.value = '' }, 1600)
+  document.getElementById(`mail-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  setTimeout(() => { if (flash.value === key) flash.value = '' }, 1600)
 }
 
 const today = () => new Date(`${localNow().slice(0, 10)}T00:00:00`)
@@ -138,7 +138,7 @@ function dayAgo(date) {
             <span class="date">{{ dayLabel(d.date) }}</span>
             <span class="ago muted">{{ dayAgo(d.date) }}</span>
           </li>
-          <MailMessage v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash === n.key" @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" />
+          <MailMessage v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" />
         </template>
       </ol>
     </template>

@@ -1,7 +1,7 @@
 // Reads the plain-text body of a mail as a conversation. A reply carries the mails it answers inside it, either as
 // ">" quoted lines under an attribution ("On Mon, Oct 12, 2026 at 3:04 PM Foo <foo@bar.com> wrote:", "2026年10月15日(木) 10:12
 // Foo <foo@bar.com>:") or as a pasted header block ("差出人: … 送信日時: … 件名: …", "From: … Sent: …"). splitThread() cuts
-// those apart; buildTimeline() puts the cut-out messages of all mails of a company on one timeline.
+// those apart; buildTimeline() lays the mails of a company out by day, each with the messages cut out of it underneath.
 
 const QUOTE_RE = /^\s*>/
 const EMAIL_RE = /[\w.+%-]+@[\w-]+(?:\.[\w-]+)+/
@@ -204,52 +204,45 @@ export function ownSubject(node) {
 }
 
 /**
- * mails (newest first, with body) -> [{ date, nodes }] newest first. A node is a stored mail or a message cut out of
- * one; a cut-out message that is also stored as a mail of its own, or was already cut out of another mail, is left out.
+ * mails (newest first, with body) -> [{ date, nodes }] newest first, one node per stored mail. What was cut out of a mail
+ * hangs under it as node.children, one level deeper each: the mail answers level 1, which answers level 2, and so on.
+ * A cut-out message whose text is also a stored mail, or was already cut out of a newer mail, only points to that one
+ * (child.ref), so a history quoted again and again is shown once.
  */
 export function buildTimeline(mails, myAddrs = []) {
   const mine = new Set(myAddrs.filter(Boolean).map((a) => a.toLowerCase()))
-  const stored = []
-  const cut = []
-  mails.forEach((m, mi) => {
-    const segs = splitThread(m.body)
+  const threads = mails.map((m) => splitThread(m.body))
+  const nodes = mails.map((m, mi) => {
     const addr = (m.sender_addr ?? '').toLowerCase()
-    stored.push({
-      key: `m${m.id}`, derived: false, mailId: m.id, mail: m, order: mi * 1000,
-      at: m.sent_at, sortAt: m.sent_at, name: m.sender_name || m.sender_addr, addr, mine: mine.has(addr),
-      subject: m.subject, text: segs[0].text, raw: m.body, threadCount: segs.length - 1, unread: !!m.unread,
-    })
-    let prevAt = m.sent_at
-    segs.slice(1).forEach((s, si) => {
-      const sortAt = s.meta?.at ?? prevAt
-      prevAt = sortAt
-      const a = s.meta?.addr ?? ''
-      cut.push({
-        key: `m${m.id}-${si + 1}`, derived: true, mailId: m.id, order: mi * 1000 + si + 1,
-        at: s.meta?.at ?? null, sortAt, name: s.meta?.name || a, addr: a, mine: mine.has(a),
-        subject: s.meta?.subject ?? '', text: s.text, source: { id: m.id, at: m.sent_at, subject: m.subject },
-      })
+    return {
+      key: `m${m.id}`, derived: false, level: 0, mailId: m.id, mail: m, order: mi,
+      at: m.sent_at, name: m.sender_name || m.sender_addr, addr, mine: mine.has(addr),
+      subject: m.subject, text: threads[mi][0].text, raw: m.body, threadCount: threads[mi].length - 1, unread: !!m.unread,
+      children: [],
+    }
+  })
+
+  const seen = new Map(nodes.filter((n) => n.text).map((n) => [signature(n.text), n]))
+  nodes.forEach((n, mi) => {
+    threads[mi].slice(1).forEach((s, si) => {
+      const addr = s.meta?.addr ?? ''
+      const child = {
+        key: `${n.key}-${si + 1}`, derived: true, level: si + 1, mailId: n.mailId,
+        at: s.meta?.at ?? null, name: s.meta?.name || addr, addr, mine: mine.has(addr),
+        subject: s.meta?.subject ?? '', text: s.text, source: { id: n.mailId, at: n.at, subject: n.subject }, ref: null,
+      }
+      const sig = signature(s.text)
+      const twin = sig.length >= 10 ? seen.get(sig) : null
+      if (twin && twin !== n) child.ref = { key: twin.key, at: twin.at ?? twin.source?.at ?? null }
+      else if (sig.length >= 10) seen.set(sig, child)
+      n.children.push(child)
     })
   })
 
-  const seen = new Map(stored.filter((n) => n.text).map((n) => [signature(n.text), n]))
-  const kept = []
-  for (const n of cut) {
-    const sig = signature(n.text)
-    const twin = sig.length >= 10 ? seen.get(sig) : null
-    if (!twin) {
-      if (sig.length >= 10) seen.set(sig, n)
-      kept.push(n)
-    } else if (twin.derived && !twin.at && n.at) { // the same message seen again, this time with its time and sender
-      Object.assign(twin, { at: n.at, sortAt: n.sortAt, name: n.name || twin.name, addr: n.addr || twin.addr, mine: n.mine || twin.mine })
-    }
-  }
-
-  const byTime = (a, b) => (a.sortAt === b.sortAt ? 0 : (a.sortAt ?? '') < (b.sortAt ?? '') ? 1 : -1) // newest first; ISO strings sort as text
-  const nodes = [...stored, ...kept].sort((a, b) => byTime(a, b) || a.order - b.order)
+  const byTime = (a, b) => (a.at === b.at ? 0 : (a.at ?? '') < (b.at ?? '') ? 1 : -1) // newest first; ISO strings sort as text
   const days = []
-  for (const n of nodes) {
-    const date = n.sortAt?.slice(0, 10) ?? ''
+  for (const n of [...nodes].sort((a, b) => byTime(a, b) || a.order - b.order)) {
+    const date = n.at?.slice(0, 10) ?? ''
     if (days.at(-1)?.date !== date) days.push({ date, nodes: [] })
     days.at(-1).nodes.push(n)
   }
