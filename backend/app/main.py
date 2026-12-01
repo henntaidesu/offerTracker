@@ -19,8 +19,8 @@ from .logos import cached_logo, forget_logo, load_logo
 from .research import (ResearchError, batch_research, benchmark, benchmark_offer, key_status, list_models, list_runs,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
-from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, OfferIn, OfferPatch,
-                      SettingsPatch)
+from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
+                      OfferPatch, SettingsPatch)
 from .entry_sheets import ensure_all_standard
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
@@ -89,11 +89,11 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             "FROM job_postings WHERE offer_id = ? ORDER BY salary_monthly DESC, id", (offer_id,)
         )
     ]
-    offer["messages"] = [
-        dict(r)
+    offer["messages"] = [  # newest first
+        {**dict(r), "unread": bool(r["unread"])}
         for r in db.execute(
-            "SELECT id, direction, sender, category, body, sent_at FROM messages WHERE offer_id = ? "
-            "ORDER BY sent_at, id", (offer_id,)
+            "SELECT id, direction, sender, category, body, sent_at, unread FROM messages WHERE offer_id = ? "
+            "ORDER BY sent_at DESC, id DESC", (offer_id,)
         )
     ]
     offer["schedules"] = offer_schedules(db, offer_id)
@@ -254,6 +254,26 @@ async def offer_logo(offer_id: int):
     if file is None:
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
     return FileResponse(file, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ---------- messages ----------
+
+@app.post("/api/offers/{offer_id}/messages/read")
+def read_offer_messages(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Marks every unread message of the company as read."""
+    fetch_offer(db, offer_id)
+    marked = db.execute("UPDATE messages SET unread = 0 WHERE offer_id = ? AND unread = 1", (offer_id,)).rowcount
+    db.commit()
+    return {"marked": marked}
+
+
+@app.patch("/api/messages/{message_id}")
+def update_message(message_id: int, payload: MessagePatch, db: sqlite3.Connection = Depends(get_db)):
+    """Marks one message read (read true) or unread (false)."""
+    if db.execute("UPDATE messages SET unread = ? WHERE id = ?", (0 if payload.read else 1, message_id)).rowcount == 0:
+        raise HTTPException(404, detail={"code": "errors.message_not_found"})
+    db.commit()
+    return {"id": message_id, "unread": not payload.read}
 
 
 # ---------- events ----------

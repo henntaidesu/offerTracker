@@ -22,10 +22,6 @@ SALARY_MARK = "【初任給・待遇】"  # header of the 初任給 note earlier
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 TIMEOUT = 300
-CALL_DEADLINE = 900  # one streamed call may not run longer than this: keep-alive lines would otherwise hold it open forever
-# reasoning tokens count toward max_tokens, so a thinking model gets this budget instead of the per-call one
-THINKING_MAX_TOKENS = 32768
-_thinking_models: set[str] = set()  # models seen reasoning before they answer (the name alone does not tell)
 EXTRACT_WORKERS = 6
 
 # (key, label, weight, rubric for the model)
@@ -620,11 +616,8 @@ class Trace:
 
 def _stream(req: urllib.request.Request, call: dict):
     """Read a streamed chat completion (SSE) into call: reasoning (thinking models only), content, usage."""
-    deadline = time.time() + CALL_DEADLINE
     with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
         for raw in res:
-            if time.time() > deadline:
-                raise TimeoutError(f"no complete answer after {CALL_DEADLINE}s")
             line = raw.decode("utf-8", "replace").strip()
             if not line.startswith("data:"):
                 continue  # blank separators and ': keep-alive' comments
@@ -647,24 +640,23 @@ def _stream(req: urllib.request.Request, call: dict):
                     call["finish_reason"] = choice["finish_reason"]
 
 
-def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature: float = 0.3, call: dict | None = None) -> dict:
+def _chat(messages: list[dict], model: str, temperature: float = 0.3, call: dict | None = None) -> dict:
     """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out.
     The answer is streamed into call (a Trace call) so the page can show the reasoning while it is written.
 
-    The answer is not always JSON: a thinking model can spend the whole max_tokens on reasoning (finish_reason
-    'length', the answer empty or cut off), and any model may occasionally wrap or garble it. A cut-off answer is
-    asked again with THINKING_MAX_TOKENS, and an answer that does not parse is asked once more."""
+    No max_tokens is sent: reasoning tokens count toward it, so any cap we picked would let a thinking model spend
+    it on reasoning alone (finish_reason 'length', the answer empty or cut off). The server's own limit applies.
+    The answer is not always JSON, and any model may occasionally wrap or garble it: an answer that does not
+    parse is asked once more."""
     key = api_key()
     if not key:
         raise ResearchError("research.no_api_key")
     call = call if call is not None else {"reasoning": "", "content": ""}
-    budget = max(max_tokens, THINKING_MAX_TOKENS) if model == "deepseek-reasoner" or model in _thinking_models else max_tokens
     reasked = False
     started = time.time()
     try:
         while True:
-            body = {"model": model, "messages": messages, "max_tokens": budget,
-                    "stream": True, "stream_options": {"include_usage": True}}
+            body = {"model": model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
             if model != "deepseek-reasoner":
                 body["response_format"] = {"type": "json_object"}
                 body["temperature"] = temperature
@@ -681,18 +673,13 @@ def _chat(messages: list[dict], model: str, max_tokens: int = 8192, temperature:
                 raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
             except (urllib.error.URLError, TimeoutError, OSError) as e:
                 raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
-            if call["reasoning"]:
-                _thinking_models.add(model)
-            truncated = call.get("finish_reason") == "length"
             try:
                 return _parse_json(call["content"])
             except ValueError as e:
-                if truncated and budget < THINKING_MAX_TOKENS:
-                    budget = THINKING_MAX_TOKENS
-                elif not truncated and not reasked:
-                    reasked = True
-                else:
+                if reasked:
+                    truncated = call.get("finish_reason") == "length"
                     raise ResearchError("research.deepseek_truncated" if truncated else "research.deepseek_bad_json") from e
+                reasked = True
     except ResearchError as e:
         call["error"] = {"code": e.code, "params": e.params}
         raise
@@ -718,7 +705,7 @@ def extract_page(company: str, page: dict, model: str, trace: Trace | None = Non
     ]
     call = trace.call("research.stage_extract", f"[{page['n']}] {page['title'] or page['url']}", model, messages) if trace else None
     try:
-        out = _chat(messages, model, max_tokens=3000, temperature=0.1, call=call)
+        out = _chat(messages, model, temperature=0.1, call=call)
     except ResearchError as e:
         if e.code == "research.no_api_key":
             raise
@@ -850,7 +837,7 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
     ]
     call = trace.call("research.stage_followup", company, model, messages) if trace else None
     try:
-        out = _chat(messages, model, max_tokens=6000, temperature=0.1, call=call)
+        out = _chat(messages, model, temperature=0.1, call=call)
     except ResearchError as e:
         if e.code == "research.no_api_key":
             raise

@@ -1,37 +1,150 @@
 <script setup>
 import { computed } from 'vue'
-import { formatDateTime } from '../constants'
+import { useI18n } from 'vue-i18n'
+import { api } from '../api'
+import { toast } from '../toast'
+import { dayAgo, dayLabel } from '../timeline'
 
-const props = defineProps({ messages: { type: Array, required: true } })
+// offer.messages comes newest first and is laid out by day, like the 邮件 tab. A message the sync stored is unread until
+// it is clicked (or all are read at once)
+const props = defineProps({ offer: { type: Object, required: true } })
+const emit = defineEmits(['update:offer'])
+const { t } = useI18n()
 
-// newest first, all of them
-const visible = computed(() => [...props.messages].reverse())
+const unreadCount = computed(() => props.offer.messages.filter((m) => m.unread).length)
+
+const days = computed(() => {
+  const out = []
+  for (const m of props.offer.messages) {
+    const date = m.sent_at?.slice(0, 10) ?? ''
+    if (out.at(-1)?.date !== date) out.push({ date, items: [] })
+    out.at(-1).items.push(m)
+  }
+  return out
+})
+
+const label = (date) => dayLabel(date, t('offerCards.messages.unknownDate'))
+const mine = (m) => m.direction === 'out'
+const name = (m) => m.sender || (mine(m) ? t('offerCards.messages.me') : t('offerCards.messages.company'))
+const initial = (m) => [...name(m)].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '?'
+// a message sits under its day, so it carries only the time of day (none when the site gave a date only)
+const clock = (m) => {
+  const hm = m.sent_at?.slice(11, 16) ?? ''
+  return hm && hm !== '00:00' ? hm : ''
+}
+
+function setUnread(ids, flag) {
+  emit('update:offer', { ...props.offer, messages: props.offer.messages.map((m) => (ids.includes(m.id) ? { ...m, unread: flag } : m)) })
+}
+
+async function markRead(m) {
+  if (!m.unread) return
+  setUnread([m.id], false)
+  try {
+    await api.updateMessage(m.id, { read: true })
+  } catch (e) {
+    setUnread([m.id], true)
+    toast(e.message, 'err')
+  }
+}
+
+async function readAll() {
+  const ids = props.offer.messages.filter((m) => m.unread).map((m) => m.id)
+  try {
+    await api.readMessages(props.offer.id)
+    setUnread(ids, false)
+    toast(t('offerCards.messages.readAllDone', { n: ids.length }))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
 </script>
 
 <template>
-  <div class="card">
-    <div class="card-head"><h2>{{ $t('offerCards.messages.title') }}</h2><span class="muted num">{{ messages.length }}</span></div>
-    <div class="card-body">
-      <ul class="thread">
-        <li v-for="m in visible" :key="m.id" :class="m.direction">
-          <div class="head">
-            <span class="who">{{ m.sender || (m.direction === 'out' ? $t('offerCards.messages.me') : $t('offerCards.messages.company')) }}</span>
-            <span v-if="m.category" class="tag">{{ m.category }}</span>
-            <span class="num muted when">{{ formatDateTime(m.sent_at) }}</span>
-          </div>
-          <div class="body">{{ m.body }}</div>
-        </li>
-      </ul>
+  <div class="msg-tab">
+    <div class="bar">
+      <h2>{{ $t('offerCards.messages.title') }}</h2>
+      <span class="muted num">{{ offer.messages.length }}</span>
+      <span v-if="unreadCount" class="new num">{{ unreadCount }} {{ $t('offerCards.messages.unread') }}</span>
+      <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
     </div>
+
+    <ol class="tl">
+      <template v-for="d in days" :key="d.date">
+        <li class="day">
+          <span class="date">{{ label(d.date) }}</span>
+          <span class="ago muted">{{ dayAgo(d.date) }}</span>
+        </li>
+        <li v-for="m in d.items" :key="m.id" class="msg" :class="{ mine: mine(m), unread: m.unread }">
+          <span class="dot" />
+          <article class="card box" @click="markRead(m)">
+            <header class="head">
+              <span class="avatar">{{ initial(m) }}</span>
+              <span class="name">{{ name(m) }}</span>
+              <span v-if="m.category" class="tag kind">{{ m.category }}</span>
+              <button v-if="m.unread" type="button" class="unread-tag" :title="$t('offerCards.messages.markRead')" @click.stop="markRead(m)">
+                {{ $t('offerCards.messages.unread') }}
+              </button>
+              <span class="when num muted">{{ clock(m) }}</span>
+            </header>
+            <div class="text">{{ m.body }}</div>
+          </article>
+        </li>
+      </template>
+    </ol>
   </div>
 </template>
 
 <style scoped>
-.thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.thread li { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--border-strong); }
-.thread li.out { background: var(--accent-soft); border-left-color: var(--accent); margin-left: 24px; }
-.head { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
-.who { color: var(--text-2); font-weight: 500; }
-.when { margin-left: auto; }
-.body { white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.7; }
+.bar { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.new { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent); color: #fff; }
+.read-all { margin-left: auto; align-self: center; }
+
+/* the rail runs through every day; a ring marks each day, a dot each message (same as the 邮件 tab) */
+.tl { list-style: none; margin: 0; padding: 0 0 0 28px; position: relative; }
+.tl::before { content: ''; position: absolute; left: 8px; top: 18px; bottom: 0; width: 2px; background: var(--border-strong); border-radius: 1px; }
+.day { position: relative; display: flex; align-items: baseline; gap: 10px; margin: 18px 0 10px; font-size: 13px; }
+.day:first-child { margin-top: 12px; }
+.day::before {
+  content: ''; position: absolute; left: -26px; top: 3px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--bg); border: 2px solid var(--accent); box-shadow: 0 0 0 3px var(--bg);
+}
+.date { font-weight: 600; }
+.ago { font-size: 12px; }
+
+.msg { position: relative; margin-bottom: 10px; }
+.box { padding: 12px 14px; }
+.dot {
+  position: absolute; left: -24px; top: 17px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--text-2); box-shadow: 0 0 0 3px var(--bg);
+}
+.msg.mine > .dot { background: var(--accent); }
+.msg.mine > .box { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+
+/* unread: an accent edge on the card, a filled accent dot on the rail and an "unread" pill; a click on the card clears it */
+.msg.unread > .box { box-shadow: inset 3px 0 0 var(--accent); cursor: pointer; }
+.msg.unread > .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-soft); }
+.unread-tag {
+  flex: none; height: 18px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--accent); color: #fff;
+  font: 600 11px var(--font); cursor: pointer;
+}
+.unread-tag:hover { background: #4a7cf0; }
+
+.head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.avatar {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface-3); color: var(--text-2); font: 600 12px var(--font);
+}
+.msg.mine > .box .avatar { background: var(--accent-soft); color: var(--accent); }
+.name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.kind { flex: none; font-size: 11px; padding: 0 7px; }
+.when { flex: none; margin-left: auto; font-size: 12px; min-width: 40px; text-align: right; }
+.text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .tl { padding-left: 22px; }
+  .tl::before { left: 5px; }
+  .day::before { left: -23px; }
+  .dot { left: -21px; }
+}
 </style>

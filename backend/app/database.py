@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body        TEXT    NOT NULL DEFAULT '',
     sent_at     TEXT,
     fetched_at  TEXT    NOT NULL,
+    unread      INTEGER NOT NULL DEFAULT 0,    -- 1 = a message from the company stored by a sync and not opened yet
     UNIQUE (source, external_id)
 );
 
@@ -438,6 +439,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE emails ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the mails stored so far count as read
+        if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}:
+            conn.execute("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the messages stored so far count as read
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
             conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中

@@ -64,6 +64,8 @@ export const api = {
   deleteOffer: (id) => request('DELETE', `/offers/${id}`),
   addEvent: (id, data) => request('POST', `/offers/${id}/events`, data),
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
+  updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
+  readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

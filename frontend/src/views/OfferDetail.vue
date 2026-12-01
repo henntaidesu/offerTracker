@@ -36,7 +36,7 @@ const nextForm = reactive(emptyNext())
 // the record type is typed freely; suggest the built-in event types plus every type used before on this offer
 const typeSuggestions = computed(() => [...new Set([
   ...EVENT_TYPES.filter((e) => !['status', 'next'].includes(e.key)).map((e) => e.label),
-  t('offerDetail.typeEs'), t('offerDetail.typeAptitude'),
+  t('offerDetail.typeEs'), t('offerDetail.typeAptitude'), t('offerDetail.typeBriefing'),
   ...offer.value.events.map((e) => e.title_params?.kind).filter(Boolean),
 ])])
 const nextInput = ref(null)
@@ -60,8 +60,10 @@ const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },
   { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
-  { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0 },
-  { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0, unread: offer.value.emails?.filter((m) => m.unread).length ?? 0 },
+  { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0,
+    unread: offer.value.messages?.filter((m) => m.unread).length ?? 0, unreadTip: t('offerCards.messages.unreadTip') },
+  { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0,
+    unread: offer.value.emails?.filter((m) => m.unread).length ?? 0, unreadTip: t('mail.unreadTip') },
   { key: 'images', label: t('offerDetail.tabs.images'), count: offer.value.images?.length ?? 0 },
   { key: 'notes', label: t('offerDetail.tabs.notes'), dot: !!offer.value.notes },
 ])
@@ -302,7 +304,7 @@ async function removeEvent(e) {
         {{ t.label }}
         <span v-if="t.count" class="num cnt">{{ t.count }}</span>
         <span v-else-if="t.dot" class="tdot" />
-        <span v-if="t.unread" class="num cnt hot" :title="$t('mail.unreadTip')">{{ t.unread }}</span>
+        <span v-if="t.unread" class="num cnt hot" :title="t.unreadTip">{{ t.unread }}</span>
       </RouterLink>
     </nav>
 
@@ -333,7 +335,7 @@ async function removeEvent(e) {
     <MailCard v-else-if="tab === 'mail'" v-model:offer="offer" />
 
     <template v-else-if="tab === 'messages'">
-      <MessagesCard v-if="offer.messages?.length" :messages="offer.messages" />
+      <MessagesCard v-if="offer.messages?.length" v-model:offer="offer" />
       <div v-else class="card"><div class="empty">{{ $t('offerDetail.noMessages') }}</div></div>
     </template>
 

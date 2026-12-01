@@ -223,12 +223,14 @@ class SyncJob:
         now = now_iso()
         new_in, added = [], 0
         for m in it.get("messages") or []:
+            direction = m.get("direction") or "in"
             inserted = db.execute(
                 """INSERT OR IGNORE INTO messages (offer_id, source, external_id, direction, sender, category,
-                                                  body, sent_at, fetched_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (offer_id, self.source, str(m["external_id"]), m.get("direction") or "in", m.get("sender") or "",
-                 m.get("category") or "", m.get("body") or "", m.get("sent_at"), now),
+                                                  body, sent_at, fetched_at, unread)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                # what the company wrote and the sync stores for the first time is unread; my own messages never are
+                (offer_id, self.source, str(m["external_id"]), direction, m.get("sender") or "",
+                 m.get("category") or "", m.get("body") or "", m.get("sent_at"), now, int(direction != "out")),
             ).rowcount
             added += inserted
             if inserted and m.get("direction") != "out":

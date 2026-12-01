@@ -197,6 +197,10 @@ class MailPatch(BaseModel):
     read: bool | None = None
 
 
+class MessagePatch(BaseModel):
+    read: bool  # False = back to unread
+
+
 class MailExcludeIn(BaseModel):
     """A sender to leave out: 'name@host' (one address) or '@host' (a whole domain); a bare 'host' means the domain."""
     model_config = ConfigDict(str_strip_whitespace=True)

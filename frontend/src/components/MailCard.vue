@@ -3,9 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
-import { localNow } from '../constants'
-import { intlLocale } from '../i18n'
 import { buildTimeline } from '../mailThread'
+import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
@@ -100,19 +99,7 @@ async function goto(key) {
   setTimeout(() => { if (flash.value === key) flash.value = '' }, 1600)
 }
 
-const today = () => new Date(`${localNow().slice(0, 10)}T00:00:00`)
-const day = (date) => new Date(`${date}T00:00:00`)
-const dayLabel = (date) =>
-  date ? day(date).toLocaleDateString(intlLocale(), { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }) : t('mail.card.unknownDate')
-// "today", "3 days ago", "2 months ago": how far back a day is, without counting on the calendar
-function dayAgo(date) {
-  if (!date) return ''
-  const n = Math.round((today() - day(date)) / 86400000)
-  if (n < 0) return ''
-  const rtf = new Intl.RelativeTimeFormat(intlLocale(), { numeric: 'auto' })
-  if (n < 31) return rtf.format(-n, 'day')
-  return n < 365 ? rtf.format(-Math.floor(n / 30), 'month') : rtf.format(-Math.floor(n / 365), 'year')
-}
+const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
 </script>
 
 <template>
@@ -135,7 +122,7 @@ function dayAgo(date) {
       <ol class="tl">
         <template v-for="d in days" :key="d.date">
           <li class="day">
-            <span class="date">{{ dayLabel(d.date) }}</span>
+            <span class="date">{{ label(d.date) }}</span>
             <span class="ago muted">{{ dayAgo(d.date) }}</span>
           </li>
           <MailMessage v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" />
