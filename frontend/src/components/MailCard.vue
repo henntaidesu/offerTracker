@@ -1,17 +1,20 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
 import { buildTimeline } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
+import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
+const route = useRoute()
 
 const PAGE = 200
 const mails = ref(null) // the company's mails with their text; null until loaded
@@ -29,7 +32,10 @@ async function load() {
       all.push(...res.items)
       if (!res.items.length || all.length >= res.total) break
     }
-    if (mark === seq) mails.value = all
+    if (mark === seq) {
+      mails.value = all
+      focusFromRoute()
+    }
   } catch (e) {
     if (mark !== seq) return
     toast(e.message, 'err')
@@ -123,6 +129,12 @@ async function goto(key) {
   setTimeout(() => { if (flash.value === key) flash.value = '' }, 1600)
 }
 
+// the AI 分析 on the 消息 tab sends here with ?focus=<mail id>: scroll to that mail once the list is on screen
+function focusFromRoute() {
+  const id = Number(route.query.focus)
+  if (id) goto(`m${id}`)
+}
+
 const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
 </script>
 
@@ -135,6 +147,8 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
       <span v-if="cutCount" class="muted small">· {{ $t('mail.card.cutCount', { n: cutCount }) }}</span>
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('mail.card.readAll') }}</button>
     </div>
+
+    <MessageAnalysis v-if="offer.emails.length" tab="mail" :offer="offer" @goto="(id) => goto(`m${id}`)" />
 
     <OutboxPanel :offer-id="offer.id" kind="mail" @sent="onReplySent" />
 

@@ -208,17 +208,9 @@ CREATE TABLE IF NOT EXISTS outbox (
     created_at  TEXT    NOT NULL
 );
 
--- AI 分析 of the 消息 tab: the latest one of each offer (a new analysis replaces it). result is JSON {summary, actions, waiting,
--- message_count, latest_message_id}; confirmed_at is when the user ticked 已确认 (NULL = not yet), which folds it on the page
+-- AI 分析 of an offer's messages and mails (the 消息 and 邮件 tabs show the same one): the latest one of each offer (a new analysis
+-- replaces it). result is JSON, see analyze.py; confirmed_at is when the user ticked 已确认 (NULL = not yet), which folds it on the page
 CREATE TABLE IF NOT EXISTS message_analyses (
-    offer_id     INTEGER PRIMARY KEY REFERENCES offers(id) ON DELETE CASCADE,
-    result       TEXT NOT NULL,
-    created_at   TEXT NOT NULL,
-    confirmed_at TEXT
-);
-
--- the same for the 邮件 tab: the latest AI 分析 of an offer's mails (message_count / latest_message_id / message_id count mails)
-CREATE TABLE IF NOT EXISTS mail_analyses (
     offer_id     INTEGER PRIMARY KEY REFERENCES offers(id) ON DELETE CASCADE,
     result       TEXT NOT NULL,
     created_at   TEXT NOT NULL,

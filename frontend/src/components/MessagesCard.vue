@@ -1,6 +1,7 @@
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { linkParts } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
@@ -15,6 +16,7 @@ import ReplyButton from './ReplyButton.vue'
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
+const route = useRoute()
 
 const unreadCount = computed(() => props.offer.messages.filter((m) => m.unread).length)
 
@@ -65,6 +67,12 @@ async function reveal(id) {
   flashTimer = setTimeout(() => (flashing.value = null), 1800)
 }
 
+// the AI 分析 on the 邮件 tab sends here with ?focus=<message id>
+onMounted(() => {
+  const id = Number(route.query.focus)
+  if (id) reveal(id)
+})
+
 // 解析日程: the interview / 说明会 times in a message are added to the 日程 tab
 const parsing = ref(null) // id of the message being read
 
@@ -107,7 +115,7 @@ async function readAll() {
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
     </div>
 
-    <MessageAnalysis :offer="offer" @goto="reveal" />
+    <MessageAnalysis tab="messages" :offer="offer" @goto="reveal" />
 
     <OutboxPanel :offer-id="offer.id" kind="message" @sent="refreshEvents" />
 

@@ -66,12 +66,10 @@ export const api = {
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
   readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
-  getAnalysis: (offerId) => request('GET', `/offers/${offerId}/messages/analysis`), // the saved AI 分析 of the messages ({summary, actions, waiting, ...}), or null
-  analyzeMessages: (offerId) => request('POST', `/offers/${offerId}/messages/analyze`), // AI reads the messages; the result replaces the saved analysis
-  confirmAnalysis: (offerId) => request('POST', `/offers/${offerId}/messages/analysis/confirm`), // 已确认: returns the analysis with confirmed_at set
-  getMailAnalysis: (offerId) => request('GET', `/offers/${offerId}/mail/analysis`), // the same three for the mails (message_id = a mail id)
-  analyzeMail: (offerId) => request('POST', `/offers/${offerId}/mail/analyze`),
-  confirmMailAnalysis: (offerId) => request('POST', `/offers/${offerId}/mail/analysis/confirm`),
+  getAnalysis: (offerId) => request('GET', `/offers/${offerId}/analysis`), // the saved AI 分析 of the messages and mails ({summary, actions, waiting, ...}), or null
+  analyzeOffer: (offerId) => request('POST', `/offers/${offerId}/analyze`), // AI reads the messages and mails; the result replaces the saved analysis
+  confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
+  unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

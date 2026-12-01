@@ -5,13 +5,15 @@ import { t } from './i18n'
 import { refreshReminders } from './reminders'
 import { toast } from './toast'
 
-// the 日程 read out of a message, waiting for the user to confirm them (components/ScheduleParseDialog.vue, mounted in App.vue)
-export const parseState = reactive({ open: false, offer: null, items: [] })
+// the 日程 read out of a message, waiting for the user to confirm them (components/ScheduleParseDialog.vue, mounted in App.vue),
+// with the text that was read and where in it each answer comes from: reason = the model's one line, skipped = passages it left out.
+// Without any 日程 the dialog only explains why.
+export const parseState = reactive({ open: false, offer: null, items: [], text: '', subject: '', reason: '', skipped: [] })
 let resolver = null
 
-function askConfirm(offer, items) {
+function askConfirm(offer, info) {
   resolver?.([]) // a new question replaces one nobody answered
-  Object.assign(parseState, { open: true, offer: { id: offer.id, company: offer.company }, items })
+  Object.assign(parseState, { open: true, offer: { id: offer.id, company: offer.company }, ...info })
   return new Promise((resolve) => {
     resolver = resolve
   })
@@ -35,12 +37,12 @@ export async function parseSchedules(offer, { text, subject = '', sentAt = null 
     return null
   }
   try {
-    const { schedules } = await api.parseSchedules(offer.id, { text, subject, sent_at: sentAt })
-    if (!schedules.length) {
+    const { schedules, reason = '', skipped = [] } = await api.parseSchedules(offer.id, { text, subject, sent_at: sentAt })
+    if (!schedules.length && !reason && !skipped.length) {
       toast(t('schedule.parse.none'))
       return null
     }
-    const created = await askConfirm(offer, schedules)
+    const created = await askConfirm(offer, { items: schedules, text, subject, reason, skipped })
     if (!created.length) return null
     const fresh = await api.getOffer(offer.id) // the backend also put each 日程 on the 进展 timeline
     refreshReminders()
