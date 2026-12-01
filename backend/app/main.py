@@ -22,6 +22,7 @@ from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch)
 from .entry_sheets import ensure_all_standard
+from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
@@ -29,6 +30,8 @@ from .questions import router as questions_router
 from .schedules import offer_schedules
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
+from .sync_tasks import router as sync_tasks_router
+from .sync_tasks import start_scheduler, stop_scheduler
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
@@ -51,12 +54,16 @@ async def lifespan(_: FastAPI):
     with connect() as conn:
         ensure_all_standard(conn)  # every sheet carries the built-in questions, including ones made before they existed
         apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
+    start_scheduler()  # scheduled site syncs (settings page)
     yield
+    stop_scheduler()
 
 
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
 app.include_router(schedules_router)
+app.include_router(sync_tasks_router)
+app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
 app.add_middleware(
@@ -401,7 +408,7 @@ def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return {**get_settings(db), **key_status(), **login_status(db, [*JOBS, "gmail"], reveal=("gmail",)), "benchmark": benchmark(db)}
+    return {**get_settings(db), **key_status(db), **login_status(db, [*JOBS, "gmail"]), "benchmark": benchmark(db)}
 
 
 @app.put("/api/settings")

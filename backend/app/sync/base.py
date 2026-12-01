@@ -45,15 +45,13 @@ def save_login(db, source: str, email: str | None = None, password: str | None =
             db.execute("DELETE FROM settings WHERE key = ?", (key,))
 
 
-def login_status(db, sources, reveal=()) -> dict:
-    """For the settings page: the email and whether a password is stored. The password itself only leaves for the
-    sources in reveal (the Gmail app password, which the page shows); the site passwords never do."""
+def login_status(db, sources) -> dict:
+    """For the settings page: the email and password as stored (the page shows them), and whether a password is stored."""
     out = {}
     for source in sources:
         login = get_login(db, source)
-        out[source] = {"email": login.get("email", ""), "has_password": bool(login.get("password"))}
-        if source in reveal:
-            out[source]["password"] = login.get("password", "")
+        out[source] = {"email": login.get("email", ""), "password": login.get("password", ""),
+                       "has_password": bool(login.get("password"))}
     return {"logins": out}
 
 
@@ -81,7 +79,23 @@ class SyncJob:
         with self._lock:
             return {"source": self.source, "label": self.label, **self._state}
 
-    def start(self) -> bool:
+    def start(self, scheduled: bool = False) -> bool:
+        """``scheduled``: started by 定时同步, where Chrome must stay headless; that needs the login stored in the
+        settings (see browser.run), so without one nothing is started and the status says why."""
+        with self._lock:
+            if self._state["state"] in RUNNING:
+                return False
+        if scheduled:
+            db = connect()
+            try:
+                login = get_login(db, self.source)
+            finally:
+                db.close()
+            if not (login.get("email") and login.get("password")):
+                with self._lock:
+                    self._state = {"state": "error", "code": "sync.scheduled_needs_login", "params": {"site": self.label},
+                                   "result": None, "started_at": now_iso(), "finished_at": now_iso()}
+                return False
         with self._lock:
             if self._state["state"] in RUNNING:
                 return False

@@ -19,7 +19,7 @@ from .schemas import ACTIVE_STATUSES
 from .webresearch import SearchUnavailable, gather, gather_followup
 
 SALARY_MARK = "【初任給・待遇】"  # header of the 初任給 note earlier syncs appended to offer notes
-API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings() so it is never echoed
+API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings(), read by key_status() for the settings page
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
 TIMEOUT = 300
 EXTRACT_WORKERS = 6
@@ -295,15 +295,20 @@ def _schema_text() -> str:
 {dims}"""
 
 
+def stored_api_key(db: sqlite3.Connection) -> str:
+    """The key saved on the settings page ('' = none); the env var is not looked at."""
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (API_KEY_SETTING,)).fetchone()
+    return json.loads(row["value"]).strip() if row else ""
+
+
 def api_key() -> str | None:
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not key:
         db = connect()
         try:
-            row = db.execute("SELECT value FROM settings WHERE key = ?", (API_KEY_SETTING,)).fetchone()
+            key = stored_api_key(db)
         finally:
             db.close()
-        key = json.loads(row["value"]).strip() if row else ""
     return key or None
 
 
@@ -341,11 +346,13 @@ def save_api_key(db: sqlite3.Connection, key: str) -> None:
         db.execute("DELETE FROM settings WHERE key = ?", (API_KEY_SETTING,))
 
 
-def key_status() -> dict:
+def key_status(db: sqlite3.Connection) -> dict:
+    """deepseek_key: the key in use, masked (env wins over the saved one); deepseek_api_key: the saved one, as typed."""
     key = api_key()
     return {
         "deepseek_key": f"{key[:5]}…{key[-4:]}" if key and len(key) > 12 else ("••••••••" if key else ""),
         "deepseek_key_from_env": bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()),
+        "deepseek_api_key": stored_api_key(db),
     }
 
 

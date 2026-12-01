@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
-import { formatDateTime } from '../constants'
 import MailRow from '../components/MailRow.vue'
 import Modal from '../components/Modal.vue'
 
@@ -278,24 +277,15 @@ async function cancelFetch() {
     <div class="page-head">
       <div>
         <h1>{{ $t('mail.title') }}</h1>
-        <p>{{ $t('mail.subtitle') }}</p>
       </div>
       <div class="head-actions">
         <button class="btn" :disabled="matching || running" @click="autoMatch">{{ $t('mail.match') }}</button>
         <template v-if="job">
-          <span v-if="job.first_done && job.last_fetched_at" class="muted small last">
-            {{ $t('mail.lastFetched', { time: formatDateTime(job.last_fetched_at) }) }}
-          </span>
           <button v-if="running" class="btn danger" @click="cancelFetch">{{ $t('mail.stop') }}</button>
-          <!-- before the first fetch there is only that button; after it, the new-mail one leads and a re-read is a quiet extra -->
-          <template v-if="job.first_done">
-            <button class="btn ghost" :disabled="running || !configured" :title="$t('mail.fetchAllHint')" @click="startFetch('first')">
-              {{ $t('mail.fetchAll') }}
-            </button>
-            <button class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchNewHint')" @click="startFetch('new')">
-              {{ running ? $t('mail.fetching') : $t('mail.fetchNew') }}
-            </button>
-          </template>
+          <!-- before the first fetch there is only that button; after it, only new mail is fetched -->
+          <button v-if="job.first_done" class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchNewHint')" @click="startFetch('new')">
+            {{ running ? $t('mail.fetching') : $t('mail.fetchNew') }}
+          </button>
           <button v-else class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchFirstHint')" @click="startFetch('first')">
             {{ running ? $t('mail.fetching') : $t('mail.fetchFirst') }}
           </button>
@@ -387,7 +377,6 @@ async function cancelFetch() {
 
 <style scoped>
 .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.last { margin-right: 4px; }
 .notice { margin-bottom: 14px; border-left: 3px solid var(--warn); }
 .notice-body { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .job { margin-bottom: 14px; border-left: 3px solid var(--accent); }

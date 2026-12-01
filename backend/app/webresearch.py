@@ -5,6 +5,7 @@ fetches the pages that are about the company and returns their plain text. No AP
 """
 import hashlib
 import html
+import http.client
 import json
 import random
 import re
@@ -128,6 +129,10 @@ def _name_in(name: str, text: str) -> bool:
 
 def _squash(text: str) -> str:
     return re.sub(r"[\s・･　]", "", unicodedata.normalize("NFKC", text))
+
+
+# an unreachable / misbehaving page is skipped; http.client.HTTPException covers e.g. "got more than 100 headers"
+FETCH_ERRORS = (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError)
 
 
 def _get(url: str, data: bytes | None = None) -> tuple[str, str]:
@@ -423,7 +428,7 @@ def crawl_official(site: str, seeds: list[str], progress=None) -> list[dict]:
     def fetch(url):
         try:
             return _get(url)
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except FETCH_ERRORS:
             return None
 
     while queue and len(pages) < MAX_OFFICIAL_PAGES:
@@ -479,7 +484,7 @@ def _fetch(company: str, item: dict, keys: list[str]) -> dict | None:
     """One search result -> page dict, or None when it is unreachable or does not mention the company."""
     try:
         final, body = _get(item["url"])
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+    except FETCH_ERRORS:
         return None
     title, text = page_text(body)
     if not mentions(company, title, text):

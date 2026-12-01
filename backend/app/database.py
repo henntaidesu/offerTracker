@@ -246,6 +246,33 @@ CREATE TABLE IF NOT EXISTS mail_excluded (
     created_at TEXT NOT NULL
 );
 
+-- 定时同步: a site sync that starts by itself (sync_tasks.py); times are local
+CREATE TABLE IF NOT EXISTS sync_tasks (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    source           TEXT    NOT NULL,              -- key of sync.JOBS
+    mode             TEXT    NOT NULL,              -- 'interval' = every interval_minutes, 'daily' = every day at daily_time
+    interval_minutes INTEGER,
+    daily_time       TEXT,                          -- HH:MM
+    enabled          INTEGER NOT NULL DEFAULT 1,
+    last_run_at      TEXT,                          -- YYYY-MM-DDTHH:MM:SS; NULL = never ran
+    armed_at         TEXT    NOT NULL               -- counting starts here: set on creation, re-enabling and schedule changes
+);
+
+-- 日历同步 (calsync): which 日程 is which event of the connected Google / iCloud calendar, and the state both had at the
+-- last sync (remote etag, the schedule's updated_at). No foreign key: a link left by a deleted schedule makes the next sync
+-- delete its event in the calendar.
+CREATE TABLE IF NOT EXISTS calendar_links (
+    provider       TEXT    NOT NULL,              -- google / icloud
+    schedule_id    INTEGER NOT NULL,
+    remote_id      TEXT    NOT NULL,              -- Google event id / CalDAV object URL
+    etag           TEXT    NOT NULL DEFAULT '',
+    remote_updated TEXT,                          -- the event's last change, local time
+    local_updated  TEXT    NOT NULL DEFAULT '',   -- schedules.updated_at when last synced
+    synced_at      TEXT    NOT NULL,
+    PRIMARY KEY (provider, schedule_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_calendar_links_remote ON calendar_links(provider, remote_id);
+
 CREATE INDEX IF NOT EXISTS idx_emails_offer ON emails(offer_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at);
 CREATE INDEX IF NOT EXISTS idx_offer_images ON offer_images(offer_id, id);

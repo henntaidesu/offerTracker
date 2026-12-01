@@ -102,16 +102,45 @@ Degree = Literal["bachelor", "master", "doctor"]
 class LoginPatch(BaseModel):
     """Site login used by sync to fill the login form; None leaves a field as is, '' clears it."""
     email: str | None = Field(None, max_length=200)
-    password: str | None = Field(None, max_length=200)  # not echoed back, except the gmail one (the settings page shows it)
+    password: str | None = Field(None, max_length=200)  # echoed back as typed (the settings page shows it)
 
 
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
     deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /models
-    deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; never echoed back
+    deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; echoed back as typed (the settings page shows it)
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
+
+
+# a site sync, the mail fetch ("gmail"), or a calendar sync ("calendar_google" / "calendar_icloud", see calsync)
+TaskSource = Literal["offerbox", "techoffer", "gmail", "calendar_google", "calendar_icloud"]
+
+
+class SyncTaskIn(BaseModel):
+    """A scheduled site sync / mail fetch: every interval_minutes, or every day at daily_time (local HH:MM)."""
+    source: TaskSource
+    mode: Literal["interval", "daily"]
+    interval_minutes: int | None = Field(None, ge=30, le=7 * 24 * 60)
+    daily_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    enabled: bool = True
+
+    @model_validator(mode="after")
+    def check_mode(self):
+        if self.mode == "interval" and self.interval_minutes is None:
+            raise ValueError("interval_minutes is required for mode 'interval'")
+        if self.mode == "daily" and self.daily_time is None:
+            raise ValueError("daily_time is required for mode 'daily'")
+        return self
+
+
+class SyncTaskPatch(BaseModel):
+    source: TaskSource | None = None
+    mode: Literal["interval", "daily"] | None = None
+    interval_minutes: int | None = Field(None, ge=30, le=7 * 24 * 60)
+    daily_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    enabled: bool | None = None
 
 
 EsStatus = Literal["draft", "submitted", "passed", "failed"]

@@ -136,4 +136,16 @@ export const api = {
   syncStatus: (source) => request('GET', `/sync/${source}`),
   syncStart: (source) => request('POST', `/sync/${source}`),
   syncCancel: (source) => request('DELETE', `/sync/${source}`),
+  syncTasks: () => request('GET', '/sync-tasks'),
+  createSyncTask: (data) => request('POST', '/sync-tasks', data),
+  updateSyncTask: (id, data) => request('PATCH', `/sync-tasks/${id}`, data),
+  deleteSyncTask: (id) => request('DELETE', `/sync-tasks/${id}`),
+  calendarStatus: () => request('GET', '/calendar'), // {google, icloud}: connection, target calendar, latest sync
+  saveGoogleClient: (data) => request('PUT', '/calendar/google/client', data),
+  googleAuthUrl: () => request('POST', '/calendar/google/auth'), // {url}: Google's consent page, it returns to this app
+  connectICloud: (data) => request('POST', '/calendar/icloud/connect', data),
+  listCalendars: (provider) => request('GET', `/calendar/${provider}/calendars`),
+  setCalendarTarget: (provider, data) => request('PUT', `/calendar/${provider}/target`, data),
+  syncCalendar: (provider) => request('POST', `/calendar/${provider}/sync`),
+  disconnectCalendar: (provider) => request('DELETE', `/calendar/${provider}`),
 }

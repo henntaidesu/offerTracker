@@ -18,7 +18,9 @@ BASE = "https://app.techoffer.jp"
 OFFER_URL = f"{BASE}/offer?type=unanswered"
 LIST_PATH = "/offer/nuser/{}/fetch"
 DETAIL_PATH = "/offer/nuser/fetch?offer_id="
-LOGIN_MARKERS = ("/login", "/auth/callback", "/simple-regist", "/studyField", "accounts.google")
+# login now happens on TECH OCEAN ID (account.techocean.app/sign-in?...), not on app.techoffer.jp itself
+LOGIN_MARKERS = ("/login", "/sign-in", "account.techocean.app", "/auth/callback", "/simple-regist", "/studyField",
+                 "accounts.google")
 
 # list category -> status label (later categories override earlier ones for the same offer)
 CATEGORIES = [("unanswered", "未回答"), ("hold", "保留"), ("screening", "受諾済み"),

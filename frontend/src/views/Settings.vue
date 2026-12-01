@@ -4,6 +4,8 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import PasswordInput from '../components/PasswordInput.vue'
+import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
 import { LOCALES, setLocale } from '../i18n'
 
@@ -19,7 +21,7 @@ const settings = ref(null)
 const benchmarkInput = ref('')
 const benchmarkJob = ref(null) // running research of the benchmark company
 let poller
-const keyInput = ref('')
+const keyInput = ref(null) // null = untouched (the saved key is shown), otherwise what was typed
 const models = ref([])
 const modelsError = ref('')
 
@@ -44,6 +46,7 @@ onMounted(async () => {
   benchmarkInput.value = settings.value.benchmark_company
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
+  loadTasks()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
 })
 onUnmounted(() => clearTimeout(poller))
@@ -111,37 +114,108 @@ async function save(patch) {
   }
 }
 
-// the saved key is shown masked inside the empty input, like a saved password
-const keyPlaceholder = computed(() => {
-  const s = settings.value
-  if (!s?.deepseek_key) return 'sk-...'
-  return s.deepseek_key_from_env ? `${s.deepseek_key} ${t('settings.keyFromEnv')}` : t('settings.keySaved', { key: s.deepseek_key })
-})
-
-// site logins used by sync to fill the login form; the password is never sent back, only whether one is stored
+// site logins used by sync to fill the login form; email and password are shown as saved (plain text)
 const LOGIN_SITES = [{ key: 'offerbox', label: 'OfferBox' }, { key: 'techoffer', label: 'TechOffer' }]
 const loginInputs = ref({
-  offerbox: { email: null, password: '' }, techoffer: { email: null, password: '' }, gmail: { email: null, password: '' },
+  offerbox: { email: null, password: null }, techoffer: { email: null, password: null }, gmail: { email: null, password: null },
 })
 
-function loginEmail(site) {
-  return loginInputs.value[site].email ?? settings.value.logins?.[site]?.email ?? ''
+// a field is null = untouched (the saved value is shown), otherwise what was typed
+function loginField(site, field) {
+  return loginInputs.value[site][field] ?? settings.value.logins?.[site]?.[field] ?? ''
 }
 
-// saved as soon as a field is left (change event); an empty password field keeps the stored one
-async function saveLogin(site, clear = false) {
+// saved as soon as a field is left (change event); only the fields that differ from the saved ones are sent,
+// and emptying a field removes the saved value
+async function saveLogin(site) {
   const input = loginInputs.value[site]
-  const stored = settings.value.logins?.[site]?.email ?? ''
-  let login
-  if (clear) login = { email: '', password: '' }
-  else if (input.password) login = { email: loginEmail(site).trim(), password: input.password }
-  else if (input.email != null && input.email.trim() !== stored) login = { email: input.email.trim() }
-  else return
-  if (await save({ logins: { [site]: login } })) loginInputs.value[site] = { email: null, password: '' }
+  const stored = settings.value.logins?.[site] ?? {}
+  const login = {}
+  for (const field of ['email', 'password']) {
+    if (input[field] != null && input[field].trim() !== (stored[field] ?? '')) login[field] = input[field].trim()
+  }
+  if (Object.keys(login).length && !(await save({ logins: { [site]: login } }))) return
+  loginInputs.value[site] = { email: null, password: null }
 }
 
-async function saveKey(key) {
-  if (await save({ deepseek_api_key: key })) keyInput.value = ''
+// scheduled syncs: one select per site ("off" or every N minutes); the backend starts the sync by itself (even with this page closed)
+const INTERVALS = [30, 60, 120, 180, 360, 720, 1440]
+const tasks = ref([])
+const mailFirstDone = ref(true) // scheduled mail fetches only read new mail, so the first full fetch has to be done by hand
+
+function taskOf(source) {
+  return tasks.value.find((x) => x.source === source && x.enabled)
+}
+
+function hasLogin(source) {
+  const login = settings.value.logins?.[source]
+  return !!(login?.email && (login.has_password || login.password))
+}
+
+function intervalText(minutes) {
+  return minutes % 60 === 0 ? t('settings.taskHours', { n: minutes / 60 }) : t('settings.taskMinutes', { n: minutes })
+}
+
+// the select's value: '' = off, otherwise the interval in minutes (or 'daily:HH:MM' for a task made through the API)
+function scheduleValue(source) {
+  const task = taskOf(source)
+  if (!task) return ''
+  return task.mode === 'interval' ? String(task.interval_minutes) : `daily:${task.daily_time}`
+}
+
+// a schedule that is not one of the listed intervals still gets its own entry, so the select never shows a blank
+function extraSchedule(source) {
+  const task = taskOf(source)
+  const value = scheduleValue(source)
+  if (!task || INTERVALS.some((m) => String(m) === value)) return null
+  const label = task.mode === 'daily'
+    ? t('settings.taskDaily', { time: task.daily_time })
+    : t('settings.taskEvery', { interval: intervalText(task.interval_minutes) })
+  return { value, label }
+}
+
+function clock(iso) {
+  return iso ? new Date(iso).toLocaleString(locale.value, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+}
+
+async function loadTasks() {
+  try {
+    tasks.value = await api.syncTasks()
+    mailFirstDone.value = (await api.mailFetchStatus()).first_done
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+// picking "off" removes the site's tasks; picking an interval changes its task, or makes one
+async function setSchedule(source, select) {
+  const minutes = Number(select.value)
+  const mine = tasks.value.filter((x) => x.source === source)
+  try {
+    if (!select.value) {
+      await Promise.all(mine.map((x) => api.deleteSyncTask(x.id)))
+      tasks.value = tasks.value.filter((x) => x.source !== source)
+    } else {
+      const body = { mode: 'interval', interval_minutes: minutes, enabled: true }
+      const [first, ...extra] = mine
+      const saved = first ? await api.updateSyncTask(first.id, body) : await api.createSyncTask({ source, ...body })
+      await Promise.all(extra.map((x) => api.deleteSyncTask(x.id)))
+      tasks.value = [...tasks.value.filter((x) => x.source !== source), saved]
+    }
+    toast(t('settings.saved'))
+  } catch (e) {
+    toast(e.message, 'err')
+    await loadTasks()
+    select.value = scheduleValue(source)
+  }
+}
+
+// saved when the field is left; emptying it removes the saved key
+async function saveKey() {
+  if (keyInput.value == null) return
+  const value = keyInput.value.trim()
+  if (value !== (settings.value.deepseek_api_key ?? '') && !(await save({ deepseek_api_key: value }))) return
+  keyInput.value = null
 }
 
 // Gmail: the login above is saved with the same saveLogin; this is a test of what is saved
@@ -152,18 +226,6 @@ const GMAIL_LINKS = [
 const gmailReady = computed(() => !!(settings.value?.logins?.gmail?.email && settings.value.logins.gmail.has_password))
 const testingGmail = ref(false)
 
-// the app password field: null = untouched (the saved one is shown), otherwise what was typed. Saved when the field
-// is left; emptying it removes the saved password
-const gmailPassword = ref(null)
-async function saveGmailPassword() {
-  if (gmailPassword.value == null) return
-  const value = gmailPassword.value.trim()
-  if (value === (settings.value.logins?.gmail?.password ?? '')) {
-    gmailPassword.value = null
-    return
-  }
-  if (await save({ logins: { gmail: { password: value } } })) gmailPassword.value = null
-}
 const gmailHelpOpen = ref(false) // the how-to is open only until Gmail is set up
 
 async function testGmail() {
@@ -218,7 +280,7 @@ async function testGmail() {
                     <span class="num big">100</span>
                     <span class="grade">{{ settings.benchmark.grade }} · {{ settings.benchmark.total }}</span>
                   </div>
-                  <input v-model="benchmarkInput" class="input" autocomplete="off" />
+                  <input v-model="benchmarkInput" class="input" autocomplete="off" :placeholder="$t('settings.benchmarkPlaceholder')" />
                   <button class="btn primary" :disabled="benchmarkInput.trim() === settings.benchmark_company">{{ $t('common.save') }}</button>
                   <RouterLink v-if="settings.benchmark_company && benchmarkInput.trim() === settings.benchmark_company"
                     to="/settings/benchmark" class="btn">{{ $t('settings.view') }}</RouterLink>
@@ -239,69 +301,114 @@ async function testGmail() {
         <div class="card">
           <div class="card-head"><h2>{{ $t('settings.loginTitle') }}</h2></div>
           <div class="card-body rows">
-            <div v-for="site in LOGIN_SITES" :key="site.key" class="row">
+            <div v-for="site in LOGIN_SITES" :key="site.key" class="row site">
               <div class="label">{{ site.label }}</div>
-              <div class="creds">
-                <input :value="loginEmail(site.key)" @input="loginInputs[site.key].email = $event.target.value"
+              <div class="fields">
+                <label class="field-label" :for="`login-${site.key}-email`">{{ $t('settings.loginEmail') }}</label>
+                <input :id="`login-${site.key}-email`" :value="loginField(site.key, 'email')"
+                  @input="loginInputs[site.key].email = $event.target.value"
                   @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
-                  type="email" class="input" :placeholder="$t('settings.loginEmail')" autocomplete="off" />
-                <input v-model="loginInputs[site.key].password" type="password" class="input" autocomplete="new-password"
-                  @change="saveLogin(site.key)" @keyup.enter="$event.target.blur()"
-                  :placeholder="settings.logins?.[site.key]?.has_password ? $t('settings.loginPasswordSaved') : $t('settings.loginPassword')" />
-                <button v-if="settings.logins?.[site.key]?.email || settings.logins?.[site.key]?.has_password" type="button"
-                  class="btn ghost" @click="saveLogin(site.key, true)">{{ $t('settings.clearKey') }}</button>
+                  type="email" class="input" autocomplete="off" />
+                <label class="field-label" :for="`login-${site.key}-password`">{{ $t('settings.loginPassword') }}</label>
+                <PasswordInput :id="`login-${site.key}-password`" :model-value="loginField(site.key, 'password')"
+                  @update:model-value="loginInputs[site.key].password = $event" @change="saveLogin(site.key)" />
+
+                <!-- scheduled sync of this site -->
+                <label class="field-label" :for="`sync-${site.key}`">{{ $t('settings.taskTitle') }}</label>
+                <div class="sync">
+                  <select :id="`sync-${site.key}`" class="input" :value="scheduleValue(site.key)" @change="setSchedule(site.key, $event.target)">
+                    <option value="">{{ $t('settings.taskOff') }}</option>
+                    <option v-if="extraSchedule(site.key)" :value="extraSchedule(site.key).value">{{ extraSchedule(site.key).label }}</option>
+                    <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
+                  </select>
+                  <span v-if="taskOf(site.key)" class="sync-next">
+                    {{ $t('settings.taskNext', { time: clock(taskOf(site.key).next_run_at) }) }}
+                    <template v-if="taskOf(site.key).last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf(site.key).last_run_at) }) }}</template>
+                  </span>
+                </div>
+                <p v-if="taskOf(site.key) && !hasLogin(site.key)" class="note">{{ $t('settings.taskNoLogin', { site: site.label }) }}</p>
               </div>
             </div>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>{{ $t('settings.gmailTitle') }}</h2></div>
+          <div class="card-head">
+            <h2>{{ $t('settings.gmailTitle') }}</h2>
+            <button type="button" class="btn sm" :disabled="!gmailReady || testingGmail" @click="testGmail">
+              {{ testingGmail ? $t('settings.gmailTesting') : $t('settings.gmailTest') }}
+            </button>
+          </div>
           <div class="card-body rows">
-            <div class="row full">
-              <details class="help" :open="gmailHelpOpen" @toggle="gmailHelpOpen = $event.target.open">
-                <summary>{{ $t('settings.gmailHowTo') }}</summary>
-                <p>{{ $t('settings.gmailHelp') }}</p>
-                <div class="links">
-                  <a v-for="l in GMAIL_LINKS" :key="l.url" :href="l.url" target="_blank" rel="noopener noreferrer">{{ $t(l.msg) }} ↗</a>
-                </div>
-              </details>
-            </div>
-            <div class="row">
+            <div class="row site">
               <div class="label">Gmail</div>
-              <div class="creds">
-                <input :value="loginEmail('gmail')" @input="loginInputs.gmail.email = $event.target.value"
+              <div class="fields">
+                <label class="field-label" for="login-gmail-email">{{ $t('settings.loginEmail') }}</label>
+                <input id="login-gmail-email" :value="loginField('gmail', 'email')"
+                  @input="loginInputs.gmail.email = $event.target.value"
                   @change="saveLogin('gmail')" @keyup.enter="$event.target.blur()"
-                  type="email" class="input" :placeholder="$t('settings.gmailAddress')" autocomplete="off" />
-                <!-- the app password is shown as it is saved (plain text); an empty field shows nothing -->
-                <input :value="gmailPassword ?? settings.logins?.gmail?.password ?? ''" @input="gmailPassword = $event.target.value"
-                  @change="saveGmailPassword" @keyup.enter="$event.target.blur()"
-                  type="text" class="input" autocomplete="off" spellcheck="false" :placeholder="$t('settings.gmailPassword')" />
-                <button v-if="settings.logins?.gmail?.email || settings.logins?.gmail?.has_password" type="button"
-                  class="btn ghost" @click="saveLogin('gmail', true); gmailPassword = null">{{ $t('settings.clearKey') }}</button>
-              </div>
-            </div>
-            <div class="row">
-              <div class="label">{{ $t('settings.gmailTest') }}</div>
-              <div class="inline">
-                <button type="button" class="btn" :disabled="!gmailReady || testingGmail" @click="testGmail">
-                  {{ testingGmail ? $t('settings.gmailTesting') : $t('settings.gmailTest') }}
-                </button>
+                  type="email" class="input" autocomplete="off" />
+                <label class="field-label" for="login-gmail-password">{{ $t('settings.loginPassword') }}</label>
+                <PasswordInput id="login-gmail-password" :model-value="loginField('gmail', 'password')"
+                  @update:model-value="loginInputs.gmail.password = $event" @change="saveLogin('gmail')" />
+
+                <!-- how to get the app password, right under the field it goes into -->
+                <details class="help" :open="gmailHelpOpen" @toggle="gmailHelpOpen = $event.target.open">
+                  <summary>{{ $t('settings.gmailHowTo') }}</summary>
+                  <p>{{ $t('settings.gmailHelp') }}</p>
+                  <div class="links">
+                    <a v-for="l in GMAIL_LINKS" :key="l.url" :href="l.url" target="_blank" rel="noopener noreferrer">{{ $t(l.msg) }} ↗</a>
+                  </div>
+                </details>
+
+                <!-- scheduled fetch of new mail -->
+                <label class="field-label" for="sync-gmail">{{ $t('settings.taskMailTitle') }}</label>
+                <div class="sync">
+                  <select id="sync-gmail" class="input" :value="scheduleValue('gmail')" @change="setSchedule('gmail', $event.target)">
+                    <option value="">{{ $t('settings.taskOff') }}</option>
+                    <option v-if="extraSchedule('gmail')" :value="extraSchedule('gmail').value">{{ extraSchedule('gmail').label }}</option>
+                    <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
+                  </select>
+                  <span v-if="taskOf('gmail')" class="sync-next">
+                    {{ $t('settings.taskNext', { time: clock(taskOf('gmail').next_run_at) }) }}
+                    <template v-if="taskOf('gmail').last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf('gmail').last_run_at) }) }}</template>
+                  </span>
+                </div>
+                <p v-if="taskOf('gmail') && !gmailReady" class="note">{{ $t('settings.taskMailNoLogin') }}</p>
+                <p v-else-if="taskOf('gmail') && !mailFirstDone" class="note">{{ $t('settings.taskMailFirst') }}</p>
               </div>
             </div>
           </div>
         </div>
+
+        <!-- 日程 <-> Google / iCloud calendar; its scheduled sync is a sync task like the ones above -->
+        <CalendarSyncCard>
+          <template #schedule="{ source, id }">
+            <div class="sync">
+              <select :id="id" class="input" :value="scheduleValue(source)" @change="setSchedule(source, $event.target)">
+                <option value="">{{ $t('settings.taskOff') }}</option>
+                <option v-if="extraSchedule(source)" :value="extraSchedule(source).value">{{ extraSchedule(source).label }}</option>
+                <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
+              </select>
+              <span v-if="taskOf(source)" class="sync-next">
+                {{ $t('settings.taskNext', { time: clock(taskOf(source).next_run_at) }) }}
+                <template v-if="taskOf(source).last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf(source).last_run_at) }) }}</template>
+              </span>
+            </div>
+          </template>
+        </CalendarSyncCard>
 
         <div class="card">
           <div class="card-head"><h2>DeepSeek</h2></div>
           <div class="card-body rows">
             <div class="row">
               <div class="label">{{ $t('settings.keyLabel') }}</div>
-              <div class="inline">
-                <input v-model="keyInput" type="password" class="input" :placeholder="keyPlaceholder" autocomplete="new-password"
-                  @change="keyInput.trim() && saveKey(keyInput)" @keyup.enter="$event.target.blur()" />
-                <button v-if="settings.deepseek_key && !settings.deepseek_key_from_env" type="button" class="btn ghost"
-                  @click="saveKey('')">{{ $t('settings.clearKey') }}</button>
+              <div class="ctl">
+                <div class="inline">
+                  <PasswordInput :model-value="keyInput ?? settings.deepseek_api_key ?? ''" placeholder="sk-..."
+                    @update:model-value="keyInput = $event" @change="saveKey" />
+                </div>
+                <p v-if="settings.deepseek_key_from_env" class="note">{{ $t('settings.keyFromEnv') }}</p>
               </div>
             </div>
             <div class="row">
@@ -343,10 +450,21 @@ async function testGmail() {
 
 .inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .inline .input { flex: 1 1 180px; min-width: 0; }
-.creds { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px; gap: 8px; align-items: center; }
-.creds .btn { width: 100%; padding: 0 4px; }
 
 .note { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+
+/* a site's row holds its login and, below it, its scheduled syncs */
+.row.site { align-items: start; }
+.row.site .label { padding-top: 7px; }
+/* one fixed label column, so the inputs of every site (and Gmail) start at the same place */
+.fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.field-label { font-size: 13px; color: var(--text-2); line-height: 1.3; }
+.fields > .input, .fields > .pw { max-width: 380px; }
+.fields > .note { grid-column: 2; margin: 0; }
+.fields > .help { grid-column: 2; }
+.sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.sync .input { flex: 0 1 200px; }
+.sync-next { font-size: 12px; color: var(--text-2); }
 .err { color: var(--danger, #c0392b); }
 
 .score {
@@ -366,7 +484,9 @@ async function testGmail() {
 
 @media (max-width: 760px) {
   .row { grid-template-columns: minmax(0, 1fr); }
-  .creds { grid-template-columns: minmax(0, 1fr); }
-  .creds .btn { width: auto; justify-self: start; padding: 0 10px; }
+  .fields { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .fields > .input, .fields > .pw { max-width: none; }
+  .fields > .note, .fields > .help { grid-column: 1; }
+  .fields > .field-label:not(:first-child) { margin-top: 6px; }
 }
 </style>
