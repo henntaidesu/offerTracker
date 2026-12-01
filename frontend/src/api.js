@@ -69,6 +69,9 @@ export const api = {
   getAnalysis: (offerId) => request('GET', `/offers/${offerId}/messages/analysis`), // the saved AI 分析 of the messages ({summary, actions, waiting, ...}), or null
   analyzeMessages: (offerId) => request('POST', `/offers/${offerId}/messages/analyze`), // AI reads the messages; the result replaces the saved analysis
   confirmAnalysis: (offerId) => request('POST', `/offers/${offerId}/messages/analysis/confirm`), // 已确认: returns the analysis with confirmed_at set
+  getMailAnalysis: (offerId) => request('GET', `/offers/${offerId}/mail/analysis`), // the same three for the mails (message_id = a mail id)
+  analyzeMail: (offerId) => request('POST', `/offers/${offerId}/mail/analyze`),
+  confirmMailAnalysis: (offerId) => request('POST', `/offers/${offerId}/mail/analysis/confirm`),
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

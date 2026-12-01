@@ -54,23 +54,50 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是{what}（旧→新
 只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "message_id": 123, "url": ""}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "message_id": 120, "url": "URL1"}}], "waiting": ["等待一次面談的结果通知"]}}"""
 
 
-def pick_messages(db: sqlite3.Connection, offer_id: int) -> list[sqlite3.Row]:
-    """The messages the model reads, oldest first: all of them while they fit, else the newest ones."""
-    rows = db.execute("SELECT * FROM messages WHERE offer_id = ? ORDER BY sent_at DESC, id DESC", (offer_id,))
+def message_text(r: sqlite3.Row, mine: str = "") -> str:
+    who = "求职者（我）" if r["direction"] == "out" else f"对方 {r['sender']}".strip()
+    when = (r["sent_at"] or "时间不详").replace("T", " ")[:16]
+    kind = f" · {r['category']}" if r["category"] else ""
+    return f"【#{r['id']} · {when} · {who}{kind}】\n{(r['body'] or '').strip()[:ITEM_CHARS]}"
+
+
+def mail_text(r: sqlite3.Row, mine: str = "") -> str:
+    """mine = the user's own address: the replies sent from the app are stored as mails of the company too."""
+    sender = " ".join(filter(None, [r["sender_name"], f"<{r['sender_addr']}>" if r["sender_addr"] else ""]))
+    who = "求职者（我）" if mine and r["sender_addr"] == mine else f"对方 {sender}".strip()
+    when = (r["sent_at"] or "时间不详").replace("T", " ")[:16]
+    subject = f" · {r['subject']}" if r["subject"] else ""
+    return f"【#{r['id']} · {when} · {who}{subject}】\n{(r['body'] or '').strip()[:ITEM_CHARS]}"
+
+
+class Source(NamedTuple):
+    """What an analysis reads: the 消息 tab's messages or the 邮件 tab's mails."""
+    table: str  # where the saved analyses are kept
+    rows_sql: str  # the offer's items (? = offer id), newest first
+    what: str  # how the prompt names what the model reads ({company} is filled in)
+    item: str  # what one of them is called in the prompt
+    text: Callable[[sqlite3.Row, str], str]  # an item as the model reads it (row, user's own address)
+    empty_code: str  # error code when the offer has none
+
+
+MESSAGES = Source(
+    "message_analyses", "SELECT * FROM messages WHERE offer_id = ? ORDER BY sent_at DESC, id DESC",
+    "求职者与公司「{company}」在招聘平台上的往来消息", "消息", message_text, "analyze.no_messages")
+MAIL = Source(
+    "mail_analyses", "SELECT * FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC",
+    "求职者邮箱里收到的、与公司「{company}」相关的邮件（标了「求职者（我）」的是求职者自己发出的回复）", "邮件", mail_text,
+    "analyze.no_mail")
+
+
+def pick_items(db: sqlite3.Connection, offer_id: int, source: Source) -> list[sqlite3.Row]:
+    """The items the model reads, oldest first: all of them while they fit, else the newest ones."""
     picked, used = [], 0
-    for r in rows:
+    for r in db.execute(source.rows_sql, (offer_id,)):
         used += min(len(r["body"] or ""), ITEM_CHARS)
         if picked and used > TOTAL_CHARS:
             break
         picked.append(r)
     return picked[::-1]
-
-
-def message_text(r: sqlite3.Row) -> str:
-    who = "求职者（我）" if r["direction"] == "out" else f"对方 {r['sender']}".strip()
-    when = (r["sent_at"] or "时间不详").replace("T", " ")[:16]
-    kind = f" · {r['category']}" if r["category"] else ""
-    return f"【#{r['id']} · {when} · {who}{kind}】\n{(r['body'] or '').strip()[:ITEM_CHARS]}"
 
 
 def date_table(first: date, today: date) -> str:
@@ -139,15 +166,17 @@ def action_from_answer(item, urls: list[str], ids: set[int]) -> dict | None:
     }
 
 
-def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str) -> dict:
-    picked = pick_messages(db, offer["id"])
+def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, source: Source) -> dict:
+    picked = pick_items(db, offer["id"], source)
     if not picked:
-        raise HTTPException(400, detail={"code": "analyze.no_messages"})
+        raise HTTPException(400, detail={"code": source.empty_code})
     now = datetime.now()
     first = min((date.fromisoformat(r["sent_at"][:10]) for r in picked if r["sent_at"]), default=now.date())
-    system = ANALYZE_PROMPT.format(company=offer["company"], today=now.date().isoformat(), weekday=WEEKDAYS[now.weekday()],
-                                   calendar=date_table(first, now.date()), note_lang=NOTE_LANG[lang], limit=MAX_ACTIONS)
-    thread, urls = mask_urls("\n\n".join(message_text(r) for r in picked))
+    system = ANALYZE_PROMPT.format(what=source.what.format(company=offer["company"]), item=source.item, today=now.date().isoformat(),
+                                   weekday=WEEKDAYS[now.weekday()], calendar=date_table(first, now.date()),
+                                   note_lang=NOTE_LANG[lang], limit=MAX_ACTIONS)
+    mine = (get_login(db, "gmail").get("email") or "").strip().lower()
+    thread, urls = mask_urls("\n\n".join(source.text(r, mine) for r in picked))
     user = "\n\n".join(["\n".join(offer_facts(db, offer)), "往来（旧→新）：\n\n" + thread])
     try:
         out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.2)
@@ -171,8 +200,8 @@ def analysis_dict(row: sqlite3.Row) -> dict:
     return {**json.loads(row["result"]), "created_at": row["created_at"], "confirmed_at": row["confirmed_at"]}
 
 
-def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
-    row = db.execute("SELECT * FROM message_analyses WHERE offer_id = ?", (offer_id,)).fetchone()
+def get_analysis(db: sqlite3.Connection, offer_id: int, source: Source) -> dict | None:
+    row = db.execute(f"SELECT * FROM {source.table} WHERE offer_id = ?", (offer_id,)).fetchone()
     return analysis_dict(row) if row else None
 
 
@@ -183,30 +212,36 @@ def check_offer(db: sqlite3.Connection, offer_id: int) -> sqlite3.Row:
     return offer
 
 
-@router.get("/offers/{offer_id}/messages/analysis")
-def read_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
-    """The saved AI 分析 of this company's messages, or null when there is none yet:
-    {summary, actions: [{title, detail, kind, priority, due, message_id, url}], waiting: [...],
-    message_count, latest_message_id, created_at, confirmed_at}."""
-    check_offer(db, offer_id)
-    return get_analysis(db, offer_id)
+def add_routes(source: Source, tab: str) -> None:
+    """The three routes of the AI 分析 of a tab, under /offers/{offer_id}/<tab>/."""
+    base = f"/offers/{{offer_id}}/{tab}"
+
+    @router.get(f"{base}/analysis")
+    def read_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+        """The saved AI 分析 of this company's messages / mails, or null when there is none yet:
+        {summary, actions: [{title, detail, kind, priority, due, message_id, url}], waiting: [...],
+        message_count, latest_message_id, created_at, confirmed_at}."""
+        check_offer(db, offer_id)
+        return get_analysis(db, offer_id, source)
+
+    @router.post(f"{base}/analyze")
+    def analyze(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+        """AI reads this company's messages / mails (one DeepSeek call), the result replaces the saved analysis of the company
+        (not confirmed yet) and is returned like GET .../analysis. Nothing is sent anywhere."""
+        content = analyze_offer(db, check_offer(db, offer_id), lang, source)
+        db.execute(f"INSERT OR REPLACE INTO {source.table} (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
+                   (offer_id, json.dumps(content, ensure_ascii=False), now_iso()))
+        db.commit()
+        return get_analysis(db, offer_id, source)
+
+    @router.post(f"{base}/analysis/confirm")
+    def confirm_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+        """已确认: the user has seen what the analysis says; the page folds it. Returns the analysis. A new analysis starts unconfirmed."""
+        if db.execute(f"UPDATE {source.table} SET confirmed_at = ? WHERE offer_id = ?", (now_iso(), offer_id)).rowcount == 0:
+            raise HTTPException(404, detail={"code": "analyze.not_found"})
+        db.commit()
+        return get_analysis(db, offer_id, source)
 
 
-@router.post("/offers/{offer_id}/messages/analyze")
-def analyze_messages(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
-    """AI reads this company's messages (one DeepSeek call), the result replaces the saved analysis of the company (not
-    confirmed yet) and is returned like GET .../analysis. Nothing is sent anywhere."""
-    content = analyze_offer(db, check_offer(db, offer_id), lang)
-    db.execute("INSERT OR REPLACE INTO message_analyses (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
-               (offer_id, json.dumps(content, ensure_ascii=False), now_iso()))
-    db.commit()
-    return get_analysis(db, offer_id)
-
-
-@router.post("/offers/{offer_id}/messages/analysis/confirm")
-def confirm_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
-    """已确认: the user has seen what the analysis says; the page folds it. Returns the analysis. A new analysis starts unconfirmed."""
-    if db.execute("UPDATE message_analyses SET confirmed_at = ? WHERE offer_id = ?", (now_iso(), offer_id)).rowcount == 0:
-        raise HTTPException(404, detail={"code": "analyze.not_found"})
-    db.commit()
-    return get_analysis(db, offer_id)
+add_routes(MESSAGES, "messages")
+add_routes(MAIL, "mail")
