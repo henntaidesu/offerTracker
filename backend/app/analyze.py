@@ -1,8 +1,10 @@
 """AI 分析: reads the messages of a company and says what the user still has to do about them (one DeepSeek call).
 
-Nothing is saved: the page shows the result and keeps it while the app is open. Besides the messages the model is told what the
-user already did (replies queued or sent, 日程 and エントリーシート that are on file), so it lists only what is still open.
+The latest analysis of each company is saved (message_analyses) so it is still there after a restart; the user confirms it
+(已确认) once read and the page folds it. Besides the messages the model is told what the user already did (replies queued or
+sent, 日程 and エントリーシート that are on file), so it lists only what is still open.
 """
+import json
 import sqlite3
 from datetime import date, datetime, timedelta
 
@@ -101,7 +103,14 @@ def offer_facts(db: sqlite3.Connection, offer: sqlite3.Row) -> list[str]:
     return facts
 
 
-def action_from_answer(item, urls: list[str], ids: set[int], now: datetime) -> dict | None:
+def is_overdue(due: str | None, now: datetime) -> bool:
+    """due is YYYY-MM-DD or YYYY-MM-DDTHH:MM; a date alone is late from the next day on."""
+    if not due:
+        return False
+    return due < now.date().isoformat() if len(due) <= 10 else due < now.isoformat(timespec="minutes")
+
+
+def action_from_answer(item, urls: list[str], ids: set[int]) -> dict | None:
     """One to-do of the model's answer, cleaned up; None when it is not one (no title)."""
     if not isinstance(item, dict):
         return None
@@ -120,7 +129,6 @@ def action_from_answer(item, urls: list[str], ids: set[int], now: datetime) -> d
         "kind": item.get("kind") if item.get("kind") in KINDS else "other",
         "priority": item.get("priority") if item.get("priority") in PRIORITIES else "medium",
         "due": None if due is None else due.date().isoformat() if date_only else due.isoformat(timespec="minutes"),
-        "overdue": due is not None and (due.date() < now.date() if date_only else due < now),
         "message_id": message_id if message_id in ids else None,
         "url": answer_url(item.get("url"), urls)[:1000],
     }
@@ -142,24 +150,58 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str) -> dict
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
     ids = {r["id"] for r in picked}
     items = out.get("actions")
-    found = [a for a in (action_from_answer(i, urls, ids, now) for i in items) if a] if isinstance(items, list) else []
-    # what is overdue first, then by the model's priority, then by date
-    found.sort(key=lambda a: (not a["overdue"], PRIORITIES.index(a["priority"]), a["due"] or "9999"))
+    found = [a for a in (action_from_answer(i, urls, ids) for i in items) if a] if isinstance(items, list) else []
+    # what is overdue first, then by the model's priority, then by date (whether one is overdue is not saved: it changes with time)
+    found.sort(key=lambda a: (not is_overdue(a["due"], now), PRIORITIES.index(a["priority"]), a["due"] or "9999"))
     waiting = out.get("waiting")
     waiting = [w for w in (unmask(str(w), urls).strip()[:300] for w in waiting) if w][:MAX_WAITING] if isinstance(waiting, list) else []
     summary = unmask(str(out.get("summary") or ""), urls).strip()[:800]
     if not (summary or found or waiting):
         raise HTTPException(502, detail={"code": "analyze.empty"})
     return {"summary": summary, "actions": found[:MAX_ACTIONS], "waiting": waiting, "message_count": len(picked),
-            "latest_message_id": max(ids), "created_at": now_iso()}
+            "latest_message_id": max(ids)}
+
+
+def analysis_dict(row: sqlite3.Row) -> dict:
+    return {**json.loads(row["result"]), "created_at": row["created_at"], "confirmed_at": row["confirmed_at"]}
+
+
+def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
+    row = db.execute("SELECT * FROM message_analyses WHERE offer_id = ?", (offer_id,)).fetchone()
+    return analysis_dict(row) if row else None
+
+
+def check_offer(db: sqlite3.Connection, offer_id: int) -> sqlite3.Row:
+    offer = db.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone()
+    if offer is None:
+        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
+    return offer
+
+
+@router.get("/offers/{offer_id}/messages/analysis")
+def read_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """The saved AI 分析 of this company's messages, or null when there is none yet:
+    {summary, actions: [{title, detail, kind, priority, due, message_id, url}], waiting: [...],
+    message_count, latest_message_id, created_at, confirmed_at}."""
+    check_offer(db, offer_id)
+    return get_analysis(db, offer_id)
 
 
 @router.post("/offers/{offer_id}/messages/analyze")
 def analyze_messages(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
-    """AI reads this company's messages and returns what the user still has to do:
-    {summary, actions: [{title, detail, kind, priority, due, overdue, message_id, url}], waiting: [...],
-    message_count, latest_message_id, created_at}. Read only: nothing is saved or sent."""
-    offer = db.execute("SELECT * FROM offers WHERE id = ?", (offer_id,)).fetchone()
-    if offer is None:
-        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
-    return analyze_offer(db, offer, lang)
+    """AI reads this company's messages (one DeepSeek call), the result replaces the saved analysis of the company (not
+    confirmed yet) and is returned like GET .../analysis. Nothing is sent anywhere."""
+    content = analyze_offer(db, check_offer(db, offer_id), lang)
+    db.execute("INSERT OR REPLACE INTO message_analyses (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
+               (offer_id, json.dumps(content, ensure_ascii=False), now_iso()))
+    db.commit()
+    return get_analysis(db, offer_id)
+
+
+@router.post("/offers/{offer_id}/messages/analysis/confirm")
+def confirm_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """已确认: the user has seen what the analysis says; the page folds it. Returns the analysis. A new analysis starts unconfirmed."""
+    if db.execute("UPDATE message_analyses SET confirmed_at = ? WHERE offer_id = ?", (now_iso(), offer_id)).rowcount == 0:
+        raise HTTPException(404, detail={"code": "analyze.not_found"})
+    db.commit()
+    return get_analysis(db, offer_id)

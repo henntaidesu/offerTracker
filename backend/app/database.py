@@ -208,6 +208,15 @@ CREATE TABLE IF NOT EXISTS outbox (
     created_at  TEXT    NOT NULL
 );
 
+-- AI 分析 of the 消息 tab: the latest one of each offer (a new analysis replaces it). result is JSON {summary, actions, waiting,
+-- message_count, latest_message_id}; confirmed_at is when the user ticked 已确认 (NULL = not yet), which folds it on the page
+CREATE TABLE IF NOT EXISTS message_analyses (
+    offer_id     INTEGER PRIMARY KEY REFERENCES offers(id) ON DELETE CASCADE,
+    result       TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    confirmed_at TEXT
+);
+
 -- named groups the images of an offer are sorted into (面试资料, 宣讲会, …)
 CREATE TABLE IF NOT EXISTS offer_image_groups (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

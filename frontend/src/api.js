@@ -66,7 +66,9 @@ export const api = {
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
   readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
-  analyzeMessages: (offerId) => request('POST', `/offers/${offerId}/messages/analyze`), // {summary, actions, waiting, ...}: what is still to do about the messages; nothing is saved
+  getAnalysis: (offerId) => request('GET', `/offers/${offerId}/messages/analysis`), // the saved AI 分析 of the messages ({summary, actions, waiting, ...}), or null
+  analyzeMessages: (offerId) => request('POST', `/offers/${offerId}/messages/analyze`), // AI reads the messages; the result replaces the saved analysis
+  confirmAnalysis: (offerId) => request('POST', `/offers/${offerId}/messages/analysis/confirm`), // 已确认: returns the analysis with confirmed_at set
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

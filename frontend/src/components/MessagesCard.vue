@@ -2,6 +2,7 @@
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
+import { linkParts } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
@@ -137,7 +138,7 @@ async function readAll() {
                 @click.stop="parseSchedule(m)"
               >{{ parsing === m.id ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
             </header>
-            <div class="text">{{ m.body }}</div>
+            <div class="text"><template v-for="(p, i) in linkParts(m.body)" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></div>
           </article>
         </li>
       </template>
@@ -193,6 +194,8 @@ async function readAll() {
 .spacer { flex: 1; }
 .parse { flex: none; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+.text a { color: var(--accent); }
+.text a:hover { text-decoration: underline; }
 
 @media (max-width: 760px) {
   .tl { padding-left: 22px; }
