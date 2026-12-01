@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import { confirmDialog } from '../confirm'
 import PasswordInput from '../components/PasswordInput.vue'
 import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
@@ -25,10 +26,10 @@ const keyInput = ref(null) // null = untouched (the saved key is shown), otherwi
 const models = ref([])
 const modelsError = ref('')
 
-// the model list comes from DeepSeek itself (GET /models), so it follows whatever the account offers
+// the model list comes from the chosen provider itself, so it follows whatever the account offers
 async function loadModels() {
   try {
-    models.value = (await api.researchModels()).models
+    models.value = (await api.aiModels()).models
     modelsError.value = ''
   } catch (e) {
     models.value = []
@@ -49,7 +50,10 @@ onMounted(async () => {
   loadTasks()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
 })
-onUnmounted(() => clearTimeout(poller))
+onUnmounted(() => {
+  clearTimeout(poller)
+  clearTimeout(loginTimer)
+})
 
 // status text comes from the backend as a code + params (same as ResearchCard)
 function backendText(code, params) {
@@ -63,7 +67,7 @@ async function saveBenchmark() {
   if (!(await save({ benchmark_company: benchmarkInput.value.trim() }))) return
   benchmarkInput.value = settings.value.benchmark_company
   const b = settings.value.benchmark
-  if (b && b.total == null && settings.value.deepseek_key && !benchmarkJob.value) researchBenchmark()
+  if (b && b.total == null && providerReady(settings.value.ai_provider) && !benchmarkJob.value) researchBenchmark()
 }
 
 // the benchmark company need not be an offer, so its research can be started here; polled like ResearchCard does
@@ -216,6 +220,87 @@ async function saveKey() {
   const value = keyInput.value.trim()
   if (value !== (settings.value.deepseek_api_key ?? '') && !(await save({ deepseek_api_key: value }))) return
   keyInput.value = null
+  if (settings.value.ai_provider === 'deepseek') loadModels()
+}
+
+// ---- AI provider: DeepSeek (API key), ChatGPT (subscription login), Gemini (Google login or API key) ----
+const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }, { key: 'gemini', label: 'Gemini' }]
+const currentModel = computed(() => settings.value?.[`${settings.value.ai_provider}_model`] ?? '')
+const geminiKeyInput = ref(null)
+const waitingLogin = ref('') // provider whose login window is open
+let loginTimer
+let loginUntil = 0
+
+function providerReady(provider) {
+  if (provider === 'deepseek') return !!settings.value.deepseek_key
+  const s = settings.value.ai[provider]
+  return !!(s.connected || s.api_key)
+}
+
+async function pickProvider(provider) {
+  if (settings.value.ai_provider === provider) return
+  models.value = []
+  if (await save({ ai_provider: provider })) loadModels()
+}
+
+async function saveGeminiKey() {
+  if (geminiKeyInput.value == null) return
+  const value = geminiKeyInput.value.trim()
+  if (value !== (settings.value.ai.gemini.api_key ?? '') && !(await save({ gemini_api_key: value }))) return
+  geminiKeyInput.value = null
+  if (settings.value.ai_provider === 'gemini') loadModels()
+}
+
+async function aiLogin(provider) {
+  // the window is opened in the click itself, so the browser does not block it; it is sent to the login page once the URL is known
+  const win = window.open('', '_blank')
+  if (!win) return toast(t('calendarSync.popupBlocked'), 'err')
+  try {
+    win.location.href = (await api.aiLogin(provider)).url
+  } catch (e) {
+    win.close()
+    return toast(e.message, 'err')
+  }
+  waitingLogin.value = provider
+  loginUntil = Date.now() + 10 * 60 * 1000
+  waitForLogin()
+}
+
+// the login finishes in the other window (its callback stores the tokens); this page polls until it shows up
+function waitForLogin() {
+  clearTimeout(loginTimer)
+  loginTimer = setTimeout(async () => {
+    const provider = waitingLogin.value
+    if (!provider) return
+    try {
+      const ai = await api.aiStatus()
+      settings.value = { ...settings.value, ai }
+      if (ai[provider].error) {
+        waitingLogin.value = ''
+        return toast(backendText(ai[provider].error.code, ai[provider].error.params), 'err')
+      }
+      if (ai[provider].connected) {
+        waitingLogin.value = ''
+        toast(t('settings.aiLoggedIn'))
+        if (settings.value.ai_provider === provider) loadModels()
+        return
+      }
+    } catch {
+      // keep waiting
+    }
+    if (Date.now() > loginUntil) waitingLogin.value = ''
+    else waitForLogin()
+  }, 2000)
+}
+
+async function aiLogout(provider, name) {
+  if (!(await confirmDialog(t('settings.aiLogoutConfirm', { name }), { danger: true, okText: t('settings.aiLogout') }))) return
+  try {
+    settings.value = { ...settings.value, ai: await api.aiLogout(provider) }
+    if (settings.value.ai_provider === provider) loadModels()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
 }
 
 // Gmail: the login above is saved with the same saveLogin; this is a test of what is saved
@@ -399,31 +484,77 @@ async function testGmail() {
         </CalendarSyncCard>
 
         <div class="card">
-          <div class="card-head"><h2>DeepSeek</h2></div>
+          <div class="card-head"><h2>{{ $t('settings.aiTitle') }}</h2></div>
           <div class="card-body rows">
             <div class="row">
-              <div class="label">{{ $t('settings.keyLabel') }}</div>
+              <div class="label">{{ $t('settings.aiProvider') }}</div>
               <div class="ctl">
-                <div class="inline">
-                  <PasswordInput :model-value="keyInput ?? settings.deepseek_api_key ?? ''" placeholder="sk-..."
-                    @update:model-value="keyInput = $event" @change="saveKey" />
+                <div class="seg">
+                  <button v-for="p in AI_PROVIDERS" :key="p.key" type="button" :class="{ on: settings.ai_provider === p.key }"
+                    :aria-pressed="settings.ai_provider === p.key" @click="pickProvider(p.key)">{{ p.label }}</button>
                 </div>
-                <p v-if="settings.deepseek_key_from_env" class="note">{{ $t('settings.keyFromEnv') }}</p>
+                <p v-if="!providerReady(settings.ai_provider)" class="note err">{{ $t('settings.aiNotReady') }}</p>
+                <p v-else class="note">{{ $t('settings.aiScope') }}</p>
               </div>
             </div>
             <div class="row">
               <div class="label">{{ $t('settings.modelLabel') }}</div>
               <div class="ctl">
                 <div class="inline">
-                  <select class="input" :value="settings.deepseek_model" @change="save({ deepseek_model: $event.target.value })">
-                    <option v-if="!models.includes(settings.deepseek_model)" :value="settings.deepseek_model">
-                      {{ settings.deepseek_model }}
-                    </option>
+                  <select class="input" :value="currentModel" @change="save({ [`${settings.ai_provider}_model`]: $event.target.value })">
+                    <option v-if="!models.includes(currentModel)" :value="currentModel">{{ currentModel }}</option>
                     <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
                   </select>
                   <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
                 </div>
                 <p v-if="modelsError" class="note err">{{ modelsError }}</p>
+              </div>
+            </div>
+
+            <div class="row site">
+              <div class="label">DeepSeek</div>
+              <div class="fields">
+                <label class="field-label" for="deepseek-key">{{ $t('settings.keyLabel') }}</label>
+                <PasswordInput id="deepseek-key" :model-value="keyInput ?? settings.deepseek_api_key ?? ''" placeholder="sk-..."
+                  @update:model-value="keyInput = $event" @change="saveKey" />
+                <p v-if="settings.deepseek_key_from_env" class="note">{{ $t('settings.keyFromEnv') }}</p>
+              </div>
+            </div>
+
+            <div class="row site">
+              <div class="label">ChatGPT</div>
+              <div class="fields">
+                <span class="field-label">{{ $t('settings.aiAccount') }}</span>
+                <div class="inline">
+                  <template v-if="settings.ai.chatgpt.connected">
+                    <span class="account">{{ settings.ai.chatgpt.account }}<template v-if="settings.ai.chatgpt.plan"> · {{ settings.ai.chatgpt.plan }}</template></span>
+                    <button type="button" class="btn sm ghost" @click="aiLogout('chatgpt', 'ChatGPT')">{{ $t('settings.aiLogout') }}</button>
+                  </template>
+                  <button v-else type="button" class="btn sm primary" :disabled="!!waitingLogin" @click="aiLogin('chatgpt')">
+                    {{ waitingLogin === 'chatgpt' ? $t('settings.aiWaiting') : $t('settings.aiLoginChatgpt') }}
+                  </button>
+                </div>
+                <p class="note">{{ $t('settings.chatgptNote') }}</p>
+              </div>
+            </div>
+
+            <div class="row site">
+              <div class="label">Gemini</div>
+              <div class="fields">
+                <span class="field-label">{{ $t('settings.aiAccount') }}</span>
+                <div class="inline">
+                  <template v-if="settings.ai.gemini.connected">
+                    <span class="account">{{ settings.ai.gemini.account }}<template v-if="settings.ai.gemini.tier"> · {{ settings.ai.gemini.tier }}</template></span>
+                    <button type="button" class="btn sm ghost" @click="aiLogout('gemini', 'Gemini')">{{ $t('settings.aiLogout') }}</button>
+                  </template>
+                  <button v-else type="button" class="btn sm primary" :disabled="!!waitingLogin" @click="aiLogin('gemini')">
+                    {{ waitingLogin === 'gemini' ? $t('settings.aiWaiting') : $t('settings.aiLoginGemini') }}
+                  </button>
+                </div>
+                <label class="field-label" for="gemini-key">{{ $t('settings.geminiKeyLabel') }}</label>
+                <PasswordInput id="gemini-key" :model-value="geminiKeyInput ?? settings.ai.gemini.api_key ?? ''" placeholder="AIza..."
+                  @update:model-value="geminiKeyInput = $event" @change="saveGeminiKey" />
+                <p class="note">{{ $t('settings.geminiNote') }}</p>
               </div>
             </div>
           </div>
@@ -466,6 +597,7 @@ async function testGmail() {
 .sync .input { flex: 0 1 200px; }
 .sync-next { font-size: 12px; color: var(--text-2); }
 .err { color: var(--danger, #c0392b); }
+.account { font-size: 13px; }
 
 .score {
   flex: none; display: inline-flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--radius-sm);

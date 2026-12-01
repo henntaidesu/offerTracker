@@ -15,6 +15,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from .database import connect, get_settings, now_iso, save_settings
+from .llm import PROVIDERS, LLMError, active_provider, current_model, ready, stream_chat
 from .schemas import ACTIVE_STATUSES
 from .webresearch import SearchUnavailable, gather, gather_followup
 
@@ -69,7 +70,15 @@ EMPLOYMENT_GROUPS = [
         ("hiring", "招聘人数", "本职种/全公司的招聘人数与往年实绩"),
         ("foreign_staff", "外籍员工", "外籍员工人数与比例、签证支持"),
     ]),
+    ("晋升空间", [
+        ("promotion_system", "评价与晋升制度", "等级/职级体系、评价周期、晋升考核方式、管理与专家双轨、社内公募"),
+        ("promotion_speed", "晋升速度", "新卒几年升主任/リーダー/管理职、管理职平均年龄、最年少管理职、管理职比例与女性管理职比例"),
+        ("promotion_reviews", "口碑中的晋升机会", "员工对晋升机会、年功序列还是成果主义、上升空间的评价，注明「口碑」"),
+    ]),
 ]
+
+# a missing / expired key or login: every later call would fail the same way, so a run stops instead of skipping pages
+FATAL_CODES = {"research.no_api_key", "research.llm_not_logged_in", "research.llm_login_expired"}
 
 # codes the frontend translates (meta): the Chinese labels above only appear inside the prompts
 GROUP_CODES = {
@@ -77,6 +86,7 @@ GROUP_CODES = {
     "工作时间与休假": "research.group_work_time",
     "福利制度": "research.group_welfare",
     "人员结构": "research.group_staff",
+    "晋升空间": "research.group_career",
 }
 
 # numbers behind the money cards and the salary score; yen, monthly unless noted
@@ -199,7 +209,8 @@ EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面
 初任给（按学历）、基本给 / 固定残業代、赏与（次数、月数）、昇给、各种手当、
 住宅手当 / 家赁补助 / 社宅 / 寮 / 借上社宅（金额、自付额、条件、年限）、转勤与勤务地、
 工作时间、加班时长、年间休日、有休取得、离职率、平均勤续、平均年龄、员工数、营收与利润、事业内容与主要客户、
-是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金。
+是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金、
+评价与等级制度、晋升速度（几年升主任/管理职、管理职年龄与比例）、员工对晋升机会的评价。
 每条事实一行，保留原文数字与关键日文用语，写明年份或年度；口碑内容行首写「口碑：」。
 只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "official / recruit / midcareer / review / news / database / other 之一", "facts": ["…"]}}"""
 
@@ -332,10 +343,10 @@ def list_models() -> list[str]:
 
 
 def model_name() -> str:
-    """The model chosen on the settings page (env DEEPSEEK_MODEL only sets the default)."""
+    """The model of the AI chosen on the settings page (env DEEPSEEK_MODEL only sets DeepSeek's default)."""
     db = connect()
     try:
-        return get_settings(db)["deepseek_model"]
+        return current_model(db)
     finally:
         db.close()
 
@@ -650,21 +661,38 @@ def _stream(req: urllib.request.Request, call: dict):
 
 
 def _chat(messages: list[dict], model: str, temperature: float = 0.3, call: dict | None = None) -> dict:
-    """One DeepSeek chat call -> the parsed JSON object. The reasoner has no JSON mode, so _parse_json picks the object out.
+    """One chat call to the AI chosen on the settings page -> the parsed JSON object (ChatGPT / Gemini: llm.py).
+    The reasoner has no JSON mode, so _parse_json picks the object out.
     The answer is streamed into call (a Trace call) so the page can show the reasoning while it is written.
 
     No max_tokens is sent: reasoning tokens count toward it, so any cap we picked would let a thinking model spend
     it on reasoning alone (finish_reason 'length', the answer empty or cut off). The server's own limit applies.
     The answer is not always JSON, and any model may occasionally wrap or garble it: an answer that does not
     parse is asked once more."""
-    key = api_key()
-    if not key:
+    provider = active_provider()
+    key = api_key() if provider == "deepseek" else None
+    if provider == "deepseek" and not key:
         raise ResearchError("research.no_api_key")
     call = call if call is not None else {"reasoning": "", "content": ""}
     reasked = False
     started = time.time()
     try:
         while True:
+            if provider != "deepseek":
+                call.update(reasoning="", content="", finish_reason=None)
+                try:
+                    stream_chat(provider, messages, model, temperature, call)
+                except LLMError as e:
+                    raise ResearchError(e.code, **e.params) from e
+                try:
+                    return _parse_json(call["content"])
+                except ValueError as e:
+                    if reasked:
+                        truncated = call.get("finish_reason") == "length"
+                        raise ResearchError("research.llm_truncated" if truncated else "research.llm_bad_json",
+                                            provider=PROVIDERS[provider]) from e
+                    reasked = True
+                    continue
             body = {"model": model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}
             if model != "deepseek-reasoner":
                 body["response_format"] = {"type": "json_object"}
@@ -716,7 +744,7 @@ def extract_page(company: str, page: dict, model: str, trace: Trace | None = Non
     try:
         out = _chat(messages, model, temperature=0.1, call=call)
     except ResearchError as e:
-        if e.code == "research.no_api_key":
+        if e.code in FATAL_CODES:
             raise
         return {"same_company": False, "page_type": "", "facts": []}
     facts = [str(f).strip() for f in out.get("facts") or [] if str(f).strip()] if isinstance(out, dict) else []
@@ -848,7 +876,7 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
     try:
         out = _chat(messages, model, temperature=0.1, call=call)
     except ResearchError as e:
-        if e.code == "research.no_api_key":
+        if e.code in FATAL_CODES:
             raise
         return report
     cited_ok = {p["n"] for p in pages if p["facts"]}
@@ -1128,12 +1156,15 @@ def load_run(db: sqlite3.Connection, run_id: int) -> dict | None:
 
 
 def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str = "zh", trace: Trace | None = None) -> dict:
-    """Runs the research and records it (stages + every DeepSeek exchange) in research_runs, also when it fails."""
-    if not api_key():
-        raise ResearchError("research.no_api_key")
+    """Runs the research and records it (stages + every AI exchange) in research_runs, also when it fails.
+    Search and chat both go to the AI chosen on the settings page."""
+    provider = active_provider(db)
+    if not ready(provider):
+        raise ResearchError("research.no_api_key" if provider == "deepseek" else "research.llm_not_logged_in",
+                            **({} if provider == "deepseek" else {"provider": PROVIDERS[provider]}))
     trace = trace or Trace()
     # one model for the whole run, so every stage of a report comes from the same model
-    model = get_settings(db)["deepseek_model"]
+    model = current_model(db)
     run_id = _start_run(db, offer, model)
     error = None
     try:
@@ -1196,7 +1227,9 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
 
 def meta() -> dict:
     return {
-        "configured": api_key() is not None,
+        "configured": ready(provider := active_provider()),
+        "provider": provider,
+        "provider_name": PROVIDERS[provider],
         "model": model_name(),
         "dimensions": [{"key": k, "code": f"research.dim_{k}", "weight": w} for k, _, w, _ in DIMENSIONS],
         "employment_groups": [
@@ -1373,7 +1406,7 @@ class BatchResearch:
                 except ResearchError as e:
                     with self._lock:
                         self._state["errors"].append({"company": offer["company"], "code": e.code, "params": e.params})
-                    if e.code == "research.no_api_key":
+                    if e.code in FATAL_CODES:
                         self.cancel()
                 except Exception as e:  # one failed company must not stop the queue
                     with self._lock:

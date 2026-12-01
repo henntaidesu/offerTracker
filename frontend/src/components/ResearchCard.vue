@@ -322,7 +322,10 @@ const texts = computed(() => [
       </div>
     </div>
 
-    <div v-if="meta?.configured === false" class="card-body muted">
+    <div v-if="meta?.configured === false && meta.provider !== 'deepseek'" class="card-body muted">
+      {{ $t('researchCard.noLogin.before', { provider: meta.provider_name }) }}<RouterLink to="/settings" class="link">{{ $t('researchCard.noKey.link') }}</RouterLink>{{ $t('researchCard.noLogin.after') }}
+    </div>
+    <div v-else-if="meta?.configured === false" class="card-body muted">
       {{ $t('researchCard.noKey.before') }}<RouterLink to="/settings" class="link">{{ $t('researchCard.noKey.link') }}</RouterLink>{{ $t('researchCard.noKey.middle') }}<code>DEEPSEEK_API_KEY</code>{{ $t('researchCard.noKey.after') }}
     </div>
     <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty') }}</div>

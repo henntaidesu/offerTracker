@@ -50,6 +50,10 @@ export default {
       chars: '{n} 字',
     },
     empty: '还没有背调报告。点击「开始背调」，会联网搜索公司官网、招聘网站和口碑网站，再由 DeepSeek 整理出薪资、住房、加班等就职信息和量化评分。',
+    noLogin: {
+      before: '还没有登录 {provider}：请在 ',
+      after: ' 页登录或填写 API Key，或换用其他 AI。',
+    },
     noKey: {
       before: '未配置 DeepSeek API Key：请在 ',
       link: '设置',
@@ -197,6 +201,10 @@ export default {
       chars: '{n} chars',
     },
     empty: 'No research report yet. Click "Start research" to search the company website, job sites and review sites, then DeepSeek summarizes pay, housing, overtime and other employment details and gives scores.',
+    noLogin: {
+      before: 'Not signed in to {provider}. Sign in or enter an API key on the ',
+      after: ' page, or pick another AI.',
+    },
     noKey: {
       before: 'DeepSeek API key is not set. Enter it on the ',
       link: 'Settings',
@@ -344,6 +352,10 @@ export default {
       chars: '{n} 文字',
     },
     empty: 'まだ企業調査レポートがありません。「調査を開始」を押すと、企業の公式サイト・求人サイト・口コミサイトを検索し、DeepSeek が給与・住宅・残業などの就業情報と定量評価をまとめます。',
+    noLogin: {
+      before: '{provider} にログインしていません。',
+      after: 'ページでログインするか API キーを入力するか、別の AI を選んでください。',
+    },
     noKey: {
       before: 'DeepSeek API Key が未設定です。',
       link: '設定',

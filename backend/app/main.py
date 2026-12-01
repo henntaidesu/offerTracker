@@ -16,8 +16,11 @@ from .database import (IMAGES_DIR, add_coded_event, add_event, connect, event_di
                        save_settings)
 from .i18n import get_lang
 from .logos import cached_logo, forget_logo, load_logo
-from .research import (ResearchError, batch_research, benchmark, benchmark_offer, clear_report, key_status, list_models,
-                       list_runs, load_report, load_run, relative_score, research_jobs, save_api_key)
+from .llm import router as ai_router
+from .llm import save_gemini_key
+from .llm import status as ai_status
+from .research import (batch_research, benchmark, benchmark_offer, clear_report, key_status, list_runs,
+                       load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch)
@@ -73,6 +76,7 @@ app.include_router(questions_router)
 app.include_router(mail_router)
 app.include_router(outbox_router)
 app.include_router(analyze_router)
+app.include_router(ai_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],
@@ -435,7 +439,8 @@ def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
-    return {**get_settings(db), **key_status(db), **login_status(db, [*JOBS, "gmail"]), "benchmark": benchmark(db)}
+    return {**get_settings(db), **key_status(db), **login_status(db, [*JOBS, "gmail"]), "ai": ai_status(db),
+            "benchmark": benchmark(db)}
 
 
 @app.put("/api/settings")
@@ -443,6 +448,8 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     values = payload.model_dump(exclude_none=True)
     if (key := values.pop("deepseek_api_key", None)) is not None:
         save_api_key(db, key)
+    if (key := values.pop("gemini_api_key", None)) is not None:
+        save_gemini_key(db, key)
     for source, login in (values.pop("logins", None) or {}).items():
         save_login(db, source, login.get("email"), login.get("password"))
     if "benchmark_company" in values:
@@ -490,14 +497,6 @@ def sync_cancel(source: str):
 @app.get("/api/research/meta")
 def research_info():
     return research_meta()
-
-
-@app.get("/api/research/models")
-def research_models():
-    try:
-        return {"models": list_models()}
-    except ResearchError as e:
-        raise HTTPException(502, detail={"code": e.code, "params": e.params})
 
 
 @app.get("/api/offers/{offer_id}/research")

@@ -1,8 +1,9 @@
 """Web search and page fetching for company background checks.
 
-Searches with the DeepSeek Search API (the same key as the chat calls) using a fixed set of Japanese queries.
-Every result carries the page's text, so a page that only renders with JavaScript, or refuses a plain fetch,
-still has its text; the pages are fetched as well and the longer text is kept. Returns the plain text of
+Searches with the AI chosen on the settings page, using a fixed set of Japanese queries: the DeepSeek Search API,
+or the web search of ChatGPT / Gemini (llm.web_search). A result may carry the page's text (DeepSeek: the whole
+page; ChatGPT / Gemini: what the answer cited from it), so a page that only renders with JavaScript, or refuses a
+plain fetch, still has some text; the pages are fetched as well and the longer text is kept. Returns the plain text of
 the pages that are about the company.
 """
 import hashlib
@@ -37,6 +38,7 @@ QUERIES = [
     ("住房", "{c} 家賃補助 借上社宅 福利厚生"),
     ("工作", "{c} 平均残業時間 有給休暇取得率 年間休日"),
     ("人员", "{c} 離職率 平均勤続年数 平均年齢"),
+    ("晋升", "{c} 昇進 昇格 評価制度 キャリアパス"),
     ("口碑", "{c} 口コミ 評判 年収"),
     ("公司", "{c} 会社概要 売上高 従業員数"),
     ("派遣", "{c} 労働者派遣事業 許可番号"),
@@ -162,6 +164,7 @@ def _get(url: str, data: bytes | None = None) -> tuple[str, str]:
 SEARCH_COUNT = 10  # results per query
 SEARCH_WORKERS = 6  # queries in flight at once (the API allows 100 per second)
 SEARCH_RETRIES = 3  # attempts for a request that is throttled (429) or fails on the server side
+LLM_SEARCH_WORKERS = 4  # ChatGPT / Gemini: each query is a model call on the plan's quota, fewer at once
 
 
 class SearchUnavailable(Exception):
@@ -170,9 +173,11 @@ class SearchUnavailable(Exception):
         self.code, self.params = code, params
 
 
-def _search(query: str) -> list[tuple[str, str, str]] | None:
-    """One query on the DeepSeek Search API -> [(url, title, page text)], None when it could not be answered.
-    A rejected key or an exhausted balance stops the run: the chat calls after it would fail the same way."""
+def _search(query: str, provider: str) -> list[tuple[str, str, str]] | None:
+    """One query -> [(url, title, page text)], None when it could not be answered.
+    A rejected key / login or an exhausted balance stops the run: the chat calls after it would fail the same way."""
+    if provider != "deepseek":
+        return _llm_search(query, provider)
     from .research import BASE_URL, api_key  # research imports this module
 
     key = api_key()
@@ -201,14 +206,48 @@ def _search(query: str) -> list[tuple[str, str, str]] | None:
     return None
 
 
-def _cached(query: str) -> list[tuple[str, str, str]] | None:
-    path = SEARCH_CACHE / (hashlib.sha1(f"DeepSeek|{query}".encode()).hexdigest() + ".json")
+def _llm_search(query: str, provider: str) -> list[tuple[str, str, str]] | None:
+    """ChatGPT / Gemini web search; a login that is missing or expired, or a refused request, stops the run."""
+    from .llm import LLMError, web_search
+
+    for attempt in range(SEARCH_RETRIES):
+        if attempt:
+            time.sleep(2 ** attempt)
+        try:
+            results = web_search(provider, query)
+        except LLMError as e:
+            status = e.params.get("status")
+            if e.code == "research.llm_unreachable" or status in (408, 429) or (isinstance(status, int) and status >= 500):
+                continue
+            raise SearchUnavailable(e.code, **e.params) from e
+        with ThreadPoolExecutor(8) as pool:
+            return list(pool.map(_with_page, results))
+    return None
+
+
+def _with_page(result: tuple[str, str, str]) -> tuple[str, str, str]:
+    """A result without a title (Gemini only names the site; ChatGPT pages it opened but did not cite): the page's own
+    title and text, which find_official and the result filter need, as a DeepSeek result has them."""
+    url, title, text = result
+    if title:
+        return result
+    try:
+        final, body = _get(url)
+    except FETCH_ERRORS:
+        return result
+    page_title, page = page_text(body)
+    return final.split("#")[0], page_title, page if len(page) > len(text) else text
+
+
+def _cached(query: str, provider: str) -> list[tuple[str, str, str]] | None:
+    source = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}[provider]
+    path = SEARCH_CACHE / (hashlib.sha1(f"{source}|{query}".encode()).hexdigest() + ".json")
     try:
         if time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
             return [tuple(r) for r in json.loads(path.read_text(encoding="utf-8"))]
     except (OSError, ValueError):
         pass
-    results = _search(query)
+    results = _search(query, provider)
     if results:
         SEARCH_CACHE.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
@@ -218,15 +257,20 @@ def _cached(query: str) -> list[tuple[str, str, str]] | None:
 def search_all(queries: list[str], progress=None, done: int = 0, total: int | None = None) -> list[list[tuple[str, str, str]]]:
     """Run the queries, a few at a time. -> results per query: [(url, title, page text)].
     done / total place these queries in a longer search stage for the progress bar."""
+    from .llm import PROVIDERS, active_provider
+
     say = progress or (lambda *_: None)
     total = total or len(queries)
+    provider = active_provider()  # one provider for the whole batch
     out = []
-    with ThreadPoolExecutor(SEARCH_WORKERS) as pool:
-        for i, results in enumerate(pool.map(_cached, queries), 1):
+    with ThreadPoolExecutor(SEARCH_WORKERS if provider == "deepseek" else LLM_SEARCH_WORKERS) as pool:
+        for i, results in enumerate(pool.map(lambda q: _cached(q, provider), queries), 1):
             out.append(results)
             say("research.stage_search", done + i, total)
     if queries and all(r is None for r in out):
-        raise SearchUnavailable("research.search_unavailable")
+        if provider == "deepseek":
+            raise SearchUnavailable("research.search_unavailable")
+        raise SearchUnavailable("research.llm_search_unavailable", provider=PROVIDERS[provider])
     return [r or [] for r in out]
 
 
@@ -404,7 +448,8 @@ def _focus(text: str, keys: list[str], limit: int) -> str:
 
 
 FOCUS_KEYS = ["初任給", "賞与", "ボーナス", "住宅", "社宅", "寮", "家賃", "手当", "残業", "休日", "有給", "離職",
-              "勤続", "平均年齢", "従業員", "売上", "派遣", "常駐", "SES", "口コミ", "評価", "福利厚生", "年収"]
+              "勤続", "平均年齢", "従業員", "売上", "派遣", "常駐", "SES", "口コミ", "評価", "福利厚生", "年収",
+              "昇進", "昇格", "等級", "管理職", "キャリアパス"]
 
 
 def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str, str]]) -> dict | None:

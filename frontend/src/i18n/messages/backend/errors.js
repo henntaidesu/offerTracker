@@ -2,6 +2,7 @@
 // Shown as t('backend.errors.<key>', params).
 export default {
   zh: {
+    ai_unknown_provider: '不支持的 AI',
     offer_not_found: 'Offer 不存在',
     // fallback for FastAPI's own validation messages (they are English and have no code)
     invalid_field: '字段「{field}」的值无效',
@@ -54,6 +55,7 @@ export default {
     mail_fetch_failed: '读取邮件失败：{error}',
   },
   en: {
+    ai_unknown_provider: 'Unknown AI provider',
     offer_not_found: 'Offer not found',
     invalid_field: 'Invalid value for “{field}”',
     company_required: 'Company name is required',
@@ -105,6 +107,7 @@ export default {
     mail_fetch_failed: 'Reading mail failed: {error}',
   },
   ja: {
+    ai_unknown_provider: '未対応の AI です',
     offer_not_found: 'Offer が見つかりません',
     invalid_field: '「{field}」の値が正しくありません',
     company_required: '会社名は必須です',
