@@ -11,7 +11,7 @@ const props = defineProps({
   flash: { type: String, default: '' }, // key of the card to light up (a jump from "same as ...")
   parsing: { type: String, default: '' }, // key of the mail whose 日程 are being read
 })
-const emit = defineEmits(['unassign', 'goto', 'read', 'unread', 'parse'])
+const emit = defineEmits(['goto', 'read', 'unread', 'parse'])
 
 const LEVEL_COLORS = ['#38bdf8', '#a78bfa', '#2dd4bf', '#f5a524', '#f472b6']
 const showRaw = ref(false)
@@ -42,6 +42,10 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
       <span class="dot" />
       <span class="tag kind" :class="{ me: node.mine }">{{ node.mine ? $t('mail.card.mine') : $t('mail.card.received') }}</span>
       <span v-if="clock" class="num muted">{{ clock }}</span>
+      <!-- a read mail of the company can be put back to unread (an unread one has the pill in its head to read it) -->
+      <button v-if="!node.unread && !node.mine" type="button" class="btn ghost unread-btn" @click.stop="emit('unread')">
+        {{ $t('mail.card.markUnread') }}
+      </button>
     </div>
     <article class="card box" @click="node.unread && emit('read')">
       <header class="head">
@@ -79,13 +83,11 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
         <div v-else-if="!node.derived" class="text muted">{{ $t('mail.row.noBody') }}</div>
       </template>
 
-      <footer v-if="!node.derived" class="foot">
-        <span v-if="node.threadCount" class="muted">{{ $t('mail.card.threads', { n: node.threadCount }) }}</span>
-        <button v-if="node.threadCount" type="button" class="btn ghost sm" @click="showRaw = !showRaw">
+      <footer v-if="!node.derived && node.threadCount" class="foot">
+        <span class="muted">{{ $t('mail.card.threads', { n: node.threadCount }) }}</span>
+        <button type="button" class="btn ghost sm" @click="showRaw = !showRaw">
           {{ showRaw ? $t('mail.card.hideRaw') : $t('mail.card.showRaw') }}
         </button>
-        <button v-if="!node.unread" type="button" class="btn ghost sm" @click.stop="emit('unread')">{{ $t('mail.card.markUnread') }}</button>
-        <button type="button" class="btn ghost sm" @click="emit('unassign')">{{ $t('mail.row.unassign') }}</button>
       </footer>
 
       <div v-if="showRaw" class="raw">
@@ -101,7 +103,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 
 <style scoped>
 .msg { position: relative; margin-bottom: 10px; }
-.box { padding: 12px 14px 8px; transition: border-color .3s, box-shadow .3s; }
+.box { padding: 12px 14px; transition: border-color .3s, box-shadow .3s; }
 .msg.flash > .box { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* unread: an accent edge on the card, a filled accent dot on the rail and an "unread" pill; a click on the card clears it */
@@ -121,6 +123,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
   background: var(--text-2); box-shadow: 0 0 0 3px var(--bg);
 }
 .msg.mine > .stamp > .dot { background: var(--accent); }
+.unread-btn { height: 20px; padding: 0 8px; font-size: 11px; }
 
 /* the messages cut out of the mail: one step further in per level, each tied to the one above by an elbow of its color */
 .thread { list-style: none; margin: 0; padding: 0; }
@@ -153,7 +156,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 .text a, .raw a { color: var(--accent); }
 .text a:hover, .raw a:hover { text-decoration: underline; }
 
-.foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; font-size: 12px; min-height: 28px; }
+.foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: 6px 0 -4px; font-size: 12px; min-height: 28px; }
 .foot .muted { margin-right: auto; }
 .link { padding: 0; border: 0; background: none; color: var(--muted); font: 12px var(--font); cursor: pointer; }
 .link:hover { color: var(--accent); text-decoration: underline; }

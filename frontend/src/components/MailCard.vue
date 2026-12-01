@@ -50,18 +50,6 @@ watch(() => props.offer.id, load)
 const days = computed(() => (mails.value ? buildTimeline(mails.value, mine.value) : []))
 const cutCount = computed(() => days.value.reduce((n, d) => n + d.nodes.reduce((k, x) => k + x.children.length, 0), 0))
 
-// taking a mail out sends it back to 待分配 on the mail page
-async function unassign(node) {
-  try {
-    await api.updateMail(node.mailId, { offer_id: null })
-    mails.value = mails.value.filter((m) => m.id !== node.mailId)
-    emit('update:offer', { ...props.offer, emails: props.offer.emails.filter((m) => m.id !== node.mailId) })
-    toast(t('mail.unassigned'))
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
 // a mail stored by a fetch after the first one is unread until it is opened (clicked) here or on the mail page
 const unreadCount = computed(() => mails.value?.filter((m) => m.unread).length ?? 0)
 
@@ -165,7 +153,7 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
           </li>
           <MailMessage
             v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" :parsing="parsing"
-            @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" @unread="markUnread(n.mailId)" @parse="parseSchedule(n)"
+            @goto="goto" @read="markRead(n.mailId)" @unread="markUnread(n.mailId)" @parse="parseSchedule(n)"
           />
         </template>
       </ol>

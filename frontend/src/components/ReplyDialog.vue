@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DatePicker from './DatePicker.vue'
 import Modal from './Modal.vue'
@@ -9,23 +9,26 @@ import { isoDate, localNow } from '../constants'
 import { refreshOutbox } from '../outbox'
 import { toast } from '../toast'
 
-// The confirm step of an AI reply: the draft can be edited, or written again from a note to the AI, and nothing goes out
-// until the user confirms, at once or at a time they pick
+// An AI reply in two steps. First the user says what they want to answer (required); the AI drafts the reply from that and
+// the conversation. Then the draft can be edited, or written again from changed points, and nothing goes out until the user
+// confirms, at once or at a time they pick
 const props = defineProps({
   offerId: { type: Number, required: true },
   company: { type: String, default: '' },
   kind: { type: String, required: true }, // 'mail' | 'message'
   refId: { type: Number, required: true }, // the mail / message that is answered
-  draft: { type: Object, required: true }, // what POST /reply/draft returned
 })
 const emit = defineEmits(['close'])
 const { t } = useI18n()
 
-const form = reactive({ to: props.draft.to, subject: props.draft.subject, body: props.draft.body })
-const instruction = ref('')
+const draft = ref(null) // what POST /reply/draft returned; null while the first step is showing
+const instruction = ref('') // what the user wants to reply
+const used = ref('') // the points the current draft was written from
+const form = reactive({ to: '', subject: '', body: '' })
 const regenerating = ref(false)
 const submitting = ref(false)
-const written = ref(props.draft.body) // the draft as the AI wrote it, to tell whether there is work to lose
+const written = ref('') // the draft as the AI wrote it, to tell whether there is work to lose
+const asking = ref(null)
 
 const mode = ref('now') // 'now' | 'later'
 const when = reactive({ date: isoDate(new Date(Date.now() + 86400000)), time: '09:00' })
@@ -33,12 +36,27 @@ const sendAt = computed(() => `${when.date}T${when.time}:00`)
 const past = computed(() => mode.value === 'later' && (!when.date || !when.time || sendAt.value.slice(0, 16) <= localNow()))
 const leftover = computed(() => /〇〇|○○/.test(form.body)) // a blank the AI left for the user to fill
 const ready = computed(() => !!form.body.trim() && (props.kind !== 'mail' || !!form.to.trim()) && !past.value)
+const hasPoints = computed(() => !!instruction.value.trim())
 
-async function regenerate() {
+// what the signature is made from, as the エントリーシート 基本情報 names it; the draft says which of it was not filled in.
+// A site message is signed with the name only
+const PROFILE_LABELS = { name: '氏名', university: '学校名', faculty: '学部・学科' }
+const profileMissing = computed(() =>
+  (draft.value?.profile_missing ?? []).filter((k) => props.kind === 'mail' || k === 'name').map((k) => PROFILE_LABELS[k]).join('、'),
+)
+
+onMounted(() => asking.value?.focus())
+
+// the first call opens the draft; later ones write the body again from the points as they stand now
+async function generate() {
+  if (!hasPoints.value || regenerating.value) return
   regenerating.value = true
   try {
-    const next = await api.replyDraft(props.offerId, { kind: props.kind, ref_id: props.refId, instruction: instruction.value })
+    const next = await api.replyDraft(props.offerId, { kind: props.kind, ref_id: props.refId, instruction: instruction.value.trim() })
+    if (!draft.value) Object.assign(form, { to: next.to, subject: next.subject })
+    draft.value = next
     form.body = written.value = next.body
+    used.value = instruction.value
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -67,9 +85,10 @@ async function submit() {
   }
 }
 
-// a click beside the dialog or Esc must not throw away an edited draft
+// a click beside the dialog or Esc must not throw away typed points or an edited draft
 async function close() {
-  if (form.body !== written.value || instruction.value) {
+  const work = draft.value ? form.body !== written.value || instruction.value !== used.value : hasPoints.value
+  if (work) {
     if (!(await confirmDialog(t('reply.discardConfirm'), { title: t('reply.discardTitle'), okText: t('reply.discardOk'), danger: true }))) return
   }
   emit('close')
@@ -78,7 +97,20 @@ async function close() {
 
 <template>
   <Modal :title="$t('reply.title', { company })" width="700px" @close="close">
-    <div class="form">
+    <!-- step 1: what the user wants to reply -->
+    <div v-if="!draft" class="form">
+      <p class="muted ask-tip">{{ $t('reply.askTip') }}</p>
+      <label class="field">
+        <span>{{ $t('reply.ask') }}<em>*</em></span>
+        <textarea
+          ref="asking" v-model="instruction" class="textarea" rows="6" :placeholder="$t('reply.instructionHint')"
+          @keydown.ctrl.enter.prevent="generate" @keydown.meta.enter.prevent="generate"
+        />
+      </label>
+    </div>
+
+    <!-- step 2: the draft -->
+    <div v-else class="form">
       <template v-if="kind === 'mail'">
         <label class="field"><span>{{ $t('reply.to') }}</span><input v-model="form.to" class="input" /></label>
         <label class="field"><span>{{ $t('reply.subject') }}</span><input v-model="form.subject" class="input" /></label>
@@ -89,12 +121,22 @@ async function close() {
         <textarea v-model="form.body" class="textarea" rows="12" />
       </label>
       <p v-if="leftover" class="warn">{{ $t('reply.placeholderLeft') }}</p>
+      <p v-if="profileMissing" class="warn">
+        {{ $t('reply.profileMissing', { items: profileMissing }) }}
+        <RouterLink to="/entry-sheets" target="_blank" class="goto">{{ $t('reply.openSheet') }}</RouterLink>
+      </p>
 
-      <div class="regen">
-        <input v-model="instruction" class="input" :placeholder="$t('reply.instructionHint')" :aria-label="$t('reply.instruction')" @keydown.enter.prevent="regenerate" />
-        <button type="button" class="btn" :disabled="regenerating || submitting" @click="regenerate">
-          {{ regenerating ? $t('reply.regenerating') : $t('reply.regenerate') }}
-        </button>
+      <div class="field">
+        <span>{{ $t('reply.instruction') }}</span>
+        <div class="regen">
+          <textarea
+            v-model="instruction" class="textarea" rows="2" :placeholder="$t('reply.instructionHint')"
+            @keydown.ctrl.enter.prevent="generate" @keydown.meta.enter.prevent="generate"
+          />
+          <button type="button" class="btn" :disabled="!hasPoints || regenerating || submitting" @click="generate">
+            {{ regenerating ? $t('reply.regenerating') : $t('reply.regenerate') }}
+          </button>
+        </div>
       </div>
 
       <div class="field">
@@ -120,7 +162,10 @@ async function close() {
 
     <template #footer>
       <button type="button" class="btn ghost" @click="close">{{ $t('common.cancel') }}</button>
-      <button type="button" class="btn primary" :disabled="!ready || submitting || regenerating" @click="submit">
+      <button v-if="!draft" type="button" class="btn primary" :disabled="!hasPoints || regenerating" @click="generate">
+        {{ regenerating ? $t('reply.drafting') : $t('reply.generate') }}
+      </button>
+      <button v-else type="button" class="btn primary" :disabled="!ready || submitting || regenerating" @click="submit">
         {{ submitting ? $t('reply.submitting') : mode === 'later' ? $t('reply.confirmLater') : $t('reply.confirmNow') }}
       </button>
     </template>
@@ -130,9 +175,12 @@ async function close() {
 <style scoped>
 .form { display: flex; flex-direction: column; gap: 14px; }
 .warn { margin: -6px 0 0; font-size: 12px; color: var(--warn); }
+.warn .goto { margin-left: 6px; color: var(--accent); }
+.warn .goto:hover { text-decoration: underline; }
 .route { margin: 0; font-size: 12px; }
-.regen { display: flex; gap: 8px; }
-.regen .input { flex: 1; min-width: 0; }
+.ask-tip { margin: 0; font-size: 13px; line-height: 1.6; }
+.regen { display: flex; align-items: flex-end; gap: 8px; }
+.regen .textarea { flex: 1; min-width: 0; }
 .when { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .when .date { width: 170px; }
 .when .time { width: 110px; }

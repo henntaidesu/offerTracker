@@ -58,11 +58,12 @@ REPLY_PROMPT = """你是求职者的代笔助手。求职者要回复公司「{c
 - 语言与对方来信一致；对方用日语时，写自然、礼貌的日语就活商务文体（です・ます体、敬語）。
 - {form}
 - 只回应对方来信要求的事项，简洁，不要长篇客套。对方通知了日程（日期、时间、会议方式、需要提交的材料）时，复述一遍并明确确认。
+- 「求职者」一行里登记的姓名、学校、学部・学科、联系方式是真实信息，署名和自我介绍直接使用，不要改写、不要用占位。
 - 不要编造求职者没有提供的事实：能出席的日期、联系方式、经历、志望理由等。必须由求职者自己决定、而「求职者的指示」里又没写的内容，用「〇〇」占位，让求职者发送前自己填；可以直接确认的（收到、会出席对方已确定的日程）不要占位。
 - 不要写主题行，不要使用 Markdown。
 只输出一个 JSON 对象：{{"body": "回复正文"}}"""
 MAIL_FORM = ("这是邮件：开头写宛名（用对方来信署名里的公司和部署，不确定就写「{company} ご担当者様」），接着「お世話になっております。{name}です。」，"
-             "结尾「何卒よろしくお願い申し上げます。」，最后附署名（姓名、大学・学部，有联系方式时一并附上）。")
+             "结尾「何卒よろしくお願い申し上げます。」，最后附署名（姓名、学校、学部・学科，按「求职者」一行里登记的原文写；有联系方式时一并附上）。")
 MESSAGE_FORM = "这是招聘平台的站内消息：不要主题、不要长署名；开头一句简短问候（如「お世話になっております。{name}です。」），然后是正文，末尾「よろしくお願いいたします。」即可。"
 QUOTE_START = re.compile(r"^\s*(-{2,}\s*(original message|元のメッセージ)|on .{5,100} wrote:|.{0,60}(wrote|書きました)\s*[:：]\s*$|_{10,}\s*$)", re.I)
 
@@ -82,10 +83,33 @@ def reply_subject(subject: str) -> str:
     return subject if re.match(r"\s*(re|返信)\s*[:：]", subject, re.I) else f"Re: {subject}".strip()
 
 
-def applicant(db: sqlite3.Connection) -> dict:
-    """Who is writing, as far as the エントリーシート knows (the newest one with a name)."""
-    row = db.execute("SELECT name, university, faculty, contact FROM entry_sheets WHERE name != '' ORDER BY updated_at DESC, id DESC LIMIT 1").fetchone()
-    return dict(row) if row else {}
+# what a reply is signed with, from the 基本情報 of the エントリーシート: item -> key of the built-in question (es_standard.py)
+PROFILE_KEYS = {"name": "/氏名", "university": "/学校名", "faculty": "/学部・学科", "phone": "/携帯電話番号", "email": "/メールアドレス"}
+SIGN_ITEMS = ("name", "university", "faculty")  # what the signature needs; the draft says which of them are not filled in
+
+
+def applicant(db: sqlite3.Connection, offer_id: int) -> dict:
+    """Who is writing, from the 基本情報 of the エントリーシート. Answers belong to a version, but the person is the same in
+    all of them: each item comes from the version tied to this company when it has an answer there, else from the newest
+    answer of any version. Every item is there, '' when nothing was written."""
+    rows = db.execute(
+        "SELECT q.std, TRIM(a.text) AS text FROM es_answers a"
+        " JOIN es_questions q ON q.id = a.question_id JOIN es_versions v ON v.id = a.version_id"
+        f" WHERE q.std IN ({','.join('?' * len(PROFILE_KEYS))}) AND TRIM(a.text) != ''"
+        " ORDER BY COALESCE(v.offer_id = ?, 0) DESC, a.updated_at DESC",
+        (*PROFILE_KEYS.values(), offer_id),
+    ).fetchall()
+    found: dict[str, str] = {}
+    for r in rows:
+        found.setdefault(r["std"], r["text"])
+    me = {item: found.get(key, "") for item, key in PROFILE_KEYS.items()}
+    # an エントリーシート of the first release kept name, school and contact on the sheet itself
+    old = db.execute("SELECT name, university, faculty, contact FROM entry_sheets WHERE name != '' ORDER BY updated_at DESC, id DESC LIMIT 1").fetchone()
+    for item in SIGN_ITEMS:
+        me[item] = me[item] or (old[item] if old else "")
+    me["contact"] = " / ".join(filter(None, [f"TEL {me['phone']}" if me["phone"] else "", f"メール {me['email']}" if me["email"] else ""])) \
+        or (old["contact"] if old else "")
+    return me
 
 
 def check_message_site(offer) -> str:
@@ -138,14 +162,15 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
         check_message_site(offer)
         mine = ""
     lines, target = thread_lines(db, offer["id"], kind, payload.ref_id, mine)
-    me = applicant(db)
-    name = me.get("name") or "〇〇"
+    me = applicant(db, offer["id"])
+    name = me["name"] or "〇〇"
     upcoming = db.execute(
         "SELECT title, start_at, all_day, location FROM schedules WHERE offer_id = ? AND done = 0 AND start_at >= ? ORDER BY start_at LIMIT 5",
         (offer["id"], date.today().isoformat())).fetchall()
-    who_am_i = " ".join(filter(None, [me.get("name"), me.get("university"), me.get("faculty")])) or "（姓名未登记，署名处写「〇〇」）"
+    profile = "；".join(f"{label}：{me[item] or '（未登记，署名处用「〇〇」占位）'}"
+                       for label, item in (("姓名", "name"), ("学校", "university"), ("学部・学科", "faculty")))
     facts = [f"公司：{offer['company']}" + (f"　职位：{offer['position']}" if offer["position"] else ""),
-             f"求职者：{who_am_i}" + (f"　联系方式：{me['contact']}" if me.get("contact") else "")]
+             f"求职者：{profile}" + (f"；联系方式：{me['contact']}" if me["contact"] else "")]
     if upcoming:
         facts.append("求职者已有的日程：\n" + "\n".join(
             f"- {r['start_at'][:10] if r['all_day'] else r['start_at'][:16].replace('T', ' ')} {r['title']}" + (f"（{r['location']}）" if r["location"] else "")
@@ -163,9 +188,12 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
     body = str(out.get("body") or "").strip()
     if not body:
         raise HTTPException(502, detail={"code": "reply.empty_draft"})
+    missing = [item for item in SIGN_ITEMS if not me[item]]  # the page points the user to the エントリーシート for these
     if kind == "mail":
-        return {"kind": kind, "to": target["sender_addr"], "from": mine, "subject": reply_subject(target["subject"]), "body": body}
-    return {"kind": kind, "to": "", "from": "", "subject": "", "body": body, "site": JOBS[offer["external_source"]].label}
+        return {"kind": kind, "to": target["sender_addr"], "from": mine, "subject": reply_subject(target["subject"]), "body": body,
+                "profile_missing": missing}
+    return {"kind": kind, "to": "", "from": "", "subject": "", "body": body, "site": JOBS[offer["external_source"]].label,
+            "profile_missing": missing}
 
 
 def get_offer_row(db: sqlite3.Connection, offer_id: int):

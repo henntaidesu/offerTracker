@@ -65,6 +65,8 @@ LEGACY_CARDS: list[tuple[str, set[str], str | None]] = [
 STANDARD_QUESTIONS: list[dict] = [
     _section("基本情報"),
     _text("氏名"),
+    _text("学校名"),  # school and subject sit on one line of the page (rowsOf in EntrySheet.vue); 回复 reads them for its signature
+    _text("学部・学科"),
     _text("携帯電話番号"),
     _text("メールアドレス"),
     _text("生年月日"),
