@@ -234,7 +234,7 @@ function nextActionTitle(o) {
   return [o.next_action_type, o.next_action, o.next_action_at && formatDate(o.next_action_at), o.next_action_note].filter(Boolean).join(' · ')
 }
 
-// the schedule cell: soonest upcoming schedule from the calendar, as "今天 14:00" / "12/08 13:00" + its title
+// the schedule cell: every upcoming schedule from the calendar, one line each, as "今天 14:00" / "12/08 13:00" + its title
 function scheduleDay(sc) {
   const n = daysUntil(sc.start_at)
   if (n <= 0) return t('offers.scheduleToday') // started earlier and still running counts as today
@@ -248,17 +248,9 @@ function scheduleClass(sc) {
   const n = daysUntil(sc.start_at)
   return n <= 1 ? 'overdue' : n <= 3 ? 'soon' : ''
 }
-function scheduleHint(o) {
-  const sc = o.next_schedule
+function scheduleHint(sc) {
   const lines = [`${SCHEDULE_MAP[sc.type]?.label ?? sc.type} · ${formatDate(sc.start_at)} ${scheduleTime(sc)}`, sc.title, sc.location]
-  if (o.upcoming_schedules > 1) lines.push(t('offers.scheduleMore', { n: o.upcoming_schedules - 1 }))
   return lines.filter(Boolean).join('\n')
-}
-
-function deadlineClass(o) {
-  const n = daysUntil(o.deadline)
-  if (n == null || !ACTIVE_STATUSES.includes(o.status)) return ''
-  return n < 0 ? 'overdue' : n <= 3 ? 'soon' : ''
 }
 </script>
 
@@ -321,7 +313,6 @@ function deadlineClass(o) {
             <th>{{ $t('offers.col.location') }}</th>
             <th>{{ $t('offers.col.received') }}</th>
             <th>{{ $t('offers.col.schedule') }}</th>
-            <th>{{ $t('offers.col.deadline') }}</th>
             <th>{{ $t('offers.col.rating') }}</th>
             <th class="r">{{ $t('offers.col.research') }}</th>
             <th>{{ $t('offers.col.progress') }}</th>
@@ -350,15 +341,15 @@ function deadlineClass(o) {
             <td class="text-2">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</td>
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="sched">
-              <div v-if="o.next_schedule" class="sched-line" :title="scheduleHint(o)">
-                <span class="sched-dot" :style="{ background: SCHEDULE_MAP[o.next_schedule.type]?.color }" />
-                <span class="num sched-when" :class="scheduleClass(o.next_schedule)">{{ scheduleWhen(o.next_schedule) }}</span>
-                <span class="sched-title">{{ o.next_schedule.title }}</span>
-                <span v-if="o.upcoming_schedules > 1" class="sched-more">+{{ o.upcoming_schedules - 1 }}</span>
+              <div v-if="o.upcoming_schedules.length" class="sched-list">
+                <div v-for="sc in o.upcoming_schedules" :key="sc.id" class="sched-line" :title="scheduleHint(sc)">
+                  <span class="sched-dot" :style="{ background: SCHEDULE_MAP[sc.type]?.color }" />
+                  <span class="num sched-when" :class="scheduleClass(sc)">{{ scheduleWhen(sc) }}</span>
+                  <span class="sched-title">{{ sc.title }}</span>
+                </div>
               </div>
               <span v-else class="text-2">—</span>
             </td>
-            <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
             <td @click.stop>
               <select
                 class="select interest-select cell-select" :class="{ on: o.interest }" :style="{ '--c': INTEREST_MAP[o.interest]?.color }"
@@ -408,14 +399,13 @@ function deadlineClass(o) {
           <div v-if="o.unread_messages || o.unread_mails" class="kmeta ktags">
             <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" />
           </div>
-          <div v-if="o.next_schedule" class="kmeta ksched" :title="scheduleHint(o)">
-            <span class="sched-dot" :style="{ background: SCHEDULE_MAP[o.next_schedule.type]?.color }" />
-            <span class="num sched-when" :class="scheduleClass(o.next_schedule)">{{ scheduleWhen(o.next_schedule) }}</span>
-            <span class="sched-title">{{ o.next_schedule.title }}</span>
+          <div v-for="sc in o.upcoming_schedules" :key="sc.id" class="kmeta ksched" :title="scheduleHint(sc)">
+            <span class="sched-dot" :style="{ background: SCHEDULE_MAP[sc.type]?.color }" />
+            <span class="num sched-when" :class="scheduleClass(sc)">{{ scheduleWhen(sc) }}</span>
+            <span class="sched-title">{{ sc.title }}</span>
           </div>
-          <div v-if="o.deadline || o.rating" class="kmeta">
-            <span class="num" :class="deadlineClass(o)">{{ o.deadline ? $t('offers.deadline', { date: formatDate(o.deadline) }) : '' }}</span>
-            <Stars v-if="o.rating" :model-value="o.rating" />
+          <div v-if="o.rating" class="kmeta">
+            <Stars :model-value="o.rating" />
           </div>
         </RouterLink>
         <div v-if="!col.items.length" class="col-empty">{{ $t('offers.dropHere') }}</div>
@@ -460,7 +450,7 @@ function deadlineClass(o) {
 .sched-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .sched-when { flex: none; font-weight: 600; }
 .sched-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--text-2, inherit); }
-.sched-more { flex: none; font-size: 11px; color: var(--muted); }
+.sched-list { display: flex; flex-direction: column; gap: 3px; }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 

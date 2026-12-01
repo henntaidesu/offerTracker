@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import { confirmDialog } from '../confirm'
 import { formatDateTime, formatSalary, scoreColor } from '../constants'
 import CiteText from './CiteText.vue'
 import ResearchChat from './ResearchChat.vue'
@@ -36,6 +37,7 @@ const src = computed(() => props.benchmark
   ? {
       get: () => api.getBenchmarkResearch(),
       run: () => api.runBenchmarkResearch(),
+      clear: () => api.clearBenchmarkResearch(),
       status: (known) => api.benchmarkResearchStatus(known),
       runs: () => api.benchmarkResearchRuns(),
       live: (callId) => api.benchmarkResearchLiveCall(callId),
@@ -43,6 +45,7 @@ const src = computed(() => props.benchmark
   : {
       get: () => api.getResearch(props.offer.id),
       run: () => api.runResearch(props.offer.id),
+      clear: () => api.clearResearch(props.offer.id),
       status: (known) => api.researchStatus(props.offer.id, known),
       runs: () => api.researchRuns(props.offer.id),
       live: (callId) => api.researchLiveCall(props.offer.id, callId),
@@ -126,6 +129,20 @@ async function run() {
     // already running (started in another tab, or before a reload): show that run's progress instead
     if (e.status === 409) return follow(await src.value.status().catch(() => ({ running: false })))
     running.value = false
+    toast(e.message, 'err')
+  }
+}
+
+// empties the report (the AI records stay); offers of the same company share it, so the dialog names the company
+async function clear() {
+  const company = report.value?.company ?? props.offer.company
+  if (!(await confirmDialog(t('researchCard.clear.confirm', { company }), { title: t('researchCard.clear.title'), okText: t('researchCard.button.clear'), danger: true }))) return
+  try {
+    await src.value.clear()
+    report.value = null
+    runCalls.value = null
+    toast(t('researchCard.clear.done'))
+  } catch (e) {
     toast(e.message, 'err')
   }
 }
@@ -284,6 +301,7 @@ const texts = computed(() => [
         <button class="btn sm" :disabled="running || !loaded || meta?.configured === false" @click="run">
           {{ running ? $t('researchCard.investigating') : report ? $t('researchCard.button.rerun') : $t('researchCard.button.start') }}
         </button>
+        <button v-if="report" class="btn sm danger" :disabled="running || !loaded" @click="clear">{{ $t('researchCard.button.clear') }}</button>
       </div>
     </div>
 

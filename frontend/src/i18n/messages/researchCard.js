@@ -5,6 +5,7 @@ export default {
     button: {
       start: '开始背调',
       rerun: '重新背调',
+      clear: '清空背调',
     },
     investigating: '调查中…',
     progress: {
@@ -80,6 +81,11 @@ export default {
     benchmark: '基准：{source}（所定内给与，不含加班费与赏与）',
     legacy: '这份报告是旧格式，没有薪资卡片 — 点击「重新背调」生成。',
     done: '背调完成',
+    clear: {
+      title: '清空背调',
+      confirm: '清空「{company}」的背调报告？同一公司的所有 Offer 共用这份报告；AI 记录会保留。',
+      done: '已清空背调',
+    },
     money: {
       total: '月薪总额',
       overtime: '含固定残業代 {amount}{hours}',
@@ -146,6 +152,7 @@ export default {
     button: {
       start: 'Start research',
       rerun: 'Re-run research',
+      clear: 'Clear research',
     },
     investigating: 'Investigating…',
     progress: {
@@ -221,6 +228,11 @@ export default {
     benchmark: 'Benchmark: {source} (base pay only, excluding overtime and bonus)',
     legacy: 'This report uses an old format and has no pay cards. Click "Re-run research" to generate one.',
     done: 'Research complete',
+    clear: {
+      title: 'Clear research',
+      confirm: 'Clear the research report of "{company}"? Every offer of the same company shares this report; the AI records are kept.',
+      done: 'Research cleared',
+    },
     money: {
       total: 'Monthly total',
       overtime: 'Incl. fixed overtime pay {amount}{hours}',
@@ -287,6 +299,7 @@ export default {
     button: {
       start: '調査を開始',
       rerun: '再調査',
+      clear: '調査を消去',
     },
     investigating: '調査中…',
     progress: {
@@ -362,6 +375,11 @@ export default {
     benchmark: '基準：{source}（所定内給与。残業代・賞与は含まない）',
     legacy: 'このレポートは旧形式のため給与カードがありません。「再調査」を押すと生成されます。',
     done: '企業調査が完了しました',
+    clear: {
+      title: '調査を消去',
+      confirm: '「{company}」の企業調査レポートを消去しますか？同じ企業のオファーはこのレポートを共有します。AI の記録は残ります。',
+      done: '企業調査を消去しました',
+    },
     money: {
       total: '月給総額',
       overtime: '固定残業代を含む {amount}{hours}',

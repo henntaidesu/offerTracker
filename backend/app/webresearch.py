@@ -1,15 +1,14 @@
 """Web search and page fetching for company background checks.
 
-Searches Google (in Chrome via Playwright) with a fixed set of Japanese queries,
-fetches the pages that are about the company and returns their plain text. No API key needed.
+Searches with the DeepSeek Search API (the same key as the chat calls) using a fixed set of Japanese queries.
+Every result carries the page's text, so a page that only renders with JavaScript, or refuses a plain fetch,
+still has its text; the pages are fetched as well and the longer text is kept. Returns the plain text of
+the pages that are about the company.
 """
 import hashlib
-import html
 import http.client
 import json
-import random
 import re
-import threading
 import time
 import unicodedata
 import urllib.error
@@ -17,8 +16,6 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
-
-from playwright.sync_api import Error as PlaywrightError, Page, sync_playwright
 
 from .database import DATA_DIR
 
@@ -45,6 +42,13 @@ QUERIES = [
     ("派遣", "{c} 労働者派遣事業 許可番号"),
     ("派遣", "{c} SES 客先常駐 派遣"),
 ]
+# searched on the official site once it is known ({site} = its domain): recruit pages there often render with
+# JavaScript only, and the search results carry their text
+OFFICIAL_QUERIES = [
+    "site:{site} 新卒 募集要項 初任給",
+    "site:{site} 福利厚生 手当 社宅",
+    "site:{site} 会社概要 従業員数 売上",
+]
 
 # sites that carry the details we want; earlier = preferred when there are more pages than MAX_PAGES
 PREFERRED_SITES = [
@@ -61,13 +65,17 @@ BLOCKED = re.compile(
 NOT_OFFICIAL = re.compile(
     r"wikipedia|nikkei|prtimes|linkedin|baseconnect|houjin|salesnow|musubu|alarmbox|tsr-net|tdb\.co|"
     r"mynavi|rikunabi|r-agent|doda|en-japan|en-hyouban|openwork|jobtalk|onecareer|syukatsu|career-tasu|"
-    r"unistyle|offerbox|techoffer|wantedly|green-japan|type\.jp|bizreach|mhlw\.go|xn--|minkabu|kabutan|"
-    r"yahoo|irbank|buffett-code|ullet|note\.com|qiita|zenn|hatena|ameblo|navitime|mapion|itp\.ne"
+    r"unistyle|offerbox|techoffer|wantedly|green-japan|type\.jp|bizreach|\.go\.jp|xn--|minkabu|kabutan|"
+    r"yahoo|irbank|buffett-code|ullet|note\.com|qiita|zenn|hatena|ameblo|navitime|mapion|itp\.ne|"
+    r"openmoney|careermap|paiza|levtech|workport|jobcan|jobhakase|infomart|infoseek|jiji\.com|weblio|"
+    r"excite|livedoor|biglobe|newscast|news\."
 )
 MAX_OFFICIAL_PAGES = 14
-# a job portal's page about one company: /job/39878/, /company/39876/, /company_info/10881.html; such a portal can
-# live on any domain (長野県就活ナビ on shinmai.co.jp), so these never count as the company's own site
-PORTAL_PAGE = re.compile(r"/(?:company|companies|corp|kigyo|job|jobs|detail)(?:_?info)?/\d{3,}", re.I)
+# a job portal's page about one company: /job/39878/, /company/39876/, /company_info/10881.html,
+# /corporations/8916/, /job_offers/40720; such a portal can live on any domain (長野県就活ナビ on shinmai.co.jp),
+# so these never count as the company's own site
+PORTAL_PAGE = re.compile(
+    r"/(?:company|companies|corp|corporations?|kigyo|job|jobs|job_offers?|offers?|details?)(?:_?info)?/\d{3,}", re.I)
 # official-site links worth following, matched against url + anchor text
 OFFICIAL_LINK = re.compile(
     r"会社概要|企業情報|会社情報|会社案内|事業|サービス|製品|沿革|採用|リクルート|新卒|募集要項|福利厚生|制度|"
@@ -151,16 +159,9 @@ def _get(url: str, data: bytes | None = None) -> tuple[str, str]:
         return final, raw.decode("utf-8", "replace")
 
 
-GOOGLE_PROFILE = DATA_DIR / "google_profile"  # Chrome profile for searching; keeps the cookies a passed check earns
-GOOGLE_INTERVAL = (2.0, 4.0)  # seconds between two searches, randomised
-GOTO_INTERVAL = 1.0  # seconds between resolving two result links; faster gets them answered with a delay
-VERIFY_TIMEOUT = 5 * 60  # how long the user has to pass Google's "unusual traffic" check
-_google_lock = threading.Lock()  # one Chrome per profile, so research runs search one at a time
-
-# result links on a Google results page: <a href> around an <h3> title, and the shown address (<cite>, "https://host › path");
-# the href is mostly a /goto redirect
-RESULTS_JS = """() => [...document.querySelectorAll('#search a:has(h3)')]
-  .map(a => [a.href, a.querySelector('h3').innerText.trim(), a.querySelector('cite')?.innerText ?? ''])"""
+SEARCH_COUNT = 10  # results per query
+SEARCH_WORKERS = 6  # queries in flight at once (the API allows 100 per second)
+SEARCH_RETRIES = 3  # attempts for a request that is throttled (429) or fails on the server side
 
 
 class SearchUnavailable(Exception):
@@ -169,158 +170,83 @@ class SearchUnavailable(Exception):
         self.code, self.params = code, params
 
 
-def _blocked(page: Page) -> bool:
-    """Google's bot check (/sorry/) or consent page instead of results."""
-    url = page.url
-    return "/sorry/" in url or "consent.google." in url or page.locator("#captcha-form, iframe[src*='recaptcha']").count() > 0
+def _search(query: str) -> list[tuple[str, str, str]] | None:
+    """One query on the DeepSeek Search API -> [(url, title, page text)], None when it could not be answered.
+    A rejected key or an exhausted balance stops the run: the chat calls after it would fail the same way."""
+    from .research import BASE_URL, api_key  # research imports this module
 
-
-class _Google:
-    """Google search in Chrome (Playwright, own profile; plain HTTP gets no results without JavaScript).
-    Chrome starts headless on the first search that is not cached. When Google asks for a human check, Chrome is
-    reopened as a visible window for the user to pass it, and the rest of the run keeps that window."""
-
-    name = "Google"
-
-    def __init__(self, progress):
-        self.say = progress
-        self.pw = self.ctx = self.page = None
-        self.visible = False
-        self.last = 0.0
-        self.targets: dict[tuple[str, str], str | None] = {}  # (title, cite) -> resolved url, across this run's queries
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self._close()
-        if self.pw:
-            self.pw.stop()
-
-    def _close(self):
-        if self.ctx:
-            try:
-                self.ctx.close()
-            except PlaywrightError:
-                pass
-        self.ctx = self.page = None
-
-    def _open(self, visible: bool):
-        self._close()
-        GOOGLE_PROFILE.mkdir(parents=True, exist_ok=True)
+    key = api_key()
+    if not key:
+        raise SearchUnavailable("research.no_api_key")
+    body = json.dumps({"query": query[:128], "count": SEARCH_COUNT, "need_content": True}).encode()
+    for attempt in range(SEARCH_RETRIES):
+        if attempt:
+            time.sleep(2 ** attempt)
+        req = urllib.request.Request(f"{BASE_URL}/v1/tools/search", data=body,
+                                     headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
         try:
-            self.pw = self.pw or sync_playwright().start()
-            self.ctx = self.pw.chromium.launch_persistent_context(
-                str(GOOGLE_PROFILE), channel="chrome", headless=not visible, no_viewport=visible, locale="ja-JP",
-                args=["--disable-blink-features=AutomationControlled"])
-        except PlaywrightError as e:
-            raise SearchUnavailable("research.search_browser_failed", reason=str(e).strip().splitlines()[0]) from e
-        self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
-        self.visible = visible
-
-    def _verify(self, url: str):
-        """Let the user pass the check in a visible window; raises when they don't within VERIFY_TIMEOUT."""
-        if not self.visible:
-            self._open(True)
-            self.page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT * 1000)
-            if not _blocked(self.page):
-                return
-        self.say("research.stage_search_verify", 0, 0)
-        self.page.bring_to_front()
-        deadline = time.time() + VERIFY_TIMEOUT
-        while time.time() < deadline:
-            self.page.wait_for_timeout(1000)  # pumps Playwright events; time.sleep() would not
-            if not _blocked(self.page):
-                return
-        raise SearchUnavailable("research.search_verify_failed")
-
-    def __call__(self, query: str) -> list[tuple[str, str]] | None:
-        if self.ctx is None:
-            self._open(False)
-        time.sleep(max(0.0, self.last + random.uniform(*GOOGLE_INTERVAL) - time.time()))
-        self.last = time.time()
-        url = "https://www.google.com/search?" + urllib.parse.urlencode({"q": query, "hl": "ja", "gl": "jp", "num": 10})
-        try:
-            self.page.goto(url, wait_until="domcontentloaded", timeout=TIMEOUT * 1000)
-            if _blocked(self.page):
-                self._verify(url)
-            try:
-                self.page.wait_for_selector("#search", timeout=10_000)
-            except PlaywrightError:
-                return []  # a page without results: nothing found for this query
-            rows = self.page.evaluate(RESULTS_JS)
-        except PlaywrightError as e:
-            if self.ctx is None or self.page.is_closed():
-                raise SearchUnavailable("research.search_verify_failed") from e  # the window was closed
-            return None
-        seen, out = set(), []
-        for href, title, cite in rows:
-            if BLOCKED.search(cite.split(" ")[0]):
-                continue  # not worth resolving: gather() drops these anyway
-            key = (title, cite)
-            if key not in self.targets:
-                self.targets[key] = self._target(href)
-            href = self.targets[key]
-            if not href or "google." in urllib.parse.urlsplit(href).netloc or href in seen:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+                data = json.load(res)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 402, 403):
+                detail = e.read().decode(errors="replace")[:300]
+                raise SearchUnavailable("research.deepseek_http_error", status=e.code, detail=detail) from e
+            if e.code in (408, 429) or e.code >= 500:
                 continue
-            seen.add(href)
-            out.append((href, title))
-        return out
-
-    def _target(self, href: str) -> str | None:
-        """The page a result link leads to: Google links through /goto (opaque, answered with a redirect) or /url?q=."""
-        parts = urllib.parse.urlsplit(href)
-        if "google." not in parts.netloc:
-            return href
-        if parts.path == "/url":
-            return (urllib.parse.parse_qs(parts.query).get("q") or [None])[0]
-        if parts.path != "/goto":
             return None
-        # resolved too fast, /goto answers 200 with a delayed meta refresh instead of the redirect: wait it out once
-        for _ in range(2):
-            time.sleep(GOTO_INTERVAL)
-            try:
-                res = self.ctx.request.get(href, max_redirects=0, timeout=TIMEOUT * 1000, headers={"Referer": self.page.url})
-                if res.headers.get("location"):
-                    return res.headers["location"]
-                m = re.search(r'content="(\d+);url=', res.text()[:2000])
-            except PlaywrightError:
-                return None
-            if not m or int(m.group(1)) > 8:
-                return None
-            time.sleep(int(m.group(1)))
-        return None
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError):
+            continue
+        return [(r["url"], str(r.get("title") or "").strip(), str(r.get("content") or r.get("summary") or ""))
+                for r in data.get("results") or [] if isinstance(r, dict) and r.get("url")]
+    return None
 
 
-def _cached(engine: _Google, query: str) -> list[tuple[str, str]] | None:
-    path = SEARCH_CACHE / (hashlib.sha1(f"{engine.name}|{query}".encode()).hexdigest() + ".json")
+def _cached(query: str) -> list[tuple[str, str, str]] | None:
+    path = SEARCH_CACHE / (hashlib.sha1(f"DeepSeek|{query}".encode()).hexdigest() + ".json")
     try:
         if time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
             return [tuple(r) for r in json.loads(path.read_text(encoding="utf-8"))]
     except (OSError, ValueError):
         pass
-    results = engine(query)
+    results = _search(query)
     if results:
         SEARCH_CACHE.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(results, ensure_ascii=False), encoding="utf-8")
     return results
 
 
-def search_all(queries: list[str], progress=None) -> list[list[tuple[str, str]]]:
-    """Run every query on Google, one after another. -> results per query."""
+def search_all(queries: list[str], progress=None, done: int = 0, total: int | None = None) -> list[list[tuple[str, str, str]]]:
+    """Run the queries, a few at a time. -> results per query: [(url, title, page text)].
+    done / total place these queries in a longer search stage for the progress bar."""
     say = progress or (lambda *_: None)
-    out: list[list[tuple[str, str]]] = [[] for _ in queries]
-    answered = 0
-    with _google_lock, _Google(say) as google:
-        for i, q in enumerate(queries):
-            results = _cached(google, q)
-            if results is not None:
-                answered += 1
-                out[i] = results
-            say("research.stage_search", i + 1, len(queries))
-    if not answered:
+    total = total or len(queries)
+    out = []
+    with ThreadPoolExecutor(SEARCH_WORKERS) as pool:
+        for i, results in enumerate(pool.map(_cached, queries), 1):
+            out.append(results)
+            say("research.stage_search", done + i, total)
+    if queries and all(r is None for r in out):
         raise SearchUnavailable("research.search_unavailable")
+    return [r or [] for r in out]
+
+
+def _texts(batches: list[list[tuple[str, str, str]]]) -> dict[str, tuple[str, str]]:
+    """url -> (title, text) of the search results, the longest text where a url comes back more than once."""
+    out: dict[str, tuple[str, str]] = {}
+    for results in batches:
+        for url, title, text in results:
+            url = url.split("#")[0]
+            if len(text) > len(out.get(url, ("", ""))[1]):
+                out[url] = (title, text)
     return out
+
+
+def _longer(fetched: tuple[str, str], hit: tuple[str, str] | None) -> tuple[str, str]:
+    """(title, text) of a fetched page, or the search result's text where that is longer
+    (the page renders with JavaScript only, or refused the fetch)."""
+    if hit and len(hit[1]) > len(fetched[1]):
+        return fetched[0] or hit[0], hit[1]
+    return fetched
 
 
 def _site_rank(url: str) -> int:
@@ -418,32 +344,33 @@ def find_official(company: str, results: list[tuple[int, str, str]]) -> str | No
     return min(votes, key=lambda h: (-len(votes[h]), min(votes[h])))
 
 
-def crawl_official(site: str, seeds: list[str], progress=None) -> list[dict]:
+def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]], progress=None) -> list[dict]:
     """Breadth-first over the official site (any subdomain of `site`) from its top page and the seed
-    pages, following only company / business / recruit / welfare links."""
+    pages, following only company / business / recruit / welfare links. hits: search-result texts by url,
+    used where they are longer than what the fetch got."""
     say = progress or (lambda *_: None)
     queue = list(dict.fromkeys([*seeds, f"https://www.{site}/", f"https://{site}/"]))
     seen, pages, texts = set(), [], set()
 
     def fetch(url):
         try:
-            return _get(url)
+            final, body = _get(url)
         except FETCH_ERRORS:
-            return None
+            final, body = url, ""  # unreachable: the search result's text may still stand in
+        return url, final, body
 
     while queue and len(pages) < MAX_OFFICIAL_PAGES:
         batch = [u for u in queue[:8] if u not in seen]
         queue = queue[8:]
         seen.update(batch)
         with ThreadPoolExecutor(8) as pool:
-            for got in pool.map(fetch, batch):
-                if not got or len(pages) >= MAX_OFFICIAL_PAGES:
+            for url, final, body in pool.map(fetch, batch):
+                if len(pages) >= MAX_OFFICIAL_PAGES:
                     continue
-                final, body = got
                 if _site(_host(final)) != site:
                     continue  # redirected off-site
                 parser = _parse(body)
-                title, text = page_text(body, parser)
+                title, text = _longer(page_text(body, parser), hits.get(url) or hits.get(final.split("#")[0]))
                 if len(text) > 200 and text[:2000] not in texts:
                     texts.add(text[:2000])
                     pages.append({"url": final, "title": title, "text": text})
@@ -480,13 +407,17 @@ FOCUS_KEYS = ["初任給", "賞与", "ボーナス", "住宅", "社宅", "寮", 
               "勤続", "平均年齢", "従業員", "売上", "派遣", "常駐", "SES", "口コミ", "評価", "福利厚生", "年収"]
 
 
-def _fetch(company: str, item: dict, keys: list[str]) -> dict | None:
-    """One search result -> page dict, or None when it is unreachable or does not mention the company."""
+def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str, str]]) -> dict | None:
+    """One search result -> page dict, or None when it has no text or does not mention the company.
+    hits: search-result texts by url, used where they are longer than what the fetch got."""
     try:
         final, body = _get(item["url"])
+        fetched = page_text(body)
     except FETCH_ERRORS:
+        final, fetched = item["url"], ("", "")
+    title, text = _longer(fetched, hits.get(item["url"]))
+    if not text:
         return None
-    title, text = page_text(body)
     if not mentions(company, title, text):
         return None  # page does not mention the company
     return {
@@ -505,14 +436,29 @@ def gather(company: str, progress=None) -> list[dict]:
     core = core_name(company)
     say = progress or (lambda *_: None)
 
-    say("research.stage_search", 0, len(QUERIES))
-    results = search_all([q.format(c=company) for _, q in QUERIES], progress)
+    n_queries = len(QUERIES) + len(OFFICIAL_QUERIES)
+    say("research.stage_search", 0, n_queries)
+    results = search_all([q.format(c=company) for _, q in QUERIES], progress, total=n_queries)
+    hits = _texts(results)
     batches = [(topic, r) for (topic, _), r in zip(QUERIES, results)]
     found: dict[str, dict] = {}
-    raw = [(rank, url, title) for _, results in batches for rank, (url, title) in enumerate(results)]
+    raw = [(rank, url, title) for _, results in batches for rank, (url, title, _) in enumerate(results)]
     official = find_official(company, raw)
+    official_hits = []
+    if official:
+        try:
+            site_results = search_all([q.format(site=official) for q in OFFICIAL_QUERIES], progress,
+                                      done=len(QUERIES), total=n_queries)
+        except SearchUnavailable as e:
+            if e.code != "research.search_unavailable":
+                raise
+            site_results = []  # the general queries were answered: go on without these
+        for url, hit in _texts(site_results).items():
+            if _site(_host(url)) == official and len(hit[1]) > len(hits.get(url, ("", ""))[1]):
+                hits[url] = hit
+        official_hits = [url.split("#")[0] for r in site_results for url, _, _ in r if _site(_host(url)) == official]
     for topic, results in batches:
-        for rank, (url, title) in enumerate(results):
+        for rank, (url, title, _) in enumerate(results):
             url = url.split("#")[0]
             if not url.startswith("http") or BLOCKED.search(url):
                 continue
@@ -540,13 +486,14 @@ def gather(company: str, progress=None) -> list[dict]:
     chosen = chosen[: MAX_PAGES + 8]  # some will be dropped as unreachable / unrelated
 
     def fetch(item):
-        return _fetch(company, item, FOCUS_KEYS)
+        return _fetch(company, item, FOCUS_KEYS, hits)
 
     pages, seen = [], set()
     if official:
         say("research.stage_crawl_site", 0, MAX_OFFICIAL_PAGES)
-        seeds = list(dict.fromkeys(u.split("#")[0] for _, u, _ in raw if _site(_host(u)) == official))
-        for page in crawl_official(official, seeds, progress):
+        # the site search's pages first: they are the recruit / welfare / outline pages
+        seeds = list(dict.fromkeys([*official_hits, *(u.split("#")[0] for _, u, _ in raw if _site(_host(u)) == official)]))
+        for page in crawl_official(official, seeds, hits, progress):
             seen.add(page["url"])
             pages.append({
                 "url": page["url"], "title": page["title"], "topics": ["官网"], "official": True,
@@ -559,8 +506,9 @@ def gather(company: str, progress=None) -> list[dict]:
     with ThreadPoolExecutor(8) as pool:
         for i, page in enumerate(pool.map(fetch, chosen), 1):
             say("research.stage_fetch_pages", i, len(chosen))
-            if page and page["url"] not in seen and len(pages) < n_official + MAX_PAGES:
-                seen.add(page["url"])
+            # the same page under another query string (?fr=..., ?utm_...) comes back with the same text
+            if page and not {page["url"], page["text"][:2000]} & seen and len(pages) < n_official + MAX_PAGES:
+                seen.update((page["url"], page["text"][:2000]))
                 pages.append(page)
     for n, page in enumerate(pages, 1):
         page["n"] = n
@@ -586,9 +534,10 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
     -> pages like gather(), without n; the caller numbers them after its own"""
     jobs = [(t, q.format(c=company)) for t in topics for q in FOLLOWUP[t][0]]
     results = search_all([q for _, q in jobs], progress)
+    hits = _texts(results)
     found: dict[str, dict] = {}
     for (topic, _), results_of in zip(jobs, results):
-        for rank, (url, title) in enumerate(results_of):
+        for rank, (url, title, _) in enumerate(results_of):
             url = url.split("#")[0]
             if not url.startswith("http") or BLOCKED.search(url) or url in skip:
                 continue
@@ -610,7 +559,7 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
     keys = [k for t in topics for k in FOLLOWUP[t][1]]
     pages = []
     with ThreadPoolExecutor(8) as pool:
-        for page in pool.map(lambda item: _fetch(company, item, keys), chosen):
+        for page in pool.map(lambda item: _fetch(company, item, keys, hits), chosen):
             if page and page["url"] not in skip and len(pages) < MAX_FOLLOWUP_PAGES:
                 skip.add(page["url"])
                 pages.append(page)

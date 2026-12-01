@@ -176,6 +176,7 @@ SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分
 要求：
 - 资料来源有三类：「募集要项」「企业消息」（企业本次直接给出的一手资料）和「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号）。
 - 薪资（pay、monthly_salary、salary_breakdown 等薪资构成）只能依据网络资料，每个数字都要带 [n]；网络资料里没有就写 null /「{unknown}」，不要使用募集要项或企业消息里的金额。
+- 新卒招聘写的金额是区间或「一例」（如「月給 約26万円〜34万円」）时，pay 里填下限（260000），文字里写出完整区间；招聘没有按学历分档时，这个金额就适用于所有学历，照填，不要因为是区间、示例或没分学历就写 null。
 - 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
 - 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
 - housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「{not_found}」，绝对不要凭印象或募集要项以外的推测填写。
@@ -214,7 +215,8 @@ ALLOWANCE_ITEM = ('{"name": "手当名称（保留日文原文，如 資格手�
 FOLLOWUP_TOPICS = {
     "salary": (
         "月薪：新卒初任给，优先 {degree} 那一档；月薪总额 = 基本给 + 固定手当 + 固定残業代。只写网页明写的金额，"
-        "年俸制时除以 12 并注明。",
+        "年俸制时除以 12 并注明。金额是区间或「一例」时数字填下限、text 写完整区间；没有按学历分档时这个金额"
+        "就是 {degree} 那一档，照填，不要因为是区间、示例或没分学历就写 null。",
         '"salary": {"monthly_total": 月薪总额（日元数字或 null）, "base_salary": 基本给（数字或 null）, '
         '"fixed_overtime_pay": 固定残業代（数字或 null）, "fixed_overtime_hours": 对应小时数（数字或 null）, '
         '"text": "按学历列出初任给与构成，标明 {degree} 那一档，带 [n]"}',
@@ -998,6 +1000,12 @@ def load_report(db: sqlite3.Connection, company: str) -> dict | None:
             "relative": relative_score(row["score"], bench), "benchmark": bench}
 
 
+def clear_report(db: sqlite3.Connection, company: str) -> None:
+    """Drops the company's report; its run logs stay (they are the AI record, listed apart from the report)."""
+    db.execute("DELETE FROM company_reports WHERE company = ?", (company,))
+    db.commit()
+
+
 def benchmark(db: sqlite3.Connection) -> dict | None:
     """The most wanted company typed in settings -> {company, total, grade}; total is None until it is researched."""
     company = get_settings(db)["benchmark_company"]
@@ -1032,7 +1040,7 @@ STAGE_ORDER = ["research.stage_prepare", "research.stage_search", "research.stag
                "research.stage_fetch_pages", "research.stage_extract", "research.stage_summarize",
                "research.stage_followup"]
 DEFAULT_TIMING = {
-    "stages": {"research.stage_prepare": 1, "research.stage_search": 40, "research.stage_crawl_site": 25,
+    "stages": {"research.stage_prepare": 1, "research.stage_search": 5, "research.stage_crawl_site": 25,
                "research.stage_fetch_pages": 20, "research.stage_extract": 60, "research.stage_summarize": 120,
                "research.stage_followup": 0},
     "summary_chars": 9000,  # reasoning + answer of the summary call
@@ -1234,6 +1242,10 @@ class ResearchJobs:
             job.update(estimate(trace, expected, job.get("done", 0), job.get("total", 0)))
             job["calls"] = [call_view(c, full=not (c["seconds"] is not None and c["id"] in known)) for c in list(trace.calls)]
         return job
+
+    def is_running(self, company: str) -> bool:
+        with self._lock:
+            return any(j.get("running") and j.get("company") == company for j in self._jobs.values())
 
     def call_messages(self, offer_id: int, call_id: int) -> list[dict] | None:
         """The full prompt of one call of the running job (the live view only carries a preview)."""

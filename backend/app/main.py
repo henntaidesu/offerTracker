@@ -16,8 +16,8 @@ from .database import (IMAGES_DIR, add_coded_event, add_event, connect, event_di
                        save_settings)
 from .i18n import get_lang
 from .logos import cached_logo, forget_logo, load_logo
-from .research import (ResearchError, batch_research, benchmark, benchmark_offer, key_status, list_models, list_runs,
-                       load_report, load_run, relative_score, research_jobs, save_api_key)
+from .research import (ResearchError, batch_research, benchmark, benchmark_offer, clear_report, key_status, list_models,
+                       list_runs, load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch)
@@ -166,17 +166,17 @@ def list_offers(
         "   'title_params', json(e.title_params), 'happened_at', e.happened_at)"
         "  FROM events e WHERE e.offer_id = o.id AND e.type NOT IN ('status', 'next') AND e.happened_at <= ?"
         "  ORDER BY e.happened_at DESC, e.id DESC LIMIT 1) AS latest_event,"
-        # the soonest schedule not yet over (an ongoing one still counts) and how many such schedules there are
-        f" (SELECT json_object('id', s.id, 'type', s.type, 'title', s.title, 'start_at', s.start_at,"
-        "   'end_at', s.end_at, 'all_day', s.all_day, 'location', s.location)"
-        f"  FROM schedules s WHERE s.offer_id = o.id AND {UPCOMING_SCHEDULE}"
-        "  ORDER BY s.start_at, s.id LIMIT 1) AS next_schedule,"
-        f" (SELECT COUNT(*) FROM schedules s WHERE s.offer_id = o.id AND {UPCOMING_SCHEDULE}) AS upcoming_schedules,"
+        # every schedule not yet over (an ongoing one still counts), soonest first; 截止 ones are left out, the list is
+        # for the dated appointments (面试 / 说明会 / 笔试 ...)
+        " (SELECT json_group_array(json(j)) FROM (SELECT json_object('id', s.id, 'type', s.type, 'title', s.title,"
+        "   'start_at', s.start_at, 'end_at', s.end_at, 'all_day', s.all_day, 'location', s.location) AS j"
+        f"  FROM schedules s WHERE s.offer_id = o.id AND s.type != 'deadline' AND {UPCOMING_SCHEDULE}"
+        "  ORDER BY s.start_at, s.id)) AS upcoming_schedules,"
         f" {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails"
         " FROM offers o WHERE 1=1"
     )
     now = now_iso()
-    params: list = [now, now, now, now, now]
+    params: list = [now, now, now]
     if status:
         statuses = [s for s in status.split(",") if s]
         sql += f" AND o.status IN ({','.join('?' * len(statuses))})"
@@ -195,7 +195,7 @@ def list_offers(
     bench = benchmark(db)
     for r in rows:
         r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
-        r["next_schedule"] = json.loads(r["next_schedule"]) if r["next_schedule"] else None
+        r["upcoming_schedules"] = json.loads(r["upcoming_schedules"])
         r["research_relative"] = relative_score(r["research_score"], bench)
     return rows
 
@@ -505,6 +505,16 @@ def get_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     return load_report(db, fetch_offer(db, offer_id)["company"])
 
 
+@app.delete("/api/offers/{offer_id}/research", status_code=204)
+def clear_research(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Empties the company's report (offers of the same company share it); refused while a run is writing it."""
+    company = fetch_offer(db, offer_id)["company"]
+    if research_jobs.is_running(company):
+        raise HTTPException(409, detail={"code": "errors.research_running"})
+    clear_report(db, company)
+    return Response(status_code=204)
+
+
 @app.post("/api/offers/{offer_id}/research", status_code=202)
 def run_research(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
     """Starts a background run (web search + DeepSeek, a few minutes); poll .../research/status."""
@@ -568,6 +578,17 @@ def get_benchmark_research(db: sqlite3.Connection = Depends(get_db)):
     """The report of the benchmark company (None until it is researched)."""
     company = get_settings(db)["benchmark_company"]
     return load_report(db, company) if company else None
+
+
+@app.delete("/api/research/benchmark", status_code=204)
+def clear_benchmark_research(db: sqlite3.Connection = Depends(get_db)):
+    company = get_settings(db)["benchmark_company"]
+    if not company:
+        raise HTTPException(400, detail={"code": "errors.benchmark_not_set"})
+    if research_jobs.is_running(company):
+        raise HTTPException(409, detail={"code": "errors.research_running"})
+    clear_report(db, company)
+    return Response(status_code=204)
 
 
 @app.get("/api/research/benchmark/runs")
