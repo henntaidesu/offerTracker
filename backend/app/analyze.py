@@ -1,12 +1,16 @@
-"""AI 分析: reads the messages of a company and says what the user still has to do about them (one DeepSeek call).
+"""AI 分析: reads the messages or mails of a company and says what the user still has to do about them (one DeepSeek call).
 
-The latest analysis of each company is saved (message_analyses) so it is still there after a restart; the user confirms it
-(已确认) once read and the page folds it. Besides the messages the model is told what the user already did (replies queued or
-sent, 日程 and エントリーシート that are on file), so it lists only what is still open.
+The latest analysis of each company is saved (message_analyses / mail_analyses) so it is still there after a restart; the user
+confirms it (已确认) once read and the page folds it. Besides the messages the model is told what the user already did (replies
+queued or sent, 日程 and エントリーシート that are on file), so it lists only what is still open.
+
+The 消息 tab and the 邮件 tab differ only in what is read (a Source below); the saved result has the same keys for both, so the
+page's panel is shared. For mails, message_id / latest_message_id / message_count are mail ids / the newest mail id / a mail count.
 """
 import json
 import sqlite3
 from datetime import date, datetime, timedelta
+from typing import Callable, NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -15,6 +19,7 @@ from .i18n import get_lang
 from .research import ResearchError, _chat, model_name
 from .schedules import NOTE_LANG, WEEKDAYS, answer_url, mask_urls, read_when, unmask
 from .schemas import STATUS_LABELS
+from .sync.base import get_login
 
 router = APIRouter(prefix="/api")
 
@@ -28,11 +33,11 @@ PRIORITIES = ("high", "medium", "low")
 KINDS = ("reply", "submit", "test", "attend", "prepare", "other")
 OUTBOX_STATE = {"pending": "待发送（预定 {send_at}）", "sending": "发送中", "sent": "已发送（{sent_at}）"}
 
-ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司「{company}」在招聘平台上的往来消息（旧→新），请分析求职者现在还需要做什么。
+ANALYZE_PROMPT = """你是求职者的任务助手。下面是{what}（旧→新），请分析求职者现在还需要做什么。
 规则：
-- 只依据消息原文和给出的资料，不要编造消息里没有的要求、日期或链接。
+- 只依据{item}原文和给出的资料，不要编造消息里没有的要求、日期或链接。
 - actions 只列求职者本人还没做、需要去做的事：回复 / 选择面谈日程 / 报名，提交材料 / ES，动画视聴、适性检查 / Web テスト 的受検，出席面试 / 说明会 / 面谈，マイページ登录 / 注册，面谈前要准备的东西等。每件事单独一项，即使截止日相同。
-- 已经处理过的不要列：求职者在它之后发过回复（标了「求职者（我）」的消息），或「已安排 / 已发送的回复」里已有，就算做完了。「求职者已有的日程」里已登记的面试等不必再提醒登记，但到时要出席、要准备的仍要列。已取消的、已失效的不列。
+- 已经处理过的不要列：求职者在它之后发过回复（标了「求职者（我）」的{item}），或「已安排 / 已发送的回复」里已有，就算做完了。「求职者已有的日程」里已登记的面试等不必再提醒登记，但到时要出席、要准备的仍要列。已取消的、已失效的不列。
 - 对方还没有确定、要等对方通知的事（等结果、等对方发面谈候选日等）不是求职者要做的，写进 waiting。
 - 截止已过、但看不出求职者处理过的，仍然列出，在 detail 里说明已过期、宜尽快联系对方。
 - 今天是 {today}（{weekday}曜日）；时间一律是日本当地时间。相对的期限（「受信から7日以内」「明日まで」「来週月曜」）按那条消息的发送日换算成具体日期，查下面的日历，不要心算；「近日中」「できるだけ早く」这类没有确定日子的，due 写 null。
@@ -40,7 +45,7 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - due：这件事的截止或发生的时间，YYYY-MM-DD；有具体时刻时写成 YYYY-MM-DDTHH:MM；没有明确时间写 null。
 - priority：high（已过期，或 3 天内到期 / 到时，或拖下去会错过机会）、medium（一周内）、low（其余，包括没有期限的）。
 - kind：reply（回复 / 选择日程 / 报名）、submit（提交材料、ES）、test（适性检查、Web テスト、动画视聴的受検）、attend（出席面试、说明会、面谈）、prepare（准备）、other。
-- message_id：这件事来自哪条消息，填它标题里 # 后面的数字；说不准就 null。
+- message_id：这件事来自哪条{item}，填它标题里 # 后面的数字；说不准就 null。
 - url：这件事要打开的链接，只写正文里 〈URL1 域名〉 这样的标记的编号（如 "URL2"），不要自己拼链接；没有对应链接就空字符串。
 - title 简短（20 字内），说明要做什么；detail 一两句话：具体做什么、截止 / 时间、要带或要交的东西，必要时引用原文的关键句，不要写链接。
 - summary：一两句话，说明现在进行到哪一步、眼下最要紧的是什么。

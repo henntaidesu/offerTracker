@@ -1,6 +1,7 @@
 import json
 import re
 import sqlite3
+import unicodedata
 from datetime import date, datetime, timedelta
 from typing import get_args
 from urllib.parse import urlsplit
@@ -148,6 +149,7 @@ def create_schedule(offer_id: int, payload: ScheduleIn, db: sqlite3.Connection =
 NOTE_LANG = {"zh": "用简体中文写", "en": "write in English", "ja": "日本語で書く"}
 WEEKDAYS = ("月", "火", "水", "木", "金", "土", "日")
 CALENDAR_DAYS = 35  # how far the date table handed to the model reaches
+SKIPPED_LIMIT = 6  # how many left-out passages the model may explain
 PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{company}」的消息或邮件，请找出其中求职者需要出席或赶上的日程，每一项单独列出：面试、面谈、说明会、笔试、实习的时间，以及各种截止 —— 材料 / ES 提交，回复、报名、选择面谈日程，动画视聴，适性检查 / Web テスト 的受検期限，マイページ登録等。
 规则：
 - 日期只取文中写明、或能从文中确切换算出来的，不要猜。让求职者从多个候选日期里挑选的（还没有确定），候选日期本身不要提取；但「请在某日前回复 / 选择」的截止要提取。已取消的也不要。
@@ -161,8 +163,11 @@ PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{comp
 - 正文里的链接已换成 〈URL1 域名〉 这样的标记。url：这一项要打开的链接，只写标记的编号（如 "URL2"），不要自己拼链接；按原文上下文（如「【動画視聴URL】」「【適性検査受検URL】」）对应到各自的那一项，没有对应链接就空字符串。マイページ的登录链接不属于某一项，除非那一项本身就是登录 / 注册。note 里不要写链接。
 - location：线下写地址 / 会场，线上写会议平台名（如 Microsoft Teams）。
 - note（{note_lang}）：一两句话，写这项要准备或提交的东西和期限（如必要书类、持ち物、联系人、注意事项）；需要登录或受検时用的 ID / 受検番号也记在这里。没有就空字符串。
-- 没有可提取的日程时返回 {{"schedules": []}}。
-只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "URL1", "note": "…"}}, {{"type": "test", "title": "適性検査 受検期限", "start_at": "2026-12-08", "end_at": null, "all_day": true, "location": "", "url": "URL2", "note": "…"}}]}}"""
+- quote：这一项在原文里的依据 —— 逐字摘抄原句（不改写、不翻译、不省略中间的字，链接标记照抄），30～150 字，要包含日期 / 时刻那一句。
+- reason（{note_lang}）：一句话说明这条消息里找到了什么、没找到什么，如「只列了候选日期，看不出求职者选了哪一天」。
+- skipped：文中出现了日期 / 时间 / 期限相关内容、却没有提取的，每项 {{"quote": 原文原句（逐字摘抄）, "reason": 没提取的原因（{note_lang}）}}，如：几个候选日期里看不出求职者选了哪一个、「毎週水曜日」这类只有定期安排没有具体日期、已取消、「近日中」没有确定日子。最多 {skipped_limit} 项；没有这类内容时为空数组。
+- 没有可提取的日程时 schedules 为空数组，reason 和 skipped 照常填写。
+只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "URL1", "note": "…", "quote": "【日時】12月7日（月）13:00〜14:00 Microsoft Teams"}}, {{"type": "test", "title": "適性検査 受検期限", "start_at": "2026-12-08", "end_at": null, "all_day": true, "location": "", "url": "URL2", "note": "…", "quote": "受検期限：12月8日（火）まで"}}], "reason": "找到 1 项面谈和 1 项适性检查期限", "skipped": [{{"quote": "12月10日（木）か12月11日（金）のいずれかをお選びください", "reason": "候选日期，求职者还没选定"}}]}}"""
 
 URL_RE = re.compile(r"https?://[\x21-\x7e]+")  # ASCII only, so a following 。 or 」 is not taken along
 URL_TAIL = ".,;:!?)]}>'\""
@@ -213,6 +218,39 @@ def clip(item: dict, key: str, limit: int, urls: list[str]) -> str:
     return unmask(str(item.get(key) or ""), urls).strip()[:limit]
 
 
+ELLIPSIS = re.compile(r"…+|\.{3,}")
+
+
+def fold(s: str) -> tuple[str, list[int]]:
+    """s without white space, NFKC-folded (full-width 16：00 = 16:00), and the index in s of each folded character."""
+    out, index = [], []
+    for i, c in enumerate(s):
+        for f in unicodedata.normalize("NFKC", c):
+            if not f.isspace():
+                out.append(f)
+                index.append(i)
+    return "".join(out), index
+
+
+def locate(text: str, quote: str) -> list[int] | None:
+    """Where a passage the model quoted stands in text: [start, end) in code points, or None when it is not found.
+    White space and character width are ignored (a mail is hard-wrapped); a quote shortened with … spans from its first
+    part to its last."""
+    hay, index = fold(text)
+    first = last = None
+    for part in ELLIPSIS.split(quote):
+        needle = fold(part)[0]
+        if not needle:
+            continue
+        at = hay.find(needle, last or 0)
+        if at < 0:
+            return None
+        if first is None:
+            first = at
+        last = at + len(needle)
+    return None if first is None else [index[first], index[last - 1] + 1]
+
+
 def schedule_from_answer(item, urls: list[str]) -> ScheduleIn | None:
     """One schedule of the model's answer, cleaned up; None when it cannot be one (no readable start, ...)."""
     if not isinstance(item, dict):
@@ -235,17 +273,29 @@ def schedule_from_answer(item, urls: list[str]) -> ScheduleIn | None:
         return None
 
 
-def parse_schedules(company: str, payload: ScheduleParseIn, lang: str) -> list[ScheduleIn]:
-    """DeepSeek reads the appointments out of the message; returns them as schedules, nothing is saved."""
+def parse_schedules(company: str, payload: ScheduleParseIn, lang: str) -> tuple[list[tuple[ScheduleIn, str, list[int] | None]], str, list[dict]]:
+    """DeepSeek reads the appointments out of the message; returns (schedules each with the passage of the message it rests
+    on and where that stands in payload.text, the model's one-line reason, the passages it left out with why), nothing is saved."""
     ref = payload.sent_at or datetime.now()
     system = PARSE_PROMPT.format(company=company, ref=ref.date().isoformat(), weekday=WEEKDAYS[ref.weekday()],
-                                 calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang])
+                                 calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang], skipped_limit=SKIPPED_LIMIT)
     text, urls = mask_urls(payload.text.strip())
     user = "\n\n".join(filter(None, [f"主题：{payload.subject.strip()}" if payload.subject.strip() else "", text]))
     out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0)
     items = out.get("schedules")
-    found = (schedule_from_answer(i, urls) for i in items) if isinstance(items, list) else ()
-    return [s for s in found if s is not None]
+    found = []
+    for item in items if isinstance(items, list) else ():
+        s = schedule_from_answer(item, urls)
+        if s is not None:
+            quote = clip(item, "quote", 600, urls)
+            found.append((s, quote, locate(payload.text, quote) if quote else None))
+    skipped = []
+    for item in out.get("skipped") if isinstance(out.get("skipped"), list) else ():
+        if isinstance(item, dict):
+            quote, why = clip(item, "quote", 600, urls), clip(item, "reason", 300, urls)
+            if quote or why:
+                skipped.append({"quote": quote, "reason": why, "pos": locate(payload.text, quote) if quote else None})
+    return found, clip(out, "reason", 300, urls), skipped[:SKIPPED_LIMIT]
 
 
 def same_schedule(have: dict, new: dict) -> bool:
@@ -264,23 +314,26 @@ def same_schedule(have: dict, new: dict) -> bool:
 def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.Connection = Depends(get_db),
                           lang: str = Depends(get_lang)):
     """Reads the 日程 out of a message / mail of this company (one DeepSeek call) and returns them, soonest first, as
-    {schedules: [...]}. Nothing is saved: the user confirms them (and may change them), then each kept one is created with
-    POST /offers/{id}/schedules. duplicate = a 日程 that is already there (see same_schedule) or was listed before it."""
+    {schedules: [...], reason, skipped: [...]}. Nothing is saved: the user confirms them (and may change them), then each kept
+    one is created with POST /offers/{id}/schedules. duplicate = a 日程 that is already there (see same_schedule) or was listed
+    before it. Every one carries quote (the passage of payload.text it rests on) and quote_pos ([start, end) of it in
+    payload.text, in code points, null when it could not be found there); skipped = [{quote, reason, pos}], the passages that
+    mention a date or time but were not taken, with why; reason = what the model found in the message, in a line."""
     row = db.execute("SELECT company FROM offers WHERE id = ?", (offer_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "errors.offer_not_found"})
     try:
-        found = parse_schedules(row["company"], payload, lang)
+        found, reason, skipped = parse_schedules(row["company"], payload, lang)
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
     have = [dict(r) for r in db.execute("SELECT start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
     out = []
-    for s in sorted(found, key=lambda s: s.start_at):
+    for s, quote, pos in sorted(found, key=lambda f: f[0].start_at):
         data = normalize({**s.model_dump(exclude={"done"}), "start_at": local_iso(s.start_at), "end_at": local_iso(s.end_at)})
         duplicate = any(same_schedule(h, data) for h in have)
         have.append(data)
-        out.append({**data, "duplicate": duplicate})
-    return {"schedules": out}
+        out.append({**data, "duplicate": duplicate, "quote": quote, "quote_pos": pos})
+    return {"schedules": out, "reason": reason, "skipped": skipped}
 
 
 @router.patch("/schedules/{schedule_id}")

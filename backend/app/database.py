@@ -217,6 +217,14 @@ CREATE TABLE IF NOT EXISTS message_analyses (
     confirmed_at TEXT
 );
 
+-- the same for the 邮件 tab: the latest AI 分析 of an offer's mails (message_count / latest_message_id / message_id count mails)
+CREATE TABLE IF NOT EXISTS mail_analyses (
+    offer_id     INTEGER PRIMARY KEY REFERENCES offers(id) ON DELETE CASCADE,
+    result       TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    confirmed_at TEXT
+);
+
 -- named groups the images of an offer are sorted into (面试资料, 宣讲会, …)
 CREATE TABLE IF NOT EXISTS offer_image_groups (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
