@@ -190,6 +190,24 @@ CREATE TABLE IF NOT EXISTS schedules (
     updated_at     TEXT    NOT NULL
 );
 
+-- 回复: replies the user confirmed (usually an AI draft) that wait for their time, are being sent, or are done. A mail goes out
+-- through Gmail SMTP, a message through the site's own chat (Chrome). Deleting a waiting row cancels it.
+CREATE TABLE IF NOT EXISTS outbox (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id    INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    kind        TEXT    NOT NULL,                  -- 'mail' | 'message'
+    ref_id      INTEGER,                           -- the mail / message that is answered
+    to_addr     TEXT    NOT NULL DEFAULT '',       -- mail only
+    subject     TEXT    NOT NULL DEFAULT '',       -- mail only
+    in_reply_to TEXT    NOT NULL DEFAULT '',       -- mail only: Message-ID of the mail that is answered
+    body        TEXT    NOT NULL,
+    send_at     TEXT    NOT NULL,                  -- local time, YYYY-MM-DDTHH:MM:SS: due from then on (also after a restart)
+    status      TEXT    NOT NULL DEFAULT 'pending', -- pending | sending | sent | failed
+    error       TEXT,                              -- JSON {code, params} of a failure
+    sent_at     TEXT,
+    created_at  TEXT    NOT NULL
+);
+
 -- named groups the images of an offer are sorted into (面试资料, 宣讲会, …)
 CREATE TABLE IF NOT EXISTS offer_image_groups (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +306,8 @@ CREATE INDEX IF NOT EXISTS idx_es_cards_sheet ON es_cards(sheet_id, position);
 CREATE INDEX IF NOT EXISTS idx_es_versions_offer ON es_versions(offer_id);
 CREATE INDEX IF NOT EXISTS idx_es_snapshots ON es_snapshots(version_id, id);
 CREATE INDEX IF NOT EXISTS idx_research_runs_company ON research_runs(company, id);
+CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, send_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_offer ON outbox(offer_id, id);
 """
 
 

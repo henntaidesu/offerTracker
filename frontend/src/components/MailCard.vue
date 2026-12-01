@@ -7,6 +7,7 @@ import { buildTimeline } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
+import OutboxPanel from './OutboxPanel.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
@@ -80,6 +81,18 @@ async function markRead(mailId) {
   }
 }
 
+// the other way round: a mail that was read is marked unread again, to come back to it later
+async function markUnread(mailId) {
+  if (mails.value.find((m) => m.id === mailId)?.unread !== false) return
+  setUnread([mailId], true)
+  try {
+    await api.updateMail(mailId, { read: false })
+  } catch (e) {
+    setUnread([mailId], false)
+    toast(e.message, 'err')
+  }
+}
+
 async function readAll() {
   const ids = mails.value.filter((m) => m.unread).map((m) => m.id)
   try {
@@ -100,6 +113,17 @@ async function parseSchedule(node) {
   const patch = await parseSchedules(props.offer, { text: node.text || node.raw, subject: node.subject, sentAt: node.at })
   parsing.value = ''
   if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
+}
+
+// a reply that was sent is one of the company's mails now, and is on the 进展 timeline
+async function onReplySent() {
+  load()
+  try {
+    const { events, emails } = await api.getOffer(props.offer.id)
+    emit('update:offer', { ...props.offer, events, emails })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
 }
 
 // a quoted message that is shown elsewhere already points to that card
@@ -124,6 +148,8 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('mail.card.readAll') }}</button>
     </div>
 
+    <OutboxPanel :offer-id="offer.id" kind="mail" @sent="onReplySent" />
+
     <div v-if="!offer.emails.length" class="card empty">
       <p>{{ $t('mail.card.empty') }}</p>
       <RouterLink to="/mail" class="btn">{{ $t('mail.card.openPage') }}</RouterLink>
@@ -139,7 +165,7 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
           </li>
           <MailMessage
             v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" :parsing="parsing"
-            @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" @parse="parseSchedule(n)"
+            @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" @unread="markUnread(n.mailId)" @parse="parseSchedule(n)"
           />
         </template>
       </ol>

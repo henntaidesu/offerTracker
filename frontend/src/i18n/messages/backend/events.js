@@ -8,6 +8,8 @@ export default {
     next_action: '{text}',
     next_done: '已完成：{text}',
     schedule_added: '日程：{title}',
+    reply_sent_mail: '已发送回复邮件 → {to}',
+    reply_sent_message: '已发送回复消息',
     snapshot_before_restore: '恢复前自动备份',
   },
   en: {
@@ -16,6 +18,8 @@ export default {
     next_action: '{text}',
     next_done: 'Done: {text}',
     schedule_added: 'Schedule: {title}',
+    reply_sent_mail: 'Reply mail sent to {to}',
+    reply_sent_message: 'Reply message sent',
     snapshot_before_restore: 'Automatic backup before restore',
   },
   ja: {
@@ -24,6 +28,8 @@ export default {
     next_action: '{text}',
     next_done: '完了：{text}',
     schedule_added: '日程：{title}',
+    reply_sent_mail: '返信メールを送信 → {to}',
+    reply_sent_message: '返信メッセージを送信',
     snapshot_before_restore: '復元前の自動バックアップ',
   },
 };

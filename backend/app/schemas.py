@@ -272,6 +272,23 @@ class ScheduleParseIn(BaseModel):
     sent_at: datetime | None = None
 
 
+class ReplyDraftIn(BaseModel):
+    """Asks for an AI draft answering one mail / message of an offer; instruction = what the user wants the answer to say."""
+    kind: Literal["mail", "message"]
+    ref_id: int
+    instruction: str = Field("", max_length=2000)
+
+
+class OutboxIn(BaseModel):
+    """A reply the user confirmed. send_at None (or a time already past) = send now."""
+    kind: Literal["mail", "message"]
+    ref_id: int | None = None
+    to_addr: str = Field("", max_length=320)  # mail only
+    subject: str = Field("", max_length=998)  # mail only
+    body: str = Field(min_length=1, max_length=20000)
+    send_at: datetime | None = None
+
+
 class SchedulePatch(BaseModel):
     """Partial update (e.g. only done); only fields that are sent get written."""
     type: ScheduleType | None = None

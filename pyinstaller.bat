@@ -109,6 +109,7 @@ python -m PyInstaller --onefile --console --clean --noconfirm ^
     --hidden-import uvicorn.protocols.websockets.auto ^
     --hidden-import app.sync.offerbox ^
     --hidden-import app.sync.techoffer ^
+    --hidden-import app.sync.send_message ^
     --distpath "%RELEASE%" ^
     --workpath "%ROOT%build" ^
     --specpath "%ROOT%build" ^

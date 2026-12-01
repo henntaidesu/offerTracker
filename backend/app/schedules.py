@@ -1,7 +1,9 @@
 import json
+import re
 import sqlite3
 from datetime import date, datetime, timedelta
 from typing import get_args
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ValidationError
@@ -145,18 +147,59 @@ def create_schedule(offer_id: int, payload: ScheduleIn, db: sqlite3.Connection =
 
 NOTE_LANG = {"zh": "用简体中文写", "en": "write in English", "ja": "日本語で書く"}
 WEEKDAYS = ("月", "火", "水", "木", "金", "土", "日")
-PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{company}」的消息或邮件，请找出其中已经确定、求职者需要出席或赶上的日程：面试、面谈、说明会、笔试 / 适性检查、实习、材料提交或回复的截止等。
+CALENDAR_DAYS = 35  # how far the date table handed to the model reaches
+PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{company}」的消息或邮件，请找出其中求职者需要出席或赶上的日程，每一项单独列出：面试、面谈、说明会、笔试、实习的时间，以及各种截止 —— 材料 / ES 提交，回复、报名、选择面谈日程，动画视聴，适性检查 / Web テスト 的受検期限，マイページ登録等。
 规则：
-- 只提取文中明确写出的日期，不要猜。让求职者从多个候选日期里挑选的（还没有确定），不要提取；已取消的也不要。
+- 日期只取文中写明、或能从文中确切换算出来的，不要猜。让求职者从多个候选日期里挑选的（还没有确定），候选日期本身不要提取；但「请在某日前回复 / 选择」的截止要提取。已取消的也不要。
 - 参考日期是这条消息的发送日：{ref}（{weekday}曜日）。文中日期没写年份时，取不早于参考日期的最近一年（注意跨年）；日期后括号里的星期可以用来核对年份。时间一律是日本当地时间。
-- start_at 写成 YYYY-MM-DDTHH:MM；只有日期、没有时刻时写成 YYYY-MM-DD，并把 all_day 设为 true。文中只给了开始时刻时 end_at 为 null；给了结束时刻或时长（如「60分」）时算出 end_at。
-- type 从这些里选一个：interview（面试 / 面接 / 选考面谈）、casual（カジュアル面談 / 座谈 / 说明性质的面谈）、briefing（说明会 / セミナー）、test（笔试 / 适性检查 / Web テスト）、internship（实习 / インターン）、deadline（材料提交、回复、报名等截止）、other。
-- title 简短，沿用原文的叫法（如「一次面談」「会社説明会」），不要带公司名。
-- location：线下写地址 / 会场，线上写会议平台名（如 Microsoft Teams）。url：会议链接，原样照抄，没有就空字符串。
-- note（{note_lang}）：一两句话，写这项日程要准备或提交的东西和期限（如必要书类、持ち物、联系人、注意事项）。没有就空字符串。
-- 一条消息里有几项日程就分别列出，例如「一次面谈」和「面谈前一天截止的材料提交」是两项。
+- 相对的期限要换算成具体日期，按下面的日历查，不要自己心算（「第 n 天」= 参考日期之后 n 天）：「本メール到着より7日以内」「7日以内に」「1週間以内」= 第 7 天；「本日中」= 第 0 天；「明日まで」= 第 1 天；「来週月曜」等照日历找；「月末」= 当月最后一天。「近日中」「今週中」「できるだけ早く」这类没有确定日子的不要提取。换算出来的，note 开头写明依据，如「原文：本メール到着より7日以内（按邮件发送日推算）」。
+- 日历（第 n 天=日期）：{calendar}
+- start_at 写成 YYYY-MM-DDTHH:MM；只有日期、没有时刻时写成 YYYY-MM-DD，并把 all_day 设为 true（截止日没写时刻就是这种）。文中只给了开始时刻时 end_at 为 null；给了结束时刻或时长（如「60分」）时算出 end_at。
+- 一条消息里有几项就分别列出，即使截止日相同也要各列一项：例如「动画视聴」和「适性检查受検」都是 7 日以内，就是两项，各有各的 title 和 url；「一次面談」和「面谈前一天截止的材料提交」也是两项。
+- type 从这些里选一个：interview（面试 / 面接 / 选考面谈）、casual（カジュアル面談 / 座谈 / 说明性质的面谈）、briefing（说明会 / セミナー）、test（笔试 / 适性检查 / Web テスト，含它的受検期限）、internship（实习 / インターン）、deadline（动画视聴、材料提交、回复、报名等其余截止）、other。
+- title 简短，沿用原文的叫法（如「一次面談」「会社説明会」），不要带公司名。截止类要写明是什么的截止，如「適性検査 受検期限」「動画視聴 期限」「ES 提出期限」。
+- 正文里的链接已换成 〈URL1 域名〉 这样的标记。url：这一项要打开的链接，只写标记的编号（如 "URL2"），不要自己拼链接；按原文上下文（如「【動画視聴URL】」「【適性検査受検URL】」）对应到各自的那一项，没有对应链接就空字符串。マイページ的登录链接不属于某一项，除非那一项本身就是登录 / 注册。note 里不要写链接。
+- location：线下写地址 / 会场，线上写会议平台名（如 Microsoft Teams）。
+- note（{note_lang}）：一两句话，写这项要准备或提交的东西和期限（如必要书类、持ち物、联系人、注意事项）；需要登录或受検时用的 ID / 受検番号也记在这里。没有就空字符串。
 - 没有可提取的日程时返回 {{"schedules": []}}。
-只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "https://…", "note": "…"}}]}}"""
+只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "URL1", "note": "…"}}, {{"type": "test", "title": "適性検査 受検期限", "start_at": "2026-12-08", "end_at": null, "all_day": true, "location": "", "url": "URL2", "note": "…"}}]}}"""
+
+URL_RE = re.compile(r"https?://[\x21-\x7e]+")  # ASCII only, so a following 。 or 」 is not taken along
+URL_TAIL = ".,;:!?)]}>'\""
+URL_MARK = re.compile(r"〈\s*URL(\d+)[^〉]*〉")
+
+
+def mask_urls(text: str) -> tuple[str, list[str]]:
+    """Links are swapped for 〈URL1 host〉 markers (a model copies a long tracking link wrongly, and it costs tokens);
+    returns the text and the links, in the order of their numbers."""
+    urls: list[str] = []
+
+    def swap(m: re.Match) -> str:
+        url = m.group().rstrip(URL_TAIL)
+        if url not in urls:
+            urls.append(url)
+        return f"〈URL{urls.index(url) + 1} {urlsplit(url).hostname or ''}〉{m.group()[len(url):]}"
+
+    return URL_RE.sub(swap, text), urls
+
+
+def unmask(text: str, urls: list[str]) -> str:
+    """A marker the model left in a text field becomes the link again."""
+    return URL_MARK.sub(lambda m: urls[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(urls) else "", text)
+
+
+def answer_url(value, urls: list[str]) -> str:
+    """The link of one answer item: a marker number ("URL2"); a link is only taken when it was in the message."""
+    value = str(value or "").strip()
+    if value in urls:
+        return value
+    m = re.match(r"〈?\s*URL\s*(\d+)", value)
+    return urls[int(m.group(1)) - 1] if m and 0 < int(m.group(1)) <= len(urls) else ""
+
+
+def calendar_hint(ref: date) -> str:
+    days = (ref + timedelta(days=n) for n in range(CALENDAR_DAYS))
+    return "，".join(f"{n}={d.isoformat()}({WEEKDAYS[d.weekday()]})" for n, d in enumerate(days))
 
 
 def read_when(value) -> datetime | None:
@@ -166,11 +209,11 @@ def read_when(value) -> datetime | None:
         return None
 
 
-def clip(item: dict, key: str, limit: int) -> str:
-    return str(item.get(key) or "").strip()[:limit]
+def clip(item: dict, key: str, limit: int, urls: list[str]) -> str:
+    return unmask(str(item.get(key) or ""), urls).strip()[:limit]
 
 
-def schedule_from_answer(item) -> ScheduleIn | None:
+def schedule_from_answer(item, urls: list[str]) -> ScheduleIn | None:
     """One schedule of the model's answer, cleaned up; None when it cannot be one (no readable start, ...)."""
     if not isinstance(item, dict):
         return None
@@ -184,8 +227,9 @@ def schedule_from_answer(item) -> ScheduleIn | None:
     kind = item.get("type") if item.get("type") in get_args(ScheduleType) else "other"
     try:
         return ScheduleIn(
-            type=kind, title=clip(item, "title", 300) or kind, start_at=start, end_at=end, all_day=all_day,
-            location=clip(item, "location", 300), url=clip(item, "url", 1000), note=clip(item, "note", 5000),
+            type=kind, title=clip(item, "title", 300, urls) or kind, start_at=start, end_at=end, all_day=all_day,
+            location=clip(item, "location", 300, urls), url=answer_url(item.get("url"), urls)[:1000],
+            note=clip(item, "note", 5000, urls),
         )
     except ValidationError:
         return None
@@ -194,19 +238,34 @@ def schedule_from_answer(item) -> ScheduleIn | None:
 def parse_schedules(company: str, payload: ScheduleParseIn, lang: str) -> list[ScheduleIn]:
     """DeepSeek reads the appointments out of the message; returns them as schedules, nothing is saved."""
     ref = payload.sent_at or datetime.now()
-    system = PARSE_PROMPT.format(company=company, ref=ref.date().isoformat(), weekday=WEEKDAYS[ref.weekday()], note_lang=NOTE_LANG[lang])
-    user = "\n\n".join(filter(None, [f"主题：{payload.subject.strip()}" if payload.subject.strip() else "", payload.text.strip()]))
+    system = PARSE_PROMPT.format(company=company, ref=ref.date().isoformat(), weekday=WEEKDAYS[ref.weekday()],
+                                 calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang])
+    text, urls = mask_urls(payload.text.strip())
+    user = "\n\n".join(filter(None, [f"主题：{payload.subject.strip()}" if payload.subject.strip() else "", text]))
     out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0)
     items = out.get("schedules")
-    found = (schedule_from_answer(i) for i in items) if isinstance(items, list) else ()
+    found = (schedule_from_answer(i, urls) for i in items) if isinstance(items, list) else ()
     return [s for s in found if s is not None]
+
+
+def same_schedule(have: dict, new: dict) -> bool:
+    """Whether a stored 日程 is the one just read. Same start is required; then the same type and title, or the same
+    link (when both have one), or - without links - the same type or title. Two tasks due the same day stay two."""
+    if have["start_at"] != new["start_at"]:
+        return False
+    if have["type"] == new["type"] and have["title"] == new["title"]:
+        return True
+    if have["url"] and new["url"]:
+        return have["url"] == new["url"]
+    return have["type"] == new["type"] or have["title"] == new["title"]
 
 
 @router.post("/offers/{offer_id}/schedules/parse")
 def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.Connection = Depends(get_db),
                           lang: str = Depends(get_lang)):
-    """Reads the 日程 out of a message / mail of this company (one DeepSeek call) and adds them. One that is already there
-    (same start) is left alone, so reading the same message twice adds nothing: {created: [...], existing: n}."""
+    """Reads the 日程 out of a message / mail of this company (one DeepSeek call) and returns them, soonest first, as
+    {schedules: [...]}. Nothing is saved: the user confirms them (and may change them), then each kept one is created with
+    POST /offers/{id}/schedules. duplicate = a 日程 that is already there (see same_schedule) or was listed before it."""
     row = db.execute("SELECT company FROM offers WHERE id = ?", (offer_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "errors.offer_not_found"})
@@ -214,16 +273,14 @@ def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.C
         found = parse_schedules(row["company"], payload, lang)
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
-    have = {r["start_at"] for r in db.execute("SELECT start_at FROM schedules WHERE offer_id = ?", (offer_id,))}
-    created = []
-    for s in found:
-        start = normalize({"all_day": s.all_day, "start_at": local_iso(s.start_at), "end_at": None})["start_at"]
-        if start in have:
-            continue
-        have.add(start)
-        created.append(insert_schedule(db, offer_id, s))
-    db.commit()
-    return {"created": [get_schedule(db, i) for i in created], "existing": len(found) - len(created)}
+    have = [dict(r) for r in db.execute("SELECT start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
+    out = []
+    for s in sorted(found, key=lambda s: s.start_at):
+        data = normalize({**s.model_dump(exclude={"done"}), "start_at": local_iso(s.start_at), "end_at": local_iso(s.end_at)})
+        duplicate = any(same_schedule(h, data) for h in have)
+        have.append(data)
+        out.append({**data, "duplicate": duplicate})
+    return {"schedules": out}
 
 
 @router.patch("/schedules/{schedule_id}")

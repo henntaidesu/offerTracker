@@ -5,6 +5,8 @@ import { api } from '../api'
 import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
+import OutboxPanel from './OutboxPanel.vue'
+import ReplyButton from './ReplyButton.vue'
 
 // offer.messages comes newest first and is laid out by day, like the 邮件 tab. A message the sync stored is unread until
 // it is clicked (or all are read at once)
@@ -60,6 +62,16 @@ async function parseSchedule(m) {
   if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
 }
 
+// a reply that was sent is on the 进展 timeline now (the message itself comes back with the next sync)
+async function refreshEvents() {
+  try {
+    const { events } = await api.getOffer(props.offer.id)
+    emit('update:offer', { ...props.offer, events })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
 async function readAll() {
   const ids = props.offer.messages.filter((m) => m.unread).map((m) => m.id)
   try {
@@ -81,6 +93,8 @@ async function readAll() {
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
     </div>
 
+    <OutboxPanel :offer-id="offer.id" kind="message" @sent="refreshEvents" />
+
     <ol class="tl">
       <template v-for="d in days" :key="d.date">
         <li class="day">
@@ -88,7 +102,11 @@ async function readAll() {
           <span class="ago muted">{{ dayAgo(d.date) }}</span>
         </li>
         <li v-for="m in d.items" :key="m.id" class="msg" :class="{ mine: mine(m), unread: m.unread }">
-          <span class="dot" />
+          <!-- the entry on the timeline: the dot on the rail and when it was sent -->
+          <div class="stamp">
+            <span class="dot" />
+            <span v-if="clock(m)" class="num muted">{{ clock(m) }}</span>
+          </div>
           <article class="card box" @click="markRead(m)">
             <header class="head">
               <span class="avatar">{{ initial(m) }}</span>
@@ -97,9 +115,10 @@ async function readAll() {
               <button v-if="m.unread" type="button" class="unread-tag" :title="$t('offerCards.messages.markRead')" @click.stop="markRead(m)">
                 {{ $t('offerCards.messages.unread') }}
               </button>
-              <span class="when num muted">{{ clock(m) }}</span>
+              <span class="spacer" />
+              <ReplyButton v-if="!mine(m)" :offer-id="offer.id" :company="offer.company" kind="message" :ref-id="m.id" />
               <button
-                type="button" class="btn ghost sm parse" :disabled="parsing === m.id" :title="$t('schedule.parse.tip')"
+                type="button" class="btn primary sm parse" :disabled="parsing === m.id" :title="$t('schedule.parse.tip')"
                 @click.stop="parseSchedule(m)"
               >{{ parsing === m.id ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
             </header>
@@ -130,16 +149,17 @@ async function readAll() {
 
 .msg { position: relative; margin-bottom: 10px; }
 .box { padding: 12px 14px; }
+.stamp { position: relative; display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 6px; font-size: 12px; }
 .dot {
-  position: absolute; left: -24px; top: 17px; width: 10px; height: 10px; border-radius: 50%;
+  position: absolute; left: -24px; top: 5px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--text-2); box-shadow: 0 0 0 3px var(--bg);
 }
-.msg.mine > .dot { background: var(--accent); }
+.msg.mine > .stamp > .dot { background: var(--accent); }
 .msg.mine > .box { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 
 /* unread: an accent edge on the card, a filled accent dot on the rail and an "unread" pill; a click on the card clears it */
 .msg.unread > .box { box-shadow: inset 3px 0 0 var(--accent); cursor: pointer; }
-.msg.unread > .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-soft); }
+.msg.unread > .stamp > .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-soft); }
 .unread-tag {
   flex: none; height: 18px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--accent); color: #fff;
   font: 600 11px var(--font); cursor: pointer;
@@ -154,7 +174,7 @@ async function readAll() {
 .msg.mine > .box .avatar { background: var(--accent-soft); color: var(--accent); }
 .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
-.when { flex: none; margin-left: auto; font-size: 12px; min-width: 40px; text-align: right; }
+.spacer { flex: 1; }
 .parse { flex: none; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 

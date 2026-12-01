@@ -1,6 +1,6 @@
-"""Reads mail from Gmail over IMAP with an app password.
+"""Reads mail from Gmail over IMAP with an app password, and sends replies through Gmail SMTP with the same one.
 
-Read-only: the inbox is opened with EXAMINE and bodies are fetched with BODY.PEEK, so nothing is marked as read,
+Reading is read-only: the inbox is opened with EXAMINE and bodies are fetched with BODY.PEEK, so nothing is marked as read,
 moved or deleted. Mails already stored are recognised by their Message-ID header and not downloaded again.
 
 A fetch is either the first one (the whole inbox) or incremental: IMAP gives every mail of a mailbox a rising UID, so
@@ -9,12 +9,15 @@ A fetch is either the first one (the whole inbox) or incremental: IMAP gives eve
 import email
 import imaplib
 import re
+import smtplib
 import ssl
 from email import policy
-from email.utils import parseaddr, parsedate_to_datetime
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr, parsedate_to_datetime
 from html.parser import HTMLParser
 
 HOST = "imap.gmail.com"
+SMTP_HOST = "smtp.gmail.com"
 TIMEOUT = 30
 MAX_BODY = 20000          # characters of text kept per mail
 MAX_SIZE = 8 * 1024 * 1024  # a mail bigger than this (attachments) is stored with its headers only
@@ -45,6 +48,29 @@ def connect(address: str, password: str) -> imaplib.IMAP4_SSL:
     except OSError as e:
         raise MailError("errors.mail_connect_failed", {"error": str(e)}) from e
     return imap
+
+
+def send_mail(address: str, password: str, to: str, subject: str, body: str, in_reply_to: str = "") -> str:
+    """Sends a plain-text mail from the Gmail account (Gmail keeps a copy under Sent). in_reply_to = the Message-ID of the
+    mail that is answered, so the receiver's mail program threads the reply. Returns the Message-ID of the new mail."""
+    msg = EmailMessage()
+    msg["From"] = address
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=address.rpartition("@")[2] or None)
+    if in_reply_to:
+        msg["In-Reply-To"] = msg["References"] = in_reply_to if in_reply_to.startswith("<") else f"<{in_reply_to}>"
+    msg.set_content(body)
+    try:
+        with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=TIMEOUT, context=ssl.create_default_context()) as smtp:
+            smtp.login(address, password.replace(" ", ""))
+            smtp.send_message(msg)
+    except smtplib.SMTPAuthenticationError as e:
+        raise MailError("errors.mail_login_failed") from e
+    except (smtplib.SMTPException, OSError) as e:
+        raise MailError("reply.mail_send_failed", {"error": str(e)}) from e
+    return msg["Message-ID"]
 
 
 def chunks(items: list, size: int):

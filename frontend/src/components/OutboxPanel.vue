@@ -1,0 +1,115 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api } from '../api'
+import { formatDateTime, localNow } from '../constants'
+import { te } from '../i18n'
+import { outbox, refreshOutbox } from '../outbox'
+import { toast } from '../toast'
+
+// The replies of this offer (mails or messages) that wait for their time, are being sent or just were: a waiting one can be
+// cancelled, a finished one cleared. It keeps looking while something is waiting, and tells when a reply went out or failed.
+const props = defineProps({
+  offerId: { type: Number, required: true },
+  kind: { type: String, required: true }, // 'mail' | 'message'
+})
+const emit = defineEmits(['sent'])
+const { t } = useI18n()
+
+const DAY = 24 * 3600 * 1000
+const items = computed(() => (outbox[props.offerId] ?? []).filter((i) => i.kind === props.kind))
+// a reply that went out stays on the list for a day
+const shown = computed(() => items.value.filter((i) => i.status !== 'sent' || Date.now() - new Date(i.sent_at).getTime() < DAY))
+const busy = computed(() => items.value.some((i) => i.status === 'pending' || i.status === 'sending'))
+
+function errorText(item) {
+  const e = item.error
+  if (!e) return ''
+  return te(`backend.${e.code}`) ? t(`backend.${e.code}`, e.params ?? {}) : e.code
+}
+
+const dueNow = (item) => item.send_at.slice(0, 16) <= localNow()
+
+function state(item) {
+  if (item.status === 'pending') return dueNow(item) ? t('reply.panel.due') : t('reply.panel.waiting', { time: formatDateTime(item.send_at) })
+  if (item.status === 'sending') return t('reply.panel.sending')
+  if (item.status === 'sent') return t('reply.panel.sent', { time: formatDateTime(item.sent_at) })
+  return t('reply.panel.failed')
+}
+
+async function remove(item) {
+  try {
+    await api.deleteOutbox(item.id)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+  refreshOutbox(props.offerId)
+}
+
+// whoever refreshed the list, a reply that changed from waiting to sent / failed is reported once
+watch(items, (now, before) => {
+  const was = new Map((before ?? []).map((i) => [i.id, i.status]))
+  for (const item of now) {
+    const prev = was.get(item.id)
+    if (!prev || prev === item.status) continue
+    if (item.status === 'sent') {
+      toast(t('reply.panel.sentToast'))
+      emit('sent', item)
+    } else if (item.status === 'failed') {
+      toast(t('reply.panel.failedToast', { error: errorText(item) }), 'err', 8000)
+    }
+  }
+})
+
+let timer = null
+onMounted(() => {
+  refreshOutbox(props.offerId)
+  timer = setInterval(() => busy.value && refreshOutbox(props.offerId), 5000)
+})
+onBeforeUnmount(() => clearInterval(timer))
+watch(() => props.offerId, () => refreshOutbox(props.offerId))
+</script>
+
+<template>
+  <section v-if="shown.length" class="outbox">
+    <header>
+      <h3>{{ $t('reply.panel.title') }}</h3>
+      <span class="muted num">{{ shown.length }}</span>
+    </header>
+    <ul>
+      <li v-for="i in shown" :key="i.id" :class="i.status">
+        <div class="row">
+          <span class="state">{{ state(i) }}</span>
+          <span class="to muted">{{ i.kind === 'mail' ? $t('reply.panel.toMail', { to: i.to_addr }) : $t('reply.panel.toMessage') }}</span>
+          <button v-if="i.status !== 'sending'" type="button" class="btn ghost sm" @click="remove(i)">
+            {{ i.status === 'pending' ? $t('reply.panel.cancel') : $t('reply.panel.clear') }}
+          </button>
+        </div>
+        <div v-if="i.subject" class="subject">{{ i.subject }}</div>
+        <div class="body">{{ i.body }}</div>
+        <div v-if="i.status === 'failed'" class="err">{{ errorText(i) }}</div>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.outbox { margin: 8px 0 14px; padding: 10px 12px 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+header { display: flex; align-items: baseline; gap: 8px; }
+h3 { margin: 0; font-size: 13px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 8px 0; border-top: 1px solid var(--border); }
+li:first-child { border-top: 0; }
+.row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.state { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent-soft); color: var(--accent); }
+.sending .state { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.sent .state { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.failed .state { background: var(--danger-soft); color: var(--danger); }
+.to { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.subject { margin-top: 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.body {
+  margin-top: 4px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.err { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--danger); overflow-wrap: anywhere; }
+</style>

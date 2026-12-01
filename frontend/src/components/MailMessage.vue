@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { formatDateTime } from '../constants'
 import { linkParts, ownSubject } from '../mailThread'
+import ReplyButton from './ReplyButton.vue'
 
 // A stored mail on the timeline, with the messages cut out of its quoted conversation hanging under it: every level is
 // indented one step further and has its own color, joined to the one above by a line
@@ -10,7 +11,7 @@ const props = defineProps({
   flash: { type: String, default: '' }, // key of the card to light up (a jump from "same as ...")
   parsing: { type: String, default: '' }, // key of the mail whose 日程 are being read
 })
-const emit = defineEmits(['unassign', 'goto', 'read', 'parse'])
+const emit = defineEmits(['unassign', 'goto', 'read', 'unread', 'parse'])
 
 const LEVEL_COLORS = ['#38bdf8', '#a78bfa', '#2dd4bf', '#f5a524', '#f472b6']
 const showRaw = ref(false)
@@ -36,7 +37,12 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
     :id="`mail-${node.key}`" class="msg" :class="{ mine: node.mine, child: node.derived, unread: node.unread, flash: flash === node.key }"
     :style="node.derived ? { '--lv': node.level, '--lc': color } : null"
   >
-    <span v-if="!node.derived" class="dot" />
+    <!-- the entry on the timeline: the dot on the rail, then whether it came in or went out, and when -->
+    <div v-if="!node.derived" class="stamp">
+      <span class="dot" />
+      <span class="tag kind" :class="{ me: node.mine }">{{ node.mine ? $t('mail.card.mine') : $t('mail.card.received') }}</span>
+      <span v-if="clock" class="num muted">{{ clock }}</span>
+    </div>
     <article class="card box" @click="node.unread && emit('read')">
       <header class="head">
         <span class="avatar">{{ initial }}</span>
@@ -47,13 +53,17 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
         <button v-if="node.unread" type="button" class="unread-tag" :title="$t('mail.card.markRead')" @click.stop="emit('read')">
           {{ $t('mail.card.unread') }}
         </button>
-        <span v-if="node.mine && node.derived" class="tag kind me">{{ $t('mail.card.mine') }}</span>
-        <span class="tag kind" :class="{ me: node.mine && !node.derived, lv: node.derived }" :title="node.derived ? $t('mail.card.quotedTip') : ''">
-          {{ node.derived ? $t('mail.card.quoted', { n: node.level }) : node.mine ? $t('mail.card.mine') : $t('mail.card.received') }}
-        </span>
-        <span class="when num muted">{{ clock || (node.derived ? $t('mail.card.noTime') : '') }}</span>
+        <!-- a message cut out of the quoted conversation has no place on the rail: its own tags and date stay in the head -->
+        <template v-if="node.derived">
+          <span v-if="node.mine" class="tag kind me">{{ $t('mail.card.mine') }}</span>
+          <span class="tag kind lv" :title="$t('mail.card.quotedTip')">{{ $t('mail.card.quoted', { n: node.level }) }}</span>
+          <span class="when num muted">{{ clock || $t('mail.card.noTime') }}</span>
+        </template>
+        <ReplyButton
+          v-if="!node.derived && !node.mine" :offer-id="node.mail.offer_id" :company="node.mail.company" kind="mail" :ref-id="node.mailId"
+        />
         <button
-          v-if="!node.derived" type="button" class="btn ghost sm parse" :disabled="parsing === node.key"
+          v-if="!node.derived" type="button" class="btn primary sm parse" :disabled="parsing === node.key"
           :title="$t('schedule.parse.tip')" @click.stop="emit('parse')"
         >{{ parsing === node.key ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
       </header>
@@ -74,6 +84,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
         <button v-if="node.threadCount" type="button" class="btn ghost sm" @click="showRaw = !showRaw">
           {{ showRaw ? $t('mail.card.hideRaw') : $t('mail.card.showRaw') }}
         </button>
+        <button v-if="!node.unread" type="button" class="btn ghost sm" @click.stop="emit('unread')">{{ $t('mail.card.markUnread') }}</button>
         <button type="button" class="btn ghost sm" @click="emit('unassign')">{{ $t('mail.row.unassign') }}</button>
       </footer>
 
@@ -95,7 +106,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 
 /* unread: an accent edge on the card, a filled accent dot on the rail and an "unread" pill; a click on the card clears it */
 .msg.unread > .box { box-shadow: inset 3px 0 0 var(--accent); }
-.msg.unread > .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-soft); }
+.msg.unread > .stamp > .dot { background: var(--accent); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent-soft); }
 .unread-tag {
   flex: none; height: 18px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--accent); color: #fff;
   font: 600 11px var(--font); cursor: pointer;
@@ -103,12 +114,13 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 .unread-tag:hover { background: #4a7cf0; }
 .msg.mine > .box { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
 
-/* the dot on the timeline rail */
+/* the timeline entry: a line above the card with the dot on the rail, "收到 / 我" and the time of day */
+.stamp { position: relative; display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 6px; font-size: 12px; }
 .dot {
-  position: absolute; left: -24px; top: 17px; width: 10px; height: 10px; border-radius: 50%;
+  position: absolute; left: -24px; top: 5px; width: 10px; height: 10px; border-radius: 50%;
   background: var(--text-2); box-shadow: 0 0 0 3px var(--bg);
 }
-.msg.mine > .dot { background: var(--accent); }
+.msg.mine > .stamp > .dot { background: var(--accent); }
 
 /* the messages cut out of the mail: one step further in per level, each tied to the one above by an elbow of its color */
 .thread { list-style: none; margin: 0; padding: 0; }

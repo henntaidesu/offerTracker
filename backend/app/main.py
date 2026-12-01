@@ -26,6 +26,8 @@ from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
+from .outbox import router as outbox_router
+from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
 from .schedules import offer_schedules
 from .schedules import router as schedules_router
@@ -55,7 +57,9 @@ async def lifespan(_: FastAPI):
         ensure_all_standard(conn)  # every sheet carries the built-in questions, including ones made before they existed
         apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
     start_scheduler()  # scheduled site syncs (settings page)
+    start_outbox()  # replies waiting for their time (also the ones that fell due while the app was closed)
     yield
+    stop_outbox()
     stop_scheduler()
 
 
@@ -66,6 +70,7 @@ app.include_router(sync_tasks_router)
 app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
+app.include_router(outbox_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],

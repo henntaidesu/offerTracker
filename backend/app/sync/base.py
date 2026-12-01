@@ -15,6 +15,24 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
 EXIT_GRACE = 8  # seconds a scraper gets to close its browser and exit once it has handed over its result
 
+# Chrome profiles a reply is being typed into (outbox.py): a profile serves one Chrome at a time, so a sync of that site
+# does not start meanwhile (and a reply waits while the sync runs)
+_profiles_used: set[str] = set()
+_profiles_lock = threading.Lock()
+
+
+def claim_profile(source: str) -> bool:
+    with _profiles_lock:
+        if source in _profiles_used:
+            return False
+        _profiles_used.add(source)
+        return True
+
+
+def release_profile(source: str) -> None:
+    with _profiles_lock:
+        _profiles_used.discard(source)
+
 
 def stop_tree(proc: subprocess.Popen) -> None:
     """Ends a scraper and everything it started (Playwright's driver and the Chrome window), not just the Python process."""
@@ -85,6 +103,8 @@ class SyncJob:
         with self._lock:
             if self._state["state"] in RUNNING:
                 return False
+        if self.source in _profiles_used:
+            return False
         if scheduled:
             db = connect()
             try:
