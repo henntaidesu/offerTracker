@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
-import { formatDateTime, formatSalary, scoreColor } from '../constants'
+import { aiProviderName, formatDateTime, formatSalary, scoreColor } from '../constants'
 import CiteText from './CiteText.vue'
 import ResearchChat from './ResearchChat.vue'
 import ResearchLog from './ResearchLog.vue'
@@ -32,6 +32,8 @@ function backendText(code, params) {
   return te(key) ? t(key, params ?? {}) : code
 }
 
+// the AI named in the report's texts: the one that wrote it, not the one chosen now
+const reportAi = computed(() => aiProviderName(report.value?.model))
 // the research endpoints, either of this offer or of the benchmark company
 const src = computed(() => props.benchmark
   ? {
@@ -328,7 +330,7 @@ const texts = computed(() => [
     <div v-else-if="meta?.configured === false" class="card-body muted">
       {{ $t('researchCard.noKey.before') }}<RouterLink to="/settings" class="link">{{ $t('researchCard.noKey.link') }}</RouterLink>{{ $t('researchCard.noKey.middle') }}<code>DEEPSEEK_API_KEY</code>{{ $t('researchCard.noKey.after') }}
     </div>
-    <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty') }}</div>
+    <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty', { provider: meta?.provider_name ?? 'AI' }) }}</div>
 
     <template v-else-if="report">
       <div class="card-body score-row">
@@ -370,7 +372,7 @@ const texts = computed(() => [
           </div>
         </div>
         <div class="muted small msrc">
-          {{ $t('researchCard.payData', { source: backendText(report.pay_source_code, report.pay_source_params) }) }}
+          {{ $t('researchCard.payData', { source: backendText(report.pay_source_code, { provider: reportAi, ...report.pay_source_params }) }) }}
           <template v-if="report.salary_analysis"> · {{ $t('researchCard.benchmark', { source: report.salary_analysis.benchmark_source }) }}</template>
         </div>
       </div>
@@ -381,7 +383,7 @@ const texts = computed(() => [
           <div class="dhead">
             <span>
               {{ d.label }} <span class="muted small">×{{ d.weight }}%</span>
-              <span v-if="d.basis" class="basis" :class="d.basis" :title="d.basis === 'data' ? $t('researchCard.basis.data') : $t('researchCard.basis.model')">{{ d.basis === 'data' ? $t('researchCard.basis.dataTag') : $t('researchCard.basis.modelTag') }}</span>
+              <span v-if="d.basis" class="basis" :class="d.basis" :title="d.basis === 'data' ? $t('researchCard.basis.data') : $t('researchCard.basis.model', { provider: reportAi })">{{ d.basis === 'data' ? $t('researchCard.basis.dataTag') : $t('researchCard.basis.modelTag') }}</span>
             </span>
             <span class="num">{{ d.score ?? '—' }}<span class="muted">/10</span></span>
           </div>
@@ -444,7 +446,7 @@ const texts = computed(() => [
 
       <div v-if="report.run_id" class="card-body">
         <details class="thinking" @toggle="loadRunCalls">
-          <summary><h3>{{ $t('researchCard.section.thinking') }} <span class="muted small">{{ $t('researchCard.section.thinkingHint') }}</span></h3></summary>
+          <summary><h3>{{ $t('researchCard.section.thinking') }} <span class="muted small">{{ $t('researchCard.section.thinkingHint', { provider: reportAi }) }}</span></h3></summary>
           <div v-if="runCalls" class="run-chat">
             <ResearchChat :calls="runCalls" />
             <button class="btn sm ghost" @click="logRun = report.run_id">{{ $t('researchCard.section.thinkingFull') }}</button>
@@ -465,7 +467,7 @@ const texts = computed(() => [
       </div>
 
       <p class="card-body disclaimer muted">
-        <template v-if="sources.length">{{ $t('researchCard.disclaimer.sources') }}</template>
+        <template v-if="sources.length">{{ $t('researchCard.disclaimer.sources', { provider: reportAi }) }}</template>
         <template v-else>{{ $t('researchCard.disclaimer.legacy') }}</template>
       </p>
     </template>

@@ -17,7 +17,7 @@ export default {
     },
     chat: {
       title: 'AI 对话',
-      sent: '发送给 DeepSeek',
+      sent: '发送给 {provider}',
       expandPrompt: '展开完整提示词（{n} 字）',
       collapse: '收起',
       thinking: '思考中…',
@@ -49,7 +49,7 @@ export default {
       prompt: '提示词：{role}',
       chars: '{n} 字',
     },
-    empty: '还没有背调报告。点击「开始背调」，会联网搜索公司官网、招聘网站和口碑网站，再由 DeepSeek 整理出薪资、住房、加班等就职信息和量化评分。',
+    empty: '还没有背调报告。点击「开始背调」，会联网搜索公司官网、招聘网站和口碑网站，再由 {provider} 整理出薪资、住房、加班等就职信息和量化评分。',
     noLogin: {
       before: '还没有登录 {provider}：请在 ',
       after: ' 页登录或填写 API Key，或换用其他 AI。',
@@ -133,7 +133,7 @@ export default {
       sources: '参考来源',
       sourcesHint: '绿色为公司官网；灰色为没有提取到有效信息的网页',
       thinking: 'AI 对话记录',
-      thinkingHint: '这份报告背后每一次发给 DeepSeek 的内容、它的思考和回答',
+      thinkingHint: '这份报告背后每一次发给 {provider} 的内容、它的思考和回答',
       thinkingFull: '查看完整 AI 交流记录',
     },
     source: {
@@ -142,12 +142,12 @@ export default {
     },
     basis: {
       data: '按客观数据计算',
-      model: 'DeepSeek 按评分标准判断',
+      model: '{provider} 按评分标准判断',
       dataTag: '数据',
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: '以上内容由 DeepSeek 根据联网检索到的网页整理，带编号的信息可点击查看原网页；口碑类数字仅供参考，重要条件请在面谈时向公司确认。',
+      sources: '以上内容由 {provider} 根据联网检索到的网页整理，带编号的信息可点击查看原网页；口碑类数字仅供参考，重要条件请在面谈时向公司确认。',
       legacy: '这份报告没有联网检索（旧版本），内容来自 DeepSeek 的训练数据，可能过时或不准确 — 点击「重新背调」联网更新。',
     },
   },
@@ -168,7 +168,7 @@ export default {
     },
     chat: {
       title: 'AI conversation',
-      sent: 'Sent to DeepSeek',
+      sent: 'Sent to {provider}',
       expandPrompt: 'Show the full prompt ({n} chars)',
       collapse: 'Collapse',
       thinking: 'Thinking…',
@@ -200,7 +200,7 @@ export default {
       prompt: 'Prompt: {role}',
       chars: '{n} chars',
     },
-    empty: 'No research report yet. Click "Start research" to search the company website, job sites and review sites, then DeepSeek summarizes pay, housing, overtime and other employment details and gives scores.',
+    empty: 'No research report yet. Click "Start research" to search the company website, job sites and review sites, then {provider} summarizes pay, housing, overtime and other employment details and gives scores.',
     noLogin: {
       before: 'Not signed in to {provider}. Sign in or enter an API key on the ',
       after: ' page, or pick another AI.',
@@ -284,7 +284,7 @@ export default {
       sources: 'Sources',
       sourcesHint: 'Green marks the official company site; gray marks pages with no usable information',
       thinking: 'AI conversation',
-      thinkingHint: 'Everything sent to DeepSeek for this report, its reasoning and its answers',
+      thinkingHint: 'Everything sent to {provider} for this report, its reasoning and its answers',
       thinkingFull: 'View the full AI log',
     },
     source: {
@@ -293,12 +293,12 @@ export default {
     },
     basis: {
       data: 'Calculated from objective data',
-      model: 'DeepSeek judged this against the scoring rubric',
+      model: '{provider} judged this against the scoring rubric',
       dataTag: 'Data',
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: 'The content above was compiled by DeepSeek from web pages found by search. Numbered items link to the original pages. Review figures are for reference only; confirm key conditions with the company in the interview.',
+      sources: 'The content above was compiled by {provider} from web pages found by search. Numbered items link to the original pages. Review figures are for reference only; confirm key conditions with the company in the interview.',
       legacy: 'This report was made without web search (an older version). Its content comes from DeepSeek training data and may be outdated or inaccurate. Click "Re-run research" to update it from the web.',
     },
   },
@@ -319,7 +319,7 @@ export default {
     },
     chat: {
       title: 'AI との対話',
-      sent: 'DeepSeek に送信',
+      sent: '{provider} に送信',
       expandPrompt: 'プロンプト全文を表示（{n} 文字）',
       collapse: '閉じる',
       thinking: '思考中…',
@@ -351,7 +351,7 @@ export default {
       prompt: 'プロンプト：{role}',
       chars: '{n} 文字',
     },
-    empty: 'まだ企業調査レポートがありません。「調査を開始」を押すと、企業の公式サイト・求人サイト・口コミサイトを検索し、DeepSeek が給与・住宅・残業などの就業情報と定量評価をまとめます。',
+    empty: 'まだ企業調査レポートがありません。「調査を開始」を押すと、企業の公式サイト・求人サイト・口コミサイトを検索し、{provider} が給与・住宅・残業などの就業情報と定量評価をまとめます。',
     noLogin: {
       before: '{provider} にログインしていません。',
       after: 'ページでログインするか API キーを入力するか、別の AI を選んでください。',
@@ -435,7 +435,7 @@ export default {
       sources: '参考情報源',
       sourcesHint: '緑は企業の公式サイト、灰色は有効な情報を取得できなかったページ',
       thinking: 'AI との対話記録',
-      thinkingHint: 'このレポートのために DeepSeek に送った内容・思考・回答',
+      thinkingHint: 'このレポートのために {provider} に送った内容・思考・回答',
       thinkingFull: 'AI とのやり取りをすべて見る',
     },
     source: {
@@ -444,12 +444,12 @@ export default {
     },
     basis: {
       data: '客観的なデータから算出',
-      model: 'DeepSeek が評価基準に従って判断',
+      model: '{provider} が評価基準に従って判断',
       dataTag: 'データ',
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: '上記の内容は、検索で見つかった Web ページをもとに DeepSeek が整理したものです。番号付きの情報は元のページで確認できます。口コミの数字は参考程度とし、重要な条件は面談で企業にご確認ください。',
+      sources: '上記の内容は、検索で見つかった Web ページをもとに {provider} が整理したものです。番号付きの情報は元のページで確認できます。口コミの数字は参考程度とし、重要な条件は面談で企業にご確認ください。',
       legacy: 'このレポートは Web 検索を行わない旧バージョンで作成されたもので、内容は DeepSeek の学習データに基づき、古い・不正確な可能性があります。「再調査」を押すと Web から更新されます。',
     },
   },

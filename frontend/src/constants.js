@@ -167,7 +167,15 @@ export function localNow() {
   return d.toISOString().slice(0, 16)
 }
 
-// DeepSeek background-check total (0-100) → color; thresholds match the backend grades
+// research model id -> the AI it runs on (the settings page picks one of these), for texts like "sent to {provider}"
+export function aiProviderName(model) {
+  if (!model) return 'AI'
+  if (model.startsWith('deepseek')) return 'DeepSeek'
+  if (model.startsWith('gemini')) return 'Gemini'
+  return 'ChatGPT'
+}
+
+// background-check total (0-100) → color; thresholds match the backend grades
 export function scoreColor(score) {
   if (score == null) return 'var(--muted)'
   return score >= 80 ? 'var(--ok)' : score >= 65 ? 'var(--accent)' : score >= 50 ? 'var(--warn)' : 'var(--danger)'

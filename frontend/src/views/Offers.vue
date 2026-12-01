@@ -151,8 +151,9 @@ function onDrop(statusKey) {
   else toast(t('offers.onlyForward'), 'err')
 }
 
-// ---- batch DeepSeek research ----
+// ---- batch research (with the AI chosen on the settings page) ----
 const batch = ref({ running: false, done: 0, total: 0, current: '' })
+const aiName = ref('AI')
 let poller
 
 // the batch status carries a code + params for its stage; without a translation the bare code is shown
@@ -226,6 +227,7 @@ async function cancelBatch() {
 }
 
 api.batchResearchStatus().then((s) => { batch.value = s; if (s.running) pollBatch() }).catch(() => {})
+api.researchMeta().then((m) => { aiName.value = m.provider_name }).catch(() => {})
 onUnmounted(() => clearTimeout(poller))
 
 // hover text of the latest-progress cell: next step with its type, date and note
@@ -265,7 +267,7 @@ function scheduleHint(sc) {
         <button v-if="batch.running" class="btn" @click="cancelBatch">
           {{ $t('offers.researching', { done: batch.done, total: batch.total }) }}{{ batch.current ? $t('offers.researchingCurrent', { current: batch.current }) : '' }}{{ batchStage ? $t('offers.researchingStage', { stage: batchStage }) : '' }} · {{ $t('offers.stop') }}
         </button>
-        <button v-else class="btn" :title="$t('offers.batchResearchTitle')" @click="startBatch">{{ $t('offers.batchResearch') }}</button>
+        <button v-else class="btn" :title="$t('offers.batchResearchTitle', { provider: aiName })" @click="startBatch">{{ $t('offers.batchResearch') }}</button>
         <button class="btn" @click="syncing = { source: 'offerbox', label: 'OfferBox' }">{{ $t('offers.syncFrom', { source: 'OfferBox' }) }}</button>
         <button class="btn" @click="syncing = { source: 'techoffer', label: 'TechOffer' }">{{ $t('offers.syncFrom', { source: 'TechOffer' }) }}</button>
         <div class="seg">

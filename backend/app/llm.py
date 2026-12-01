@@ -1,6 +1,6 @@
-"""AI providers next to the DeepSeek API key (settings page): ChatGPT on the user's own ChatGPT subscription, signed in
-the way the Codex CLI does it, and Gemini on a Google account, signed in the way the Gemini CLI does it (Code Assist
-quota, including Google AI Pro / Ultra), or on an AI Studio API key.
+"""AI providers next to the DeepSeek API key (settings page), both on the user's own subscription, not an API key:
+ChatGPT signed in the way the Codex CLI does it, and Gemini on a Google account signed in the way the Gemini CLI does
+it (Code Assist quota, including Google AI Pro / Ultra).
 
 research._chat sends every chat call to the provider chosen on the settings page; the calls here stream the answer
 into a Trace call dict (reasoning, content, finish_reason, usage) the same way the DeepSeek one does.
@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from .database import connect, get_db, get_settings
 
@@ -58,7 +59,6 @@ GEMINI_SCOPE = " ".join([
 CODE_ASSIST = "https://cloudcode-pa.googleapis.com/v1internal"
 CODE_ASSIST_META = {"ideType": "IDE_UNSPECIFIED", "platform": "PLATFORM_UNSPECIFIED", "pluginType": "GEMINI"}
 GEMINI_MODELS = ["gemini-3-flash", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview"]  # Code Assist has no list
-GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/openai"  # AI Studio API key, OpenAI-compatible
 
 _refresh_lock = threading.Lock()  # research calls run in parallel: one refresh at a time, the others reuse its token
 _pending: dict[str, dict] = {}  # OAuth state -> what the callback needs (provider, PKCE verifier, redirect)
@@ -128,28 +128,43 @@ def ready(provider: str) -> bool:
         from .research import api_key  # research imports this module
         return api_key() is not None
     cfg = _load(provider)
-    return bool(cfg.get("refresh_token") or (provider == "gemini" and cfg.get("api_key")))
+    return bool(cfg.get("refresh_token") and (provider != "gemini" or cfg.get("project")))
 
 
 def status(db: sqlite3.Connection) -> dict:
-    """The account logins for the settings page; the Gemini API key is shown as typed (like the DeepSeek one)."""
+    """The account logins for the settings page. Gemini: needs_project = signed in, but Google wants a Cloud project
+    of the user's own (Workspace / Standard accounts; GOOGLE_CLOUD_PROJECT in the Gemini CLI)."""
     chatgpt, gemini = get_config(db, "chatgpt"), get_config(db, "gemini")
     return {
         "chatgpt": {"connected": bool(chatgpt.get("refresh_token")), "account": chatgpt.get("email", ""),
                     "plan": chatgpt.get("plan", ""), "error": _login_errors.get("chatgpt")},
-        "gemini": {"connected": bool(gemini.get("refresh_token")), "account": gemini.get("email", ""),
-                   "tier": gemini.get("tier_name", ""), "api_key": gemini.get("api_key", ""),
+        "gemini": {"connected": bool(gemini.get("refresh_token") and gemini.get("project")),
+                   "needs_project": bool(gemini.get("refresh_token") and not gemini.get("project")),
+                   "account": gemini.get("email", ""), "tier": gemini.get("tier_name", ""),
+                   "user_project": gemini.get("user_project", ""), "project_reason": gemini.get("project_reason", ""),
                    "error": _login_errors.get("gemini")},
     }
 
 
-def save_gemini_key(db: sqlite3.Connection, key: str) -> None:
-    cfg = get_config(db, "gemini")
-    if key := key.strip():
-        cfg["api_key"] = key
-    else:
-        cfg.pop("api_key", None)
-    save_config(db, "gemini", cfg)
+def set_gemini_project(project: str) -> None:
+    """The Cloud project Google asked for (or '' to go back to the managed one): onboarding runs again with it."""
+    cfg = _gemini_auth(need_project=False)
+    cfg = {k: v for k, v in cfg.items() if k not in ("project", "tier", "tier_name", "user_project", "project_reason")}
+    if project := project.strip():
+        cfg["user_project"] = project
+    try:
+        cfg.update(_code_assist_setup(cfg["access_token"], project))
+    except ProjectRequired as e:
+        _store("gemini", {**cfg, "project_reason": str(e)})
+        raise LLMError("research.gemini_project_required", detail=str(e)) from e
+    except urllib.error.HTTPError as e:
+        _store("gemini", cfg)
+        raise _http_error("gemini", e) from e
+    except ValueError as e:
+        _store("gemini", cfg)
+        raise LLMError("research.llm_login_failed", provider="Gemini", detail=str(e)) from e
+    _store("gemini", cfg)
+    _login_errors.pop("gemini", None)
 
 
 # ---------- HTTP ----------
@@ -394,6 +409,14 @@ def _chatgpt_headers(cfg: dict, model: str = "") -> dict:
     return headers
 
 
+def _reasoning(cfg: dict, model: str) -> dict:
+    """Responses Lite only accepts reasoning that carries over all turns (Codex sends the same)."""
+    out = {"effort": CHATGPT_EFFORT, "summary": "auto"}
+    if _responses_lite(cfg, model):
+        out["context"] = "all_turns"
+    return out
+
+
 def _responses_lite(cfg: dict, model: str) -> bool:
     """Newer models run on "Responses Lite" (no hosted tools, a header of its own). The models endpoint says which;
     a model it has not listed counts as Lite from gpt-5.6 on, like Codex's bundled list."""
@@ -412,8 +435,8 @@ def _chatgpt_chat(messages: list[dict], model: str, temperature: float, call: di
               "content": [{"type": "output_text" if m["role"] == "assistant" else "input_text", "text": m["content"]}]}
              for m in messages]
     session = str(uuid.uuid4())
-    body = {"model": model, "input": items, "stream": True, "store": False, "parallel_tool_calls": False,
-            "reasoning": {"effort": CHATGPT_EFFORT, "summary": "auto"},
+    body = {"model": model, "input": items, "stream": True, "store": False, "tool_choice": "auto",
+            "parallel_tool_calls": False, "reasoning": _reasoning(cfg, model),
             "include": ["reasoning.encrypted_content"], "prompt_cache_key": session}
     headers = {**_chatgpt_headers(cfg, model), "Content-Type": "application/json", "Accept": "text/event-stream",
                "session-id": session}
@@ -480,7 +503,7 @@ def _finish_gemini(state: str, code: str, error: str) -> tuple[bool, str]:
         detail = error or ("expired, please sign in again" if pending is None else "no code")
         _login_failed("gemini", detail)
         return False, detail
-    cfg = {k: v for k, v in _load("gemini").items() if k == "api_key"}  # a new login replaces the old one, the key stays
+    cfg = {k: v for k, v in _load("gemini").items() if k == "user_project"}  # a new login replaces the old one
     try:
         tok = _post(GOOGLE_TOKEN_URL, form={
             "client_id": GEMINI_CLIENT_ID, "client_secret": GEMINI_CLIENT_SECRET, "code": code,
@@ -490,7 +513,12 @@ def _finish_gemini(state: str, code: str, error: str) -> tuple[bool, str]:
         cfg.update(refresh_token=tok["refresh_token"], access_token=tok["access_token"],
                    expires_at=time.time() + int(tok.get("expires_in", 3600)) - 120)
         cfg["email"] = _get(GOOGLE_USERINFO, {"Authorization": f"Bearer {cfg['access_token']}"}).get("email", "")
-        cfg.update(_code_assist_setup(cfg["access_token"]))
+        cfg.update(_code_assist_setup(cfg["access_token"], cfg.get("user_project", "")))
+    except ProjectRequired as e:
+        _store("gemini", {**cfg, "project_reason": str(e)})  # signed in: the project is asked for on the settings page
+        _login_errors["gemini"] = {"code": "research.gemini_project_required", "params": {"detail": str(e)}}
+        return False, (f"{e} — 学校 / Workspace 账号：请回到设置页填写 Google Cloud 项目 ID"
+                       " · School / Workspace account: enter a Google Cloud project ID on the settings page")
     except urllib.error.HTTPError as e:
         detail = f"HTTP {e.code}: {e.read().decode(errors='replace')[:200]}"
         _login_failed("gemini", detail)
@@ -503,46 +531,67 @@ def _finish_gemini(state: str, code: str, error: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _code_assist_setup(token: str) -> dict:
-    """Code Assist onboarding as the Gemini CLI does it -> {project, tier, tier_name}.
-    Personal accounts (free, Google AI Pro / Ultra) get a Google-managed project; Workspace accounts would need one
-    of their own (GOOGLE_CLOUD_PROJECT in the Gemini CLI), which this app does not ask for."""
+class ProjectRequired(Exception):
+    """Google gave no managed project: the account needs a Cloud project of its own (str = Google's reasons)."""
+
+
+def _project_id(value) -> str:
+    return (value.get("id") if isinstance(value, dict) else value) or ""
+
+
+def _code_assist_setup(token: str, user_project: str = "") -> dict:
+    """Code Assist onboarding exactly as the Gemini CLI does it (code_assist/setup.ts) -> {project, tier, tier_name}.
+    Every tier is onboarded without a project unless the user gave one; Google answers with a managed project for
+    personal accounts (free, Google AI Pro / Ultra). Only when none comes back is a project of the user's own needed."""
     headers = {"Authorization": f"Bearer {token}"}
-    res = _post(f"{CODE_ASSIST}:loadCodeAssist", headers, {"metadata": CODE_ASSIST_META})
+    meta = {**CODE_ASSIST_META, **({"duetProject": user_project} if user_project else {})}
+    body = {"metadata": meta, **({"cloudaicompanionProject": user_project} if user_project else {})}
+    res = _post(f"{CODE_ASSIST}:loadCodeAssist", headers, body)
     current = res.get("currentTier")
+    if not current:
+        for t in res.get("ineligibleTiers") or []:
+            if t.get("reasonCode") == "VALIDATION_REQUIRED" and t.get("validationUrl"):
+                raise ValueError(f"Google asks to verify the account first: {t['validationUrl']}")
     if current:
-        project = res.get("cloudaicompanionProject")
-        if isinstance(project, dict):
-            project = project.get("id")
+        project = _project_id(res.get("cloudaicompanionProject")) or user_project
         if not project:
-            reasons = [t.get("reasonMessage") for t in res.get("ineligibleTiers") or [] if t.get("reasonMessage")]
-            raise ValueError("; ".join(reasons) or "this account needs a Google Cloud project (Workspace account)")
+            _no_project(res)
         paid = res.get("paidTier") or {}
-        return {"project": project, "tier": paid.get("id") or current.get("id", ""),
+        return {"project": project, "tier": paid.get("id") or current.get("id") or "standard-tier",
                 "tier_name": paid.get("name") or current.get("name", "")}
-    for t in res.get("ineligibleTiers") or []:
-        if t.get("reasonCode") == "VALIDATION_REQUIRED" and t.get("validationUrl"):
-            raise ValueError(f"Google asks to verify the account first: {t['validationUrl']}")
-    tier = next((t for t in res.get("allowedTiers") or [] if t.get("isDefault")), {"id": "legacy-tier"})
-    if tier["id"] != "free-tier":
-        raise ValueError(f"the {tier.get('name') or tier['id']} tier needs a Google Cloud project of its own")
-    op = _post(f"{CODE_ASSIST}:onboardUser", headers, {"tierId": tier["id"], "metadata": CODE_ASSIST_META})
-    deadline = time.time() + 90
-    while not op.get("done"):
-        if time.time() > deadline or not op.get("name"):
+    tier = next((t for t in res.get("allowedTiers") or [] if t.get("isDefault")), {"id": "legacy-tier", "name": ""})
+    tier_id = tier.get("id") or "standard-tier"
+    if tier_id == "free-tier":  # a managed project: sending one here fails with Precondition Failed
+        req = {"tierId": tier_id, "metadata": CODE_ASSIST_META}
+    else:
+        req = {"tierId": tier_id, "metadata": meta, **({"cloudaicompanionProject": user_project} if user_project else {})}
+    op = _post(f"{CODE_ASSIST}:onboardUser", headers, req)
+    deadline = time.time() + 120
+    while not op.get("done") and op.get("name"):
+        if time.time() > deadline:
             raise ValueError("Code Assist onboarding did not finish, please sign in again")
         time.sleep(5)
         op = _get(f"{CODE_ASSIST}/{op['name']}", headers)
-    project = ((op.get("response") or {}).get("cloudaicompanionProject") or {}).get("id")
+    project = _project_id((op.get("response") or {}).get("cloudaicompanionProject")) or user_project
     if not project:
-        raise ValueError("Code Assist onboarding returned no project")
-    return {"project": project, "tier": tier["id"], "tier_name": tier.get("name", "")}
+        _no_project(res)
+    return {"project": project, "tier": tier_id, "tier_name": tier.get("name", "")}
 
 
-def _gemini_auth() -> dict:
+def _no_project(res: dict):
+    """No managed project: Google's reasons when it gave some (e.g. the individuals' tier is closed to this login
+    client). A Workspace account (school, company) can still go on with a Cloud project of its own, as the Gemini CLI
+    does with GOOGLE_CLOUD_PROJECT, so the login is kept and the project is asked for."""
+    reasons = [t.get("reasonMessage") for t in res.get("ineligibleTiers") or [] if t.get("reasonMessage")]
+    raise ProjectRequired("; ".join(reasons) or "this Google account needs a Google Cloud project of its own")
+
+
+def _gemini_auth(need_project: bool = True) -> dict:
     cfg = _load("gemini")
     if not cfg.get("refresh_token"):
         raise LLMError("research.llm_not_logged_in", provider="Gemini")
+    if need_project and not cfg.get("project"):
+        raise LLMError("research.gemini_project_required", detail="")
     if cfg.get("expires_at", 0) > time.time():
         return cfg
     with _refresh_lock:
@@ -599,43 +648,7 @@ def _gemini_chat(messages: list[dict], model: str, temperature: float, call: dic
         raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
 
 
-def _gemini_key_chat(key: str, messages: list[dict], model: str, temperature: float, call: dict) -> None:
-    """AI Studio API key: the OpenAI-compatible endpoint, read the same way as DeepSeek's stream."""
-    body = {"model": model, "messages": messages, "stream": True, "stream_options": {"include_usage": True},
-            "temperature": temperature, "response_format": {"type": "json_object"}}
-    req = urllib.request.Request(f"{GEMINI_API}/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
-            for chunk in _sse(res):
-                if chunk.get("usage"):
-                    call["usage"] = chunk["usage"]
-                for choice in chunk.get("choices") or []:
-                    delta = choice.get("delta") or {}
-                    if delta.get("content"):
-                        call["content"] += delta["content"]
-                    if choice.get("finish_reason"):
-                        call["finish_reason"] = choice["finish_reason"]
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            detail = e.read().decode(errors="replace")[:300]
-            raise LLMError("research.llm_http_error", provider="Gemini", status=e.code, detail=detail) from e
-        raise _http_error("gemini", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
-
-
 def _gemini_models() -> list[str]:
-    cfg = _load("gemini")
-    if key := cfg.get("api_key"):
-        try:
-            data = _get(f"{GEMINI_API}/models", {"Authorization": f"Bearer {key}"})
-        except urllib.error.HTTPError as e:
-            raise _http_error("gemini", e) from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
-        ids = {str(m.get("id", "")).removeprefix("models/") for m in data.get("data") or [] if isinstance(m, dict)}
-        return sorted(i for i in ids if i.startswith("gemini"))
     cfg = _gemini_auth()
     # no model list on Code Assist: the quota buckets name the models this account can call
     try:
@@ -715,7 +728,7 @@ def _chatgpt_tool_search(query: str, cfg: dict, model: str) -> list[tuple[str, s
                 {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": SEARCH_PROMPT}]},
                 {"type": "message", "role": "user", "content": [{"type": "input_text", "text": query}]}],
             "stream": True, "store": False, "tools": [{"type": "web_search", "external_web_access": True}],
-            "tool_choice": "auto", "parallel_tool_calls": False, "reasoning": {"effort": CHATGPT_EFFORT, "summary": "auto"},
+            "tool_choice": "auto", "parallel_tool_calls": False, "reasoning": _reasoning(cfg, model),
             "include": ["reasoning.encrypted_content"], "prompt_cache_key": session}
     headers = {**_chatgpt_headers(cfg, model), "Content-Type": "application/json", "Accept": "text/event-stream",
                "session-id": session}
@@ -786,21 +799,15 @@ def _gemini_search(query: str) -> list[tuple[str, str, str]]:
     """The model searches with Google Search grounding; the results are its grounding chunks (pages), each with the
     answer text they support. The chunk title is only the site's domain, so the page title is filled in later
     from the page itself (webresearch fetches every result)."""
-    cfg = _load("gemini")
+    cfg = _gemini_auth()
     model = _setting("gemini_model")
     request = {"contents": [{"role": "user", "parts": [{"text": query}]}],
                "systemInstruction": {"role": "user", "parts": [{"text": SEARCH_PROMPT}]},
                "tools": [{"googleSearch": {}}], "generationConfig": {"temperature": 0.2}}
-    if key := cfg.get("api_key"):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        headers, payload = {"x-goog-api-key": key}, request
-    else:
-        cfg = _gemini_auth()
-        url = f"{CODE_ASSIST}:generateContent"
-        headers = {"Authorization": f"Bearer {cfg['access_token']}"}
-        payload = {"model": model, "project": cfg["project"], "user_prompt_id": str(uuid.uuid4()), "request": request}
+    payload = {"model": model, "project": cfg["project"], "user_prompt_id": str(uuid.uuid4()), "request": request}
     try:
-        data = _post(url, headers, payload, timeout=TIMEOUT)
+        data = _post(f"{CODE_ASSIST}:generateContent", {"Authorization": f"Bearer {cfg['access_token']}"}, payload,
+                     timeout=TIMEOUT)
     except urllib.error.HTTPError as e:
         raise _http_error("gemini", e) from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
@@ -848,8 +855,6 @@ def stream_chat(provider: str, messages: list[dict], model: str, temperature: fl
     """ChatGPT / Gemini: stream one answer into call (reasoning, content, finish_reason, usage)."""
     if provider == "chatgpt":
         return _chatgpt_chat(messages, model, temperature, call)
-    if key := _load("gemini").get("api_key"):
-        return _gemini_key_chat(key, messages, model, temperature, call)
     return _gemini_chat(messages, model, temperature, call)
 
 
@@ -897,6 +902,62 @@ def ai_login(provider: str, request: Request):
     return {"url": gemini_login_url(f"http://{host}/api/ai/gemini/callback")}
 
 
+TEST_QUERY = "トヨタ自動車 新卒 初任給"
+
+
+@router.post("/test")
+def ai_test(db: sqlite3.Connection = Depends(get_db)):
+    """Settings page: one chat call and one web search with the chosen AI and model, run side by side.
+    -> {provider, model, chat: {ok, seconds, reply | error}, search: {ok, seconds, count, sample | error}}"""
+    from .research import ResearchError, _chat  # research imports this module
+    from .webresearch import SearchUnavailable, _search
+
+    provider, model = active_provider(db), current_model(db)
+
+    def chat():
+        messages = [{"role": "system", "content": '只输出 JSON：{"reply": "用一句中文说明你已正常工作，并写出你的模型名"}'},
+                    {"role": "user", "content": "连接测试"}]
+        out = _chat(messages, model, temperature=0)
+        return {"reply": str(out.get("reply") or json.dumps(out, ensure_ascii=False))[:300]}
+
+    def search():
+        results = _search(TEST_QUERY, provider)  # not cached: the search itself is what is tested
+        if results is None:
+            raise SearchUnavailable("research.llm_search_unavailable" if provider != "deepseek" else "research.search_unavailable",
+                                    **({"provider": PROVIDERS[provider]} if provider != "deepseek" else {}))
+        return {"count": len(results), "sample": [{"url": u, "title": t} for u, t, _ in results[:3]]}
+
+    def run(fn):
+        started = time.time()
+        try:
+            out = {"ok": True, **fn()}
+        except (ResearchError, SearchUnavailable, LLMError) as e:
+            out = {"ok": False, "error": {"code": e.code, "params": e.params}}
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            out = {"ok": False, "error": {"code": "research.failed", "params": {"detail": str(e)[:300]}}}
+        return {**out, "seconds": round(time.time() - started, 1)}
+
+    with ThreadPoolExecutor(2) as pool:
+        chat_res, search_res = pool.map(run, [chat, search])
+    return {"provider": provider, "provider_name": PROVIDERS[provider], "model": model, "query": TEST_QUERY,
+            "chat": chat_res, "search": search_res}
+
+
+class ProjectIn(BaseModel):
+    project: str = Field("", max_length=100, pattern=r"^[a-z0-9-]*$")  # a project id, not the numeric project number
+
+
+@router.put("/gemini/project")
+def gemini_project(payload: ProjectIn, db: sqlite3.Connection = Depends(get_db)):
+    """The Google Cloud project for an account that has no managed one; onboarding runs again with it."""
+    try:
+        set_gemini_project(payload.project)
+    except LLMError as e:
+        raise HTTPException(400, detail={"code": e.code, "params": e.params}) from e
+    return status(db)
+
+
 @router.get("/gemini/callback", response_class=HTMLResponse, include_in_schema=False)
 def gemini_callback(state: str = "", code: str = "", error: str = ""):
     ok, detail = _finish_gemini(state, code, error)
@@ -905,10 +966,9 @@ def gemini_callback(state: str = "", code: str = "", error: str = ""):
 
 @router.delete("/{provider}")
 def ai_logout(provider: str, db: sqlite3.Connection = Depends(get_db)):
-    """Forgets the login; Gemini keeps its API key."""
+    """Forgets the login."""
     _check(provider)
-    cfg = get_config(db, provider)
-    save_config(db, provider, {k: v for k, v in cfg.items() if k == "api_key"})
+    save_config(db, provider, {})
     db.commit()
     _login_errors.pop(provider, None)
     return status(db)

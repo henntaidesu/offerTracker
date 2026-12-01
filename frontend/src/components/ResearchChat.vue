@@ -2,8 +2,9 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from '../toast'
+import { aiProviderName } from '../constants'
 
-// DeepSeek exchanges of a research run as a chat: what was sent, how the model reasoned, what it answered.
+// AI exchanges of a research run as a chat: what was sent, how the model reasoned, what it answered.
 // calls are Trace calls (research.py): saved ones carry messages; live ones carry prompt_preview and loadPrompt fetches the rest.
 const props = defineProps({
   calls: { type: Array, required: true },
@@ -95,7 +96,7 @@ watch(
         <!-- what was sent -->
         <div class="msg user">
           <div class="bubble">
-            <div class="who small">{{ $t('researchCard.chat.sent') }}</div>
+            <div class="who small">{{ $t('researchCard.chat.sent', { provider: aiProviderName(c.model) }) }}</div>
             <div v-if="!promptOpen[c.id]" class="ptext">{{ preview(c) }}<template v-if="promptChars(c) > preview(c).length">…</template></div>
             <template v-else-if="prompts[c.id]">
               <div v-for="(m, i) in prompts[c.id]" :key="i" class="pmsg">

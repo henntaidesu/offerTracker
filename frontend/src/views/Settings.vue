@@ -45,6 +45,7 @@ onMounted(async () => {
     return
   }
   benchmarkInput.value = settings.value.benchmark_company
+  geminiProject.value = settings.value.ai.gemini.user_project
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
   loadTasks()
@@ -226,29 +227,37 @@ async function saveKey() {
 // ---- AI provider: DeepSeek (API key), ChatGPT (subscription login), Gemini (Google login or API key) ----
 const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }, { key: 'gemini', label: 'Gemini' }]
 const currentModel = computed(() => settings.value?.[`${settings.value.ai_provider}_model`] ?? '')
-const geminiKeyInput = ref(null)
+const geminiProject = ref('')
+const savingProject = ref(false)
 const waitingLogin = ref('') // provider whose login window is open
 let loginTimer
 let loginUntil = 0
 
 function providerReady(provider) {
   if (provider === 'deepseek') return !!settings.value.deepseek_key
-  const s = settings.value.ai[provider]
-  return !!(s.connected || s.api_key)
+  return !!settings.value.ai[provider].connected
 }
 
 async function pickProvider(provider) {
   if (settings.value.ai_provider === provider) return
   models.value = []
+  aiTestResult.value = null
   if (await save({ ai_provider: provider })) loadModels()
 }
 
-async function saveGeminiKey() {
-  if (geminiKeyInput.value == null) return
-  const value = geminiKeyInput.value.trim()
-  if (value !== (settings.value.ai.gemini.api_key ?? '') && !(await save({ gemini_api_key: value }))) return
-  geminiKeyInput.value = null
-  if (settings.value.ai_provider === 'gemini') loadModels()
+// onboarding runs again with the project; the login itself is kept
+async function saveGeminiProject() {
+  savingProject.value = true
+  try {
+    settings.value = { ...settings.value, ai: await api.aiGeminiProject(geminiProject.value.trim()) }
+    geminiProject.value = settings.value.ai.gemini.user_project
+    toast(t('settings.saved'))
+    if (settings.value.ai_provider === 'gemini') loadModels()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    savingProject.value = false
+  }
 }
 
 async function aiLogin(provider) {
@@ -277,7 +286,7 @@ function waitForLogin() {
       settings.value = { ...settings.value, ai }
       if (ai[provider].error) {
         waitingLogin.value = ''
-        return toast(backendText(ai[provider].error.code, ai[provider].error.params), 'err')
+        return toast(backendText(ai[provider].error.code, { provider: provider === 'gemini' ? 'Gemini' : 'ChatGPT', ...ai[provider].error.params }), 'err')
       }
       if (ai[provider].connected) {
         waitingLogin.value = ''
@@ -291,6 +300,24 @@ function waitForLogin() {
     if (Date.now() > loginUntil) waitingLogin.value = ''
     else waitForLogin()
   }, 2000)
+}
+
+// test button: a chat call and a web search with the chosen AI and model (the result stays until the AI changes)
+const testingAi = ref(false)
+const aiTestResult = ref(null)
+
+async function testAi() {
+  testingAi.value = true
+  aiTestResult.value = null
+  try {
+    aiTestResult.value = await api.aiTest()
+    const { chat, search } = aiTestResult.value
+    toast(chat.ok && search.ok ? t('settings.aiTestOk') : t('settings.aiTestFailed'), chat.ok && search.ok ? 'ok' : 'err')
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    testingAi.value = false
+  }
 }
 
 async function aiLogout(provider, name) {
@@ -484,8 +511,31 @@ async function testGmail() {
         </CalendarSyncCard>
 
         <div class="card">
-          <div class="card-head"><h2>{{ $t('settings.aiTitle') }}</h2></div>
+          <div class="card-head">
+            <h2>{{ $t('settings.aiTitle') }}</h2>
+            <button type="button" class="btn sm" :disabled="testingAi || !providerReady(settings.ai_provider)" @click="testAi">
+              {{ testingAi ? $t('settings.aiTesting') : $t('settings.aiTest') }}
+            </button>
+          </div>
           <div class="card-body rows">
+            <!-- result of the test button: a chat call and a web search, side by side -->
+            <div v-if="aiTestResult" class="row">
+              <div class="label">{{ $t('settings.aiTestTitle') }}</div>
+              <div class="ctl test">
+                <p class="muted small">{{ aiTestResult.provider_name }} · {{ aiTestResult.model }}</p>
+                <p v-for="part in ['chat', 'search']" :key="part" :class="aiTestResult[part].ok ? 'ok' : 'err'">
+                  {{ aiTestResult[part].ok ? '✓' : '✗' }} {{ $t(part === 'chat' ? 'settings.aiTestChat' : 'settings.aiTestSearch') }}
+                  <span class="muted">（{{ $t('settings.aiTestSeconds', { n: aiTestResult[part].seconds }) }}）</span>：
+                  <template v-if="!aiTestResult[part].ok">{{ backendText(aiTestResult[part].error.code, aiTestResult[part].error.params) }}</template>
+                  <template v-else-if="part === 'chat'">{{ aiTestResult.chat.reply }}</template>
+                  <template v-else>
+                    {{ $t('settings.aiTestResults', { n: aiTestResult.search.count, query: aiTestResult.query }) }}
+                    <a v-for="r in aiTestResult.search.sample" :key="r.url" :href="r.url" target="_blank" rel="noopener noreferrer"
+                      class="hit">{{ r.title || r.url }} ↗</a>
+                  </template>
+                </p>
+              </div>
+            </div>
             <div class="row">
               <div class="label">{{ $t('settings.aiProvider') }}</div>
               <div class="ctl">
@@ -494,7 +544,6 @@ async function testGmail() {
                     :aria-pressed="settings.ai_provider === p.key" @click="pickProvider(p.key)">{{ p.label }}</button>
                 </div>
                 <p v-if="!providerReady(settings.ai_provider)" class="note err">{{ $t('settings.aiNotReady') }}</p>
-                <p v-else class="note">{{ $t('settings.aiScope') }}</p>
               </div>
             </div>
             <div class="row">
@@ -511,7 +560,7 @@ async function testGmail() {
               </div>
             </div>
 
-            <div class="row site">
+            <div v-if="settings.ai_provider === 'deepseek'" class="row site">
               <div class="label">DeepSeek</div>
               <div class="fields">
                 <label class="field-label" for="deepseek-key">{{ $t('settings.keyLabel') }}</label>
@@ -521,7 +570,7 @@ async function testGmail() {
               </div>
             </div>
 
-            <div class="row site">
+            <div v-if="settings.ai_provider === 'chatgpt'" class="row site">
               <div class="label">ChatGPT</div>
               <div class="fields">
                 <span class="field-label">{{ $t('settings.aiAccount') }}</span>
@@ -534,11 +583,10 @@ async function testGmail() {
                     {{ waitingLogin === 'chatgpt' ? $t('settings.aiWaiting') : $t('settings.aiLoginChatgpt') }}
                   </button>
                 </div>
-                <p class="note">{{ $t('settings.chatgptNote') }}</p>
               </div>
             </div>
 
-            <div class="row site">
+            <div v-if="settings.ai_provider === 'gemini'" class="row site">
               <div class="label">Gemini</div>
               <div class="fields">
                 <span class="field-label">{{ $t('settings.aiAccount') }}</span>
@@ -551,9 +599,22 @@ async function testGmail() {
                     {{ waitingLogin === 'gemini' ? $t('settings.aiWaiting') : $t('settings.aiLoginGemini') }}
                   </button>
                 </div>
-                <label class="field-label" for="gemini-key">{{ $t('settings.geminiKeyLabel') }}</label>
-                <PasswordInput id="gemini-key" :model-value="geminiKeyInput ?? settings.ai.gemini.api_key ?? ''" placeholder="AIza..."
-                  @update:model-value="geminiKeyInput = $event" @change="saveGeminiKey" />
+                <!-- only when Google gave the account no managed project (Workspace / Standard): GOOGLE_CLOUD_PROJECT in the Gemini CLI -->
+                <template v-if="settings.ai.gemini.needs_project || settings.ai.gemini.user_project">
+                  <label class="field-label" for="gemini-project">{{ $t('settings.geminiProjectLabel') }}</label>
+                  <form class="inline" @submit.prevent="saveGeminiProject">
+                    <input id="gemini-project" v-model="geminiProject" class="input" autocomplete="off" placeholder="my-project-123" />
+                    <button class="btn primary" :disabled="savingProject">{{ $t('common.save') }}</button>
+                  </form>
+                  <p v-if="settings.ai.gemini.needs_project && settings.ai.gemini.project_reason" class="note err">
+                    Google：{{ settings.ai.gemini.project_reason }}
+                  </p>
+                  <p class="note">{{ $t('settings.geminiProjectHelp') }}</p>
+                  <div class="links">
+                    <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">{{ $t('settings.geminiProjectLink') }} ↗</a>
+                    <a href="https://console.cloud.google.com/apis/library/cloudaicompanion.googleapis.com" target="_blank" rel="noopener noreferrer">{{ $t('settings.geminiApiLink') }} ↗</a>
+                  </div>
+                </template>
                 <p class="note">{{ $t('settings.geminiNote') }}</p>
               </div>
             </div>
@@ -592,12 +653,18 @@ async function testGmail() {
 .field-label { font-size: 13px; color: var(--text-2); line-height: 1.3; }
 .fields > .input, .fields > .pw { max-width: 380px; }
 .fields > .note { grid-column: 2; margin: 0; }
-.fields > .help { grid-column: 2; }
+.fields > .help, .fields > .links { grid-column: 2; }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .sync .input { flex: 0 1 200px; }
 .sync-next { font-size: 12px; color: var(--text-2); }
 .err { color: var(--danger, #c0392b); }
 .account { font-size: 13px; }
+.test p { margin: 0 0 4px; font-size: 13px; line-height: 1.6; }
+.test .ok { color: var(--text); }
+.test .muted { color: var(--text-2); }
+.test .small { font-size: 12px; }
+.test .hit { display: block; margin-left: 1.2em; font-size: 12px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test .hit:hover { text-decoration: underline; }
 
 .score {
   flex: none; display: inline-flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 10px; border-radius: var(--radius-sm);
@@ -618,7 +685,7 @@ async function testGmail() {
   .row { grid-template-columns: minmax(0, 1fr); }
   .fields { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .fields > .input, .fields > .pw { max-width: none; }
-  .fields > .note, .fields > .help { grid-column: 1; }
+  .fields > .note, .fields > .help, .fields > .links { grid-column: 1; }
   .fields > .field-label:not(:first-child) { margin-top: 6px; }
 }
 </style>

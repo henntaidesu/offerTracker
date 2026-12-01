@@ -17,7 +17,6 @@ from .database import (IMAGES_DIR, add_coded_event, add_event, connect, event_di
 from .i18n import get_lang
 from .logos import cached_logo, forget_logo, load_logo
 from .llm import router as ai_router
-from .llm import save_gemini_key
 from .llm import status as ai_status
 from .research import (batch_research, benchmark, benchmark_offer, clear_report, key_status, list_runs,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
@@ -448,8 +447,6 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     values = payload.model_dump(exclude_none=True)
     if (key := values.pop("deepseek_api_key", None)) is not None:
         save_api_key(db, key)
-    if (key := values.pop("gemini_api_key", None)) is not None:
-        save_gemini_key(db, key)
     for source, login in (values.pop("logins", None) or {}).items():
         save_login(db, source, login.get("email"), login.get("password"))
     if "benchmark_company" in values:

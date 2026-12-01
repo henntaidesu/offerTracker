@@ -112,7 +112,6 @@ class SettingsPatch(BaseModel):
     chatgpt_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     gemini_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; echoed back as typed (the settings page shows it)
-    gemini_api_key: str | None = Field(None, max_length=300)  # AI Studio key, used instead of the Google login; '' clears it
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None

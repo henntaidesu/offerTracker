@@ -78,7 +78,8 @@ EMPLOYMENT_GROUPS = [
 ]
 
 # a missing / expired key or login: every later call would fail the same way, so a run stops instead of skipping pages
-FATAL_CODES = {"research.no_api_key", "research.llm_not_logged_in", "research.llm_login_expired"}
+FATAL_CODES = {"research.no_api_key", "research.llm_not_logged_in", "research.llm_login_expired",
+               "research.gemini_project_required"}
 
 # codes the frontend translates (meta): the Chinese labels above only appear inside the prompts
 GROUP_CODES = {
