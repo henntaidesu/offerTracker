@@ -22,6 +22,7 @@ from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch)
 from .entry_sheets import ensure_all_standard
+from .analyze import router as analyze_router
 from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
@@ -71,6 +72,7 @@ app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
 app.include_router(outbox_router)
+app.include_router(analyze_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],

@@ -66,6 +66,7 @@ export const api = {
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
   readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
+  analyzeMessages: (offerId) => request('POST', `/offers/${offerId}/messages/analyze`), // {summary, actions, waiting, ...}: what is still to do about the messages; nothing is saved
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
+import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyButton from './ReplyButton.vue'
 
@@ -51,6 +52,18 @@ async function markRead(m) {
   }
 }
 
+// the AI 分析 points at the message a to-do comes from: scroll to it and light it up for a moment
+const flashing = ref(null)
+let flashTimer = null
+
+async function reveal(id) {
+  flashing.value = id
+  await nextTick()
+  document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => (flashing.value = null), 1800)
+}
+
 // 解析日程: the interview / 说明会 times in a message are added to the 日程 tab
 const parsing = ref(null) // id of the message being read
 
@@ -93,6 +106,8 @@ async function readAll() {
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
     </div>
 
+    <MessageAnalysis :offer="offer" @goto="reveal" />
+
     <OutboxPanel :offer-id="offer.id" kind="message" @sent="refreshEvents" />
 
     <ol class="tl">
@@ -101,7 +116,7 @@ async function readAll() {
           <span class="date">{{ label(d.date) }}</span>
           <span class="ago muted">{{ dayAgo(d.date) }}</span>
         </li>
-        <li v-for="m in d.items" :key="m.id" class="msg" :class="{ mine: mine(m), unread: m.unread }">
+        <li v-for="m in d.items" :id="`msg-${m.id}`" :key="m.id" class="msg" :class="{ mine: mine(m), unread: m.unread, flash: flashing === m.id }">
           <!-- the entry on the timeline: the dot on the rail and when it was sent -->
           <div class="stamp">
             <span class="dot" />
@@ -148,7 +163,7 @@ async function readAll() {
 .ago { font-size: 12px; }
 
 .msg { position: relative; margin-bottom: 10px; }
-.box { padding: 12px 14px; }
+.box { padding: 12px 14px; outline: 3px solid transparent; transition: border-color .3s, outline-color .3s; }
 .stamp { position: relative; display: flex; align-items: center; gap: 8px; min-height: 20px; margin-bottom: 6px; font-size: 12px; }
 .dot {
   position: absolute; left: -24px; top: 5px; width: 10px; height: 10px; border-radius: 50%;
@@ -156,6 +171,7 @@ async function readAll() {
 }
 .msg.mine > .stamp > .dot { background: var(--accent); }
 .msg.mine > .box { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+.msg.flash > .box { border-color: var(--accent); outline: 3px solid var(--accent-soft); }
 
 /* unread: an accent edge on the card, a filled accent dot on the rail and an "unread" pill; a click on the card clears it */
 .msg.unread > .box { box-shadow: inset 3px 0 0 var(--accent); cursor: pointer; }
