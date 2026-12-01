@@ -8,8 +8,9 @@ import { linkParts, ownSubject } from '../mailThread'
 const props = defineProps({
   node: { type: Object, required: true },
   flash: { type: String, default: '' }, // key of the card to light up (a jump from "same as ...")
+  parsing: { type: String, default: '' }, // key of the mail whose 日程 are being read
 })
-const emit = defineEmits(['unassign', 'goto', 'read'])
+const emit = defineEmits(['unassign', 'goto', 'read', 'parse'])
 
 const LEVEL_COLORS = ['#38bdf8', '#a78bfa', '#2dd4bf', '#f5a524', '#f472b6']
 const showRaw = ref(false)
@@ -51,6 +52,10 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
           {{ node.derived ? $t('mail.card.quoted', { n: node.level }) : node.mine ? $t('mail.card.mine') : $t('mail.card.received') }}
         </span>
         <span class="when num muted">{{ clock || (node.derived ? $t('mail.card.noTime') : '') }}</span>
+        <button
+          v-if="!node.derived" type="button" class="btn ghost sm parse" :disabled="parsing === node.key"
+          :title="$t('schedule.parse.tip')" @click.stop="emit('parse')"
+        >{{ parsing === node.key ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
       </header>
 
       <button v-if="node.ref" type="button" class="link same" @click="emit('goto', node.ref.key)">
@@ -129,6 +134,7 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
 .kind.me { background: var(--accent-soft); color: var(--accent); }
 .when { flex: none; font-size: 12px; min-width: 40px; text-align: right; }
+.parse { flex: none; }
 
 .subject { margin-top: 8px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }

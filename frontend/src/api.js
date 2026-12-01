@@ -78,6 +78,7 @@ export const api = {
   listSchedules: (start, end) => request('GET', '/schedules' + query({ start, end })),
   upcomingSchedules: (days) => request('GET', '/schedules/upcoming' + query({ days })),
   createSchedule: (offerId, data) => request('POST', `/offers/${offerId}/schedules`, data),
+  parseSchedules: (offerId, data) => request('POST', `/offers/${offerId}/schedules/parse`, data), // {created, existing}: reads a message and adds its 日程
   updateSchedule: (id, data) => request('PATCH', `/schedules/${id}`, data),
   deleteSchedule: (id) => request('DELETE', `/schedules/${id}`),
   listEntrySheets: () => request('GET', '/entry-sheets'),

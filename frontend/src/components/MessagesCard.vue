@@ -1,7 +1,8 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
+import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
 
@@ -48,6 +49,17 @@ async function markRead(m) {
   }
 }
 
+// 解析日程: the interview / 说明会 times in a message are added to the 日程 tab
+const parsing = ref(null) // id of the message being read
+
+async function parseSchedule(m) {
+  const offerId = props.offer.id
+  parsing.value = m.id
+  const patch = await parseSchedules(props.offer, { text: m.body, sentAt: m.sent_at })
+  parsing.value = null
+  if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
+}
+
 async function readAll() {
   const ids = props.offer.messages.filter((m) => m.unread).map((m) => m.id)
   try {
@@ -86,6 +98,10 @@ async function readAll() {
                 {{ $t('offerCards.messages.unread') }}
               </button>
               <span class="when num muted">{{ clock(m) }}</span>
+              <button
+                type="button" class="btn ghost sm parse" :disabled="parsing === m.id" :title="$t('schedule.parse.tip')"
+                @click.stop="parseSchedule(m)"
+              >{{ parsing === m.id ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
             </header>
             <div class="text">{{ m.body }}</div>
           </article>
@@ -139,6 +155,7 @@ async function readAll() {
 .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
 .when { flex: none; margin-left: auto; font-size: 12px; min-width: 40px; text-align: right; }
+.parse { flex: none; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {

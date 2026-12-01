@@ -10,7 +10,8 @@ import Stars from '../components/Stars.vue'
 import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import CompanyLogo from '../components/CompanyLogo.vue'
-import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scoreColor, swapStatus, workStyleLabel } from '../constants'
+import UnreadTags from '../components/UnreadTags.vue'
+import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SCHEDULE_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scheduleTime, scoreColor, swapStatus, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -233,6 +234,27 @@ function nextActionTitle(o) {
   return [o.next_action_type, o.next_action, o.next_action_at && formatDate(o.next_action_at), o.next_action_note].filter(Boolean).join(' · ')
 }
 
+// the schedule cell: soonest upcoming schedule from the calendar, as "今天 14:00" / "12/08 13:00" + its title
+function scheduleDay(sc) {
+  const n = daysUntil(sc.start_at)
+  if (n <= 0) return t('offers.scheduleToday') // started earlier and still running counts as today
+  if (n === 1) return t('offers.scheduleTomorrow')
+  return sc.start_at.slice(5, 10).replace('-', '/')
+}
+function scheduleWhen(sc) {
+  return `${scheduleDay(sc)} ${sc.all_day ? t('schedule.allDay') : sc.start_at.slice(11, 16)}`
+}
+function scheduleClass(sc) {
+  const n = daysUntil(sc.start_at)
+  return n <= 1 ? 'overdue' : n <= 3 ? 'soon' : ''
+}
+function scheduleHint(o) {
+  const sc = o.next_schedule
+  const lines = [`${SCHEDULE_MAP[sc.type]?.label ?? sc.type} · ${formatDate(sc.start_at)} ${scheduleTime(sc)}`, sc.title, sc.location]
+  if (o.upcoming_schedules > 1) lines.push(t('offers.scheduleMore', { n: o.upcoming_schedules - 1 }))
+  return lines.filter(Boolean).join('\n')
+}
+
 function deadlineClass(o) {
   const n = daysUntil(o.deadline)
   if (n == null || !ACTIVE_STATUSES.includes(o.status)) return ''
@@ -298,6 +320,7 @@ function deadlineClass(o) {
             <th class="r">{{ $t('offers.col.salary') }}</th>
             <th>{{ $t('offers.col.location') }}</th>
             <th>{{ $t('offers.col.received') }}</th>
+            <th>{{ $t('offers.col.schedule') }}</th>
             <th>{{ $t('offers.col.deadline') }}</th>
             <th>{{ $t('offers.col.rating') }}</th>
             <th class="r">{{ $t('offers.col.research') }}</th>
@@ -310,7 +333,12 @@ function deadlineClass(o) {
               <div class="co-line">
                 <CompanyLogo :offer="o" :size="36" />
                 <SourceIcon :source="o.source" icon-only />
-                <span class="company">{{ o.company }}</span>
+                <div class="co-text">
+                  <span class="company">{{ o.company }}</span>
+                  <div v-if="o.unread_messages || o.unread_mails" class="co-tags">
+                    <UnreadTags :id="o.id" :messages="o.unread_messages" :mails="o.unread_mails" />
+                  </div>
+                </div>
               </div>
             </td>
             <td @click.stop>
@@ -321,6 +349,15 @@ function deadlineClass(o) {
             <td class="r num">{{ formatSalary(o) }}</td>
             <td class="text-2">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</td>
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
+            <td class="sched">
+              <div v-if="o.next_schedule" class="sched-line" :title="scheduleHint(o)">
+                <span class="sched-dot" :style="{ background: SCHEDULE_MAP[o.next_schedule.type]?.color }" />
+                <span class="num sched-when" :class="scheduleClass(o.next_schedule)">{{ scheduleWhen(o.next_schedule) }}</span>
+                <span class="sched-title">{{ o.next_schedule.title }}</span>
+                <span v-if="o.upcoming_schedules > 1" class="sched-more">+{{ o.upcoming_schedules - 1 }}</span>
+              </div>
+              <span v-else class="text-2">—</span>
+            </td>
             <td class="num" :class="deadlineClass(o)">{{ formatDate(o.deadline) }}</td>
             <td @click.stop>
               <select
@@ -368,6 +405,14 @@ function deadlineClass(o) {
             <SourceIcon :source="o.source" />
             <span class="num text-2">{{ formatSalary(o) }}</span>
           </div>
+          <div v-if="o.unread_messages || o.unread_mails" class="kmeta ktags">
+            <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" />
+          </div>
+          <div v-if="o.next_schedule" class="kmeta ksched" :title="scheduleHint(o)">
+            <span class="sched-dot" :style="{ background: SCHEDULE_MAP[o.next_schedule.type]?.color }" />
+            <span class="num sched-when" :class="scheduleClass(o.next_schedule)">{{ scheduleWhen(o.next_schedule) }}</span>
+            <span class="sched-title">{{ o.next_schedule.title }}</span>
+          </div>
           <div v-if="o.deadline || o.rating" class="kmeta">
             <span class="num" :class="deadlineClass(o)">{{ o.deadline ? $t('offers.deadline', { date: formatDate(o.deadline) }) : '' }}</span>
             <Stars v-if="o.rating" :model-value="o.rating" />
@@ -405,8 +450,17 @@ function deadlineClass(o) {
 .r { text-align: right !important; }
 .co { max-width: 300px; }
 .co-line { display: flex; align-items: center; gap: 10px; }
+.co-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.co-tags, .ktags { display: flex; justify-content: flex-start; flex-wrap: wrap; gap: 4px; }
 .company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .progress { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.sched { max-width: 240px; }
+.sched-line, .ksched { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ksched { justify-content: flex-start; }
+.sched-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.sched-when { flex: none; font-weight: 600; }
+.sched-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--text-2, inherit); }
+.sched-more { flex: none; font-size: 11px; color: var(--muted); }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 

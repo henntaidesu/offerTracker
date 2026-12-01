@@ -35,6 +35,14 @@ export default {
     saving: '保存中…',
     autoSaved: '已自动保存',
     allDayHint: '不填开始时间即为全天',
+    parse: {
+      button: '解析日程',
+      tip: '读出这条里的面试 / 说明会等时间，自动加入日程',
+      busy: '解析中…',
+      added: '已加入 {n} 条日程：{list}',
+      existing: '这条里的日程已经在日程里了',
+      none: '这条里没有找到可加入日程的时间',
+    },
 
     heading: '日程',
     add: '＋ 添加日程',
@@ -111,6 +119,14 @@ export default {
     saving: 'Saving…',
     autoSaved: 'Saved automatically',
     allDayHint: 'Leave the start time empty for an all-day schedule',
+    parse: {
+      button: 'Parse schedule',
+      tip: 'Read the interview / info session times in this and add them to the schedule',
+      busy: 'Parsing…',
+      added: 'Added {n} to the schedule: {list}',
+      existing: 'The schedule in this is already on the list',
+      none: 'No date or time to schedule was found in this',
+    },
 
     heading: 'Schedule',
     add: '+ Add schedule',
@@ -187,6 +203,14 @@ export default {
     saving: '保存中…',
     autoSaved: '自動保存しました',
     allDayHint: '開始時刻を空欄にすると終日になります',
+    parse: {
+      button: '日程を解析',
+      tip: 'この内容から面接・説明会などの日時を読み取り、日程に追加します',
+      busy: '解析中…',
+      added: '{n} 件の日程を追加しました：{list}',
+      existing: 'この内容の日程はすでに登録されています',
+      none: '日程に追加できる日時が見つかりませんでした',
+    },
 
     heading: '日程',
     add: '＋ 日程を追加',

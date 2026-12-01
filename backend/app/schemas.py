@@ -265,6 +265,13 @@ class ScheduleIn(BaseModel):
         return self
 
 
+class ScheduleParseIn(BaseModel):
+    """A message or mail to read the appointments out of; sent_at (its send time) anchors dates written without a year."""
+    text: str = Field(min_length=1, max_length=50000)
+    subject: str = Field("", max_length=1000)
+    sent_at: datetime | None = None
+
+
 class SchedulePatch(BaseModel):
     """Partial update (e.g. only done); only fields that are sent get written."""
     type: ScheduleType | None = None

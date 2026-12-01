@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import { toast } from '../toast'
 import StatusBadge from '../components/StatusBadge.vue'
+import UnreadTags from '../components/UnreadTags.vue'
 import { EVENT_MAP, STATUSES, daysUntil, eventTitle, formatDate, formatDateTime } from '../constants'
 import { intlLocale } from '../i18n'
 import { useI18n } from 'vue-i18n'
@@ -71,6 +72,25 @@ function dueLabel(d) {
     <div v-if="!stats" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
+      <!-- companies that wrote to me since I last looked: shown only when there is something unread -->
+      <section v-if="stats.unread.companies" class="card unread">
+        <div class="card-head">
+          <h2>{{ $t('dashboard.unreadTitle') }}</h2>
+          <span class="muted">{{ $t('dashboard.unreadSummary', { companies: stats.unread.companies, messages: stats.unread.messages, mails: stats.unread.mails }) }}</span>
+        </div>
+        <div class="card-body">
+          <ul class="ulist">
+            <li v-for="o in stats.unread.items" :key="o.id">
+              <RouterLink :to="`/offers/${o.id}`" class="uco" :title="o.position">{{ o.company }}</RouterLink>
+              <UnreadTags :id="o.id" :messages="o.unread_messages" :mails="o.unread_mails" />
+            </li>
+          </ul>
+          <RouterLink v-if="stats.unread.companies > stats.unread.items.length" to="/offers?status=all" class="umore">
+            {{ $t('dashboard.unreadMore', { n: stats.unread.companies - stats.unread.items.length }) }}
+          </RouterLink>
+        </div>
+      </section>
+
       <section class="kpis">
         <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" class="card kpi" :class="{ hl: k.hl }">
           <span class="kpi-label">{{ k.label }}</span>
@@ -187,6 +207,15 @@ function dueLabel(d) {
 </template>
 
 <style scoped>
+.unread { margin-bottom: 14px; border-color: var(--accent); }
+.ulist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 14px; }
+.ulist li { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 5px; }
+.ulist li:hover { background: var(--surface-2); }
+.uco { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.uco:hover { color: var(--accent); }
+.umore { display: inline-block; margin: 8px 8px 0; font-size: 12px; color: var(--accent); }
+.umore:hover { text-decoration: underline; }
+
 .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 14px; }
 .kpi { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; transition: border-color .15s; }
 .kpi:hover { border-color: var(--border-strong); }

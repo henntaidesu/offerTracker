@@ -129,6 +129,17 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
 
 # ---------- offers ----------
 
+# a schedule that is not done and not over yet: an all-day one lasts its whole (last) day; takes now twice
+UPCOMING_SCHEDULE = (
+    "s.done = 0 AND CASE WHEN s.all_day THEN substr(COALESCE(s.end_at, s.start_at), 1, 10) >= substr(?, 1, 10)"
+    " ELSE COALESCE(s.end_at, s.start_at) >= ? END"
+)
+# what the company sent that is not opened yet: the messages a sync stored and the mails a fetch stored (the same two
+# counts as the unread badges of the 消息 / 邮件 tabs on the offer page)
+UNREAD_MESSAGES = "(SELECT COUNT(*) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1)"
+UNREAD_MAILS = "(SELECT COUNT(*) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1)"
+
+
 @app.get("/api/offers")
 def list_offers(
     status: str | None = None,
@@ -147,10 +158,18 @@ def list_offers(
         " (SELECT json_object('type', e.type, 'title', e.title, 'title_code', e.title_code,"
         "   'title_params', json(e.title_params), 'happened_at', e.happened_at)"
         "  FROM events e WHERE e.offer_id = o.id AND e.type NOT IN ('status', 'next') AND e.happened_at <= ?"
-        "  ORDER BY e.happened_at DESC, e.id DESC LIMIT 1) AS latest_event"
+        "  ORDER BY e.happened_at DESC, e.id DESC LIMIT 1) AS latest_event,"
+        # the soonest schedule not yet over (an ongoing one still counts) and how many such schedules there are
+        f" (SELECT json_object('id', s.id, 'type', s.type, 'title', s.title, 'start_at', s.start_at,"
+        "   'end_at', s.end_at, 'all_day', s.all_day, 'location', s.location)"
+        f"  FROM schedules s WHERE s.offer_id = o.id AND {UPCOMING_SCHEDULE}"
+        "  ORDER BY s.start_at, s.id LIMIT 1) AS next_schedule,"
+        f" (SELECT COUNT(*) FROM schedules s WHERE s.offer_id = o.id AND {UPCOMING_SCHEDULE}) AS upcoming_schedules,"
+        f" {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails"
         " FROM offers o WHERE 1=1"
     )
-    params: list = [now_iso()]
+    now = now_iso()
+    params: list = [now, now, now, now, now]
     if status:
         statuses = [s for s in status.split(",") if s]
         sql += f" AND o.status IN ({','.join('?' * len(statuses))})"
@@ -169,6 +188,7 @@ def list_offers(
     bench = benchmark(db)
     for r in rows:
         r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
+        r["next_schedule"] = json.loads(r["next_schedule"]) if r["next_schedule"] else None
         r["research_relative"] = relative_score(r["research_score"], bench)
     return rows
 
@@ -649,10 +669,31 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         "SELECT COUNT(*) FROM offers WHERE COALESCE(received_at, substr(created_at, 1, 10)) >= ?", (week_ago,)
     ).fetchone()[0]
 
+    # companies with something unread, the one written last first; the list shows a few, the totals count them all
+    unread_rows = [
+        dict(r)
+        for r in db.execute(
+            f"""SELECT * FROM (
+                    SELECT o.id, o.company, o.position, o.status,
+                           {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
+                           max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
+                               COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
+                    FROM offers o)
+                WHERE unread_messages + unread_mails > 0 ORDER BY latest_at DESC, id"""
+        )
+    ]
+    unread = {
+        "companies": len(unread_rows),
+        "messages": sum(r["unread_messages"] for r in unread_rows),
+        "mails": sum(r["unread_mails"] for r in unread_rows),
+        "items": unread_rows[:8],
+    }
+
     return {
         "total": sum(by_status.values()),
         "active": sum(by_status[s] for s in ACTIVE_STATUSES),
         "new_this_week": new_this_week,
+        "unread": unread,
         "by_status": by_status,
         "by_source": by_source,
         "monthly": monthly,

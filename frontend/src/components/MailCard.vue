@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { buildTimeline } from '../mailThread'
+import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
 
@@ -90,6 +91,17 @@ async function readAll() {
   }
 }
 
+// 解析日程: the interview / 说明会 times in a mail (its own text, not what it quotes) are added to the 日程 tab
+const parsing = ref('') // key of the mail being read
+
+async function parseSchedule(node) {
+  const offerId = props.offer.id
+  parsing.value = node.key
+  const patch = await parseSchedules(props.offer, { text: node.text || node.raw, subject: node.subject, sentAt: node.at })
+  parsing.value = ''
+  if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
+}
+
 // a quoted message that is shown elsewhere already points to that card
 const flash = ref('')
 async function goto(key) {
@@ -125,7 +137,10 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
             <span class="date">{{ label(d.date) }}</span>
             <span class="ago muted">{{ dayAgo(d.date) }}</span>
           </li>
-          <MailMessage v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" />
+          <MailMessage
+            v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" :parsing="parsing"
+            @unassign="unassign(n)" @goto="goto" @read="markRead(n.mailId)" @parse="parseSchedule(n)"
+          />
         </template>
       </ol>
     </template>
