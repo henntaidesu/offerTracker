@@ -6,23 +6,34 @@ so it is still there after a restart. The user confirms each to-do (已确认) o
 Besides what was written the model is told what the user already did (replies queued or sent, 日程 and エントリーシート that
 are on file), so it lists only what is still open.
 
-Saved result: {summary, actions: [{id, title, detail, kind, priority, due, source, ref_id, url, confirmed_at}], waiting,
-message_count, mail_count, latest_message_id, latest_mail_id}. source is "message" or "mail", ref_id the id in that table (what the
-to-do comes from). Older analyses lack some keys (message_id instead of source / ref_id, no ids, no mail_count / latest_mail_id,
-one confirmed_at for the whole analysis in its row): see analysis_dict.
+What was read is remembered (analyzed), and a message or mail is handed to the model only once: the next analysis is incremental,
+it gets the saved one (summary, to-dos with their ids, what is awaited) and only the new messages and mails, and answers with the
+new to-dos, the old ones the news made obsolete (resolved) and the updated waiting list. "Analyze from scratch" (full) reads it all
+again. analyze_all does the incremental analysis for every company that has something new.
+
+Saved result: {summary, actions: [{id, title, detail, kind, priority, due, source, ref_id, url, confirmed_at}], schedules: [{id,
+type, title, start_at, end_at, all_day, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
+analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
+ignores it; one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
+Older analyses lack some keys (message_id instead of source / ref_id, no ids, latest_message_id / latest_mail_id instead of analyzed,
+one confirmed_at for the whole analysis in its row): see get_analysis.
 """
 import json
 import secrets
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .database import get_db, now_iso
+from .database import connect, get_db, now_iso
 from .i18n import get_lang
 from .research import ResearchError, _chat, model_name
-from .schedules import NOTE_LANG, WEEKDAYS, answer_url, mask_urls, read_when, unmask
-from .schemas import STATUS_LABELS
+from .schedules import (NOTE_LANG, SCHEDULE_FIELDS, WEEKDAYS, answer_url, clip, insert_schedule, is_past, local_iso, mask_urls, normalize,
+                        read_when, same_schedule, schedule_from_answer, unmask)
+from .schemas import STATUS_LABELS, ScheduleIn
 from .sync.base import get_login
 
 router = APIRouter(prefix="/api")
@@ -36,10 +47,27 @@ MAX_WAITING = 5
 PRIORITIES = ("high", "medium", "low")
 KINDS = ("reply", "submit", "test", "attend", "prepare", "other")
 OUTBOX_STATE = {"pending": "待发送（预定 {send_at}）", "sending": "发送中", "sent": "已发送（{sent_at}）"}
+SOURCES = ("message", "mail")
+ITEM_IDS = {  # the ids of what an analysis can read, per source (? = offer id)
+    "message": "SELECT id FROM messages WHERE offer_id = ?",
+    "mail": "SELECT id FROM emails WHERE offer_id = ? AND excluded = 0",
+}
+MAX_KEPT = 2 * MAX_ACTIONS  # to-dos of an incremental analysis: the earlier ones that still stand plus the new ones
+MAX_SCHEDULES = 15  # 日程 the model may list in one run
+MAX_SCHEDULES_KEPT = 2 * MAX_SCHEDULES
+SCHEDULE_KEYS = ("type", "title", "start_at", "end_at", "all_day", "location", "url", "note")
+
+INCREMENTAL_RULES = """- 这是增量分析：「之前的分析」是读完更早的往来后得出的结论，「新往来」只含这之后新增的消息和邮件，更早的往来不再提供。
+- actions 和 schedules 只列由新往来产生的新条目；之前的待办和日程（带编号）不要重复列，即使还没做。
+- resolved：之前的待办或日程里，已被新往来、「求职者已有的日程」或「已安排 / 已发送的回复」做完、取消、改期、失效或取代的，写出它的编号和一句理由；仍然有效的不要写。
+- waiting：写更新后的完整「等对方」列表（之前在等的事如已有结果就去掉，新出现的加上）。
+- summary：写更新后的整体概况（结合之前的分析和新往来）。
+"""
+RESOLVED_EXAMPLE = ', "resolved": [{"id": "ab12cd34", "reason": "对方已取消面谈"}]'
 
 ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司「{company}」的往来（旧→新）：招聘平台上的站内消息（标题写「消息#编号」）和求职者邮箱里的邮件（标题写「邮件#编号」），请分析求职者现在还需要做什么。
 规则：
-- 只依据消息和邮件原文以及给出的资料，不要编造里面没有的要求、日期或链接。
+{incremental}- 只依据消息和邮件原文以及给出的资料，不要编造里面没有的要求、日期或链接。
 - 同一件事常会在消息和邮件里各说一次（如平台通知 + 邮件副本），只列一项，来源取最新、最完整的那条。
 - actions 只列求职者本人还没做、需要去做的事：回复 / 选择面谈日程 / 报名，提交材料 / ES，动画视聴、适性检查 / Web テスト 的受検，出席面试 / 说明会 / 面谈，マイページ登录 / 注册，面谈前要准备的东西等。每件事单独一项，即使截止日相同。
 - 已经处理过的不要列：求职者在它之后发过回复（标了「求职者（我）」的消息 / 邮件），或「已安排 / 已发送的回复」里已有，就算做完了。「求职者已有的日程」里已登记的面试等不必再提醒登记，但到时要出席、要准备的仍要列。已取消的、已失效的不列。
@@ -53,10 +81,13 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - source、ref_id：这件事来自哪一条，source 填 "message" 或 "mail"，ref_id 填它标题里 # 后面的数字；说不准两个都填 null。
 - url：这件事要打开的链接，只写正文里 〈URL1 域名〉 这样的标记的编号（如 "URL2"），不要自己拼链接；没有对应链接就空字符串。
 - title 简短（20 字内），说明要做什么；detail 一两句话：具体做什么、截止 / 时间、要带或要交的东西，必要时引用原文的关键句，不要写链接。
+- schedules：求职者要出席或赶上的日历条目 —— 面试 / 面谈 / 说明会 / 笔试 / 实习的时间，以及各种截止（ES 或材料提交、回复 / 报名 / 选日程、动画视聴、适性检查受検期限、マイページ登録）。和 actions 可以同时出现（actions 写要做的事，schedules 写日历上的时间点）。只取文中写明、或能确切换算出来的日期，不要猜；让求职者从多个候选日期里选、还没选定的候选日期不要列（正文里带「✓」的是求职者已选的）；已取消的、时间已经过去的、「求职者已有的日程」里已有的都不要列。最多 {sched_limit} 项。每一项的字段：
+{fields}
+- schedules 的每一项还要写 source、ref_id（规则同 actions），quote 摘自同一条消息 / 邮件的正文。
 - summary：一两句话，说明现在进行到哪一步、眼下最要紧的是什么。
 - summary、title、detail、waiting 的语言：{note_lang}。
 - actions 按紧急程度排序，最多 {limit} 项。没有需要求职者做的事时 actions 为空数组，summary 里说明现在只需等待。
-只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": ""}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "waiting": ["等待一次面談的结果通知"]}}"""
+只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": ""}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "waiting": ["等待一次面談的结果通知"]{resolved}}}"""
 
 
 def message_text(r: sqlite3.Row) -> str:
@@ -75,11 +106,16 @@ def mail_text(r: sqlite3.Row, mine: str) -> str:
     return f"【邮件#{r['id']} · {when} · {who}{subject}】\n{(r['body'] or '').strip()[:ITEM_CHARS]}"
 
 
-def pick_items(db: sqlite3.Connection, offer_id: int, mine: str) -> list[tuple[str, sqlite3.Row, str]]:
-    """The messages and mails the model reads, as (source, row, text), oldest first: all of them while they fit, else the newest."""
+def offer_items(db: sqlite3.Connection, offer_id: int, mine: str) -> list[tuple[str, sqlite3.Row, str]]:
+    """The messages and mails of a company as (source, row, text), newest first: the one timeline both tabs share."""
     items = [("message", r, message_text(r)) for r in db.execute("SELECT * FROM messages WHERE offer_id = ?", (offer_id,))]
     items += [("mail", r, mail_text(r, mine)) for r in db.execute("SELECT * FROM emails WHERE offer_id = ? AND excluded = 0", (offer_id,))]
-    items.sort(key=lambda it: (it[1]["sent_at"] or "", it[1]["id"]), reverse=True)  # newest first
+    items.sort(key=lambda it: (it[1]["sent_at"] or "", it[1]["id"]), reverse=True)
+    return items
+
+
+def pick_items(items: list[tuple[str, sqlite3.Row, str]]) -> list[tuple[str, sqlite3.Row, str]]:
+    """What the model reads out of items (newest first), oldest first: all of it while it fits, else the newest."""
     picked, used = [], 0
     for it in items:
         used += min(len(it[1]["body"] or ""), ITEM_CHARS)
@@ -87,6 +123,38 @@ def pick_items(db: sqlite3.Connection, offer_id: int, mine: str) -> list[tuple[s
             break
         picked.append(it)
     return picked[::-1]
+
+
+def new_ids(db: sqlite3.Connection, offer_id: int, analysis: dict | None) -> dict[str, list[int]]:
+    """The ids of the messages and mails of a company that the saved analysis has not read."""
+    seen = {s: set(analysis["analyzed"][s]) if analysis else set() for s in SOURCES}
+    return {s: [r[0] for r in db.execute(ITEM_IDS[s], (offer_id,)) if r[0] not in seen[s]] for s in SOURCES}
+
+
+def pending_offers(db: sqlite3.Connection) -> list[tuple[int, str, dict[str, list[int]]]]:
+    """The companies with something the analysis has not read yet, as (offer id, company, new_ids)."""
+    out = []
+    for o in db.execute("SELECT id, company FROM offers ORDER BY id").fetchall():
+        new = new_ids(db, o["id"], get_analysis(db, o["id"]))
+        if new["message"] or new["mail"]:
+            out.append((o["id"], o["company"], new))
+    return out
+
+
+def previous_text(previous: dict) -> str:
+    """The saved analysis as the model reads it in an incremental run: its summary, to-dos (with ids) and awaited things."""
+    lines = ["之前的分析：", f"概况：{previous['summary']}"]
+    if previous["actions"]:
+        lines.append("待办（[编号] 标题（截止）：说明）：")
+        lines += [f"- [{a['id']}] {a['title']}" + (f"（截止 {a['due']}）" if a["due"] else "") + (f"：{a['detail']}" if a["detail"] else "")
+                  for a in previous["actions"]]
+    if previous["schedules"]:
+        lines.append("日程（[编号] 时间 类型 标题）：")
+        lines += [f"- [{c['id']}] {c['start_at'][:10] if c['all_day'] else c['start_at'][:16].replace('T', ' ')} {c['type']} {c['title']}"
+                  for c in previous["schedules"]]
+    if previous["waiting"]:
+        lines.append("等对方：" + "；".join(previous["waiting"]))
+    return "\n".join(lines)
 
 
 def date_table(first: date, today: date) -> str:
@@ -131,6 +199,17 @@ def is_overdue(due: str | None, now: datetime) -> bool:
     return due < now.date().isoformat() if len(due) <= 10 else due < now.isoformat(timespec="minutes")
 
 
+def source_ref(item: dict, ids: dict[str, set[int]]) -> tuple[str | None, int | None]:
+    """The message or mail an item of the answer says it comes from; (None, None) when it names none that was read (a number
+    the model made up points at nothing)."""
+    source = item.get("source") if item.get("source") in ids else None
+    try:
+        ref_id = int(item.get("ref_id"))
+    except (TypeError, ValueError):
+        ref_id = None
+    return (source, ref_id) if ref_id in ids.get(source, ()) else (None, None)
+
+
 def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict | None:
     """One to-do of the model's answer, cleaned up; None when it is not one (no title). ids = the ids that were read, by source."""
     if not isinstance(item, dict):
@@ -140,13 +219,7 @@ def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict 
         return None
     due = read_when(item.get("due")) if item.get("due") else None
     date_only = due is not None and len(str(item["due"]).strip()) <= 10
-    source = item.get("source") if item.get("source") in ids else None
-    try:
-        ref_id = int(item.get("ref_id"))
-    except (TypeError, ValueError):
-        ref_id = None
-    if ref_id not in ids.get(source, ()):  # a number the model made up points at nothing
-        source = ref_id = None
+    source, ref_id = source_ref(item, ids)
     return {
         "id": secrets.token_hex(4),
         "title": title,
@@ -161,38 +234,91 @@ def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict 
     }
 
 
-def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str) -> dict:
+def candidate_from_answer(item, urls: list[str], ids: dict[str, set[int]], now: datetime) -> dict | None:
+    """One 日程 of the model's answer as a candidate the user decides on (state: None, "added" or "ignored"; schedule_id once
+    added); None when it cannot be one or is over already."""
+    s = schedule_from_answer(item, urls)
+    if s is None:
+        return None
+    data = normalize({**s.model_dump(include=set(SCHEDULE_KEYS)), "start_at": local_iso(s.start_at), "end_at": local_iso(s.end_at)})
+    if is_past(data, now):
+        return None
+    source, ref_id = source_ref(item, ids)
+    return {"id": secrets.token_hex(4), **data, "source": source, "ref_id": ref_id, "quote": clip(item, "quote", 600, urls),
+            "state": None, "schedule_id": None}
+
+
+def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: bool = False) -> dict | None:
+    """The analysis to save for a company, or None when it has nothing the saved analysis has not read (one DeepSeek call otherwise).
+
+    Incremental unless full (or nothing was analyzed yet): the model gets the saved analysis and the new messages and mails only,
+    and its answer is merged into the saved to-dos. full reads everything again; a to-do the user had confirmed and that is listed
+    again stays confirmed."""
+    old = get_analysis(db, offer["id"])
+    previous = None if full else old
     mine = (get_login(db, "gmail").get("email") or "").strip().lower()
-    picked = pick_items(db, offer["id"], mine)
-    if not picked:
+    items = offer_items(db, offer["id"], mine)
+    if not items:
         raise HTTPException(400, detail={"code": "analyze.no_items"})
+    seen = {s: set(previous["analyzed"][s]) if previous else set() for s in SOURCES}
+    fresh = [it for it in items if it[1]["id"] not in seen[it[0]]]
+    if not fresh:
+        return None
+    picked = pick_items(fresh)
     now = datetime.now()
     first = min((date.fromisoformat(r["sent_at"][:10]) for _, r, _ in picked if r["sent_at"]), default=now.date())
     system = ANALYZE_PROMPT.format(company=offer["company"], today=now.date().isoformat(), weekday=WEEKDAYS[now.weekday()],
-                                   calendar=date_table(first, now.date()), note_lang=NOTE_LANG[lang], limit=MAX_ACTIONS)
+                                   calendar=date_table(first, now.date()), note_lang=NOTE_LANG[lang], limit=MAX_ACTIONS,
+                                   incremental=INCREMENTAL_RULES if previous else "", resolved=RESOLVED_EXAMPLE if previous else "",
+                                   sched_limit=MAX_SCHEDULES, fields=SCHEDULE_FIELDS.format(note_lang=NOTE_LANG[lang]))
     thread, urls = mask_urls("\n\n".join(text for _, _, text in picked))
-    user = "\n\n".join(["\n".join(offer_facts(db, offer)), "往来（旧→新）：\n\n" + thread])
+    user = "\n\n".join(filter(None, [
+        "\n".join(offer_facts(db, offer)), previous_text(previous) if previous else "",
+        ("新往来（旧→新）：" if previous else "往来（旧→新）：") + "\n\n" + thread]))
     try:
         out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.2)
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
-    ids = {src: {r["id"] for s, r, _ in picked if s == src} for src in ("message", "mail")}
-    items = out.get("actions")
-    found = [a for a in (action_from_answer(i, urls, ids) for i in items) if a] if isinstance(items, list) else []
-    # what is overdue first, then by the model's priority, then by date (whether one is overdue is not saved: it changes with time)
-    found.sort(key=lambda a: (not is_overdue(a["due"], now), PRIORITIES.index(a["priority"]), a["due"] or "9999"))
+    ids = {src: {r["id"] for s, r, _ in picked if s == src} for src in SOURCES}
+    answered = out.get("actions")
+    found = [a for a in (action_from_answer(i, urls, ids) for i in answered) if a] if isinstance(answered, list) else []
     waiting = out.get("waiting")
-    waiting = [w for w in (unmask(str(w), urls).strip()[:300] for w in waiting) if w][:MAX_WAITING] if isinstance(waiting, list) else []
-    summary = unmask(str(out.get("summary") or ""), urls).strip()[:800]
-    if not (summary or found or waiting):
+    waiting = ([w for w in (unmask(str(w), urls).strip()[:300] for w in waiting) if w][:MAX_WAITING] if isinstance(waiting, list)
+               else previous["waiting"] if previous else [])
+    summary = unmask(str(out.get("summary") or ""), urls).strip()[:800] or (previous["summary"] if previous else "")
+    answered = out.get("schedules")
+    candidates = []
+    for c in (candidate_from_answer(i, urls, ids, now) for i in answered[:MAX_SCHEDULES]) if isinstance(answered, list) else ():
+        if c and not any(same_schedule(k, c) for k in candidates):
+            candidates.append(c)
+    resolved = out.get("resolved")
+    resolved = {str(r.get("id") if isinstance(r, dict) else r) for r in resolved} if isinstance(resolved, list) else set()
+    if not (summary or found or waiting or resolved or candidates):
         raise HTTPException(502, detail={"code": "analyze.empty"})
-    return {"summary": summary, "actions": found[:MAX_ACTIONS], "waiting": waiting,
-            "message_count": len(ids["message"]), "mail_count": len(ids["mail"]),
-            "latest_message_id": max(ids["message"], default=0), "latest_mail_id": max(ids["mail"], default=0)}
+    if previous:
+        kept = [a for a in previous["actions"] if a["id"] not in resolved]
+        # a 日程 the user put on the calendar stays listed as such; one that is over is dropped by get_analysis
+        kept_schedules = [stored_schedule(c) for c in previous["schedules"] if c["state"] == "added" or c["id"] not in resolved]
+        candidates = [c for c in candidates if not any(same_schedule(k, c) for k in kept_schedules)]
+        analyzed = {s: sorted(seen[s] | ids[s]) for s in SOURCES}
+    else:
+        kept, kept_schedules = [], []
+        carry_confirmed(old, found)
+        for c in candidates:  # read again: what the user decided on a 日程 listed again stays decided
+            before = next((o for o in (old["schedules"] if old else []) if o["state"] and same_schedule(o, c)), None)
+            if before:
+                c["state"], c["schedule_id"] = before["state"], before["schedule_id"]
+        analyzed = {s: sorted(r["id"] for src, r, _ in items if src == s) for s in SOURCES}  # what is older than the budget is not read, nor new
+    schedules = sorted(kept_schedules + candidates, key=lambda c: c["start_at"])[:MAX_SCHEDULES_KEPT]
+    actions = kept + found
+    # what is overdue first, then by the model's priority, then by date (whether one is overdue is not saved: it changes with time)
+    actions.sort(key=lambda a: (not is_overdue(a["due"], now), PRIORITIES.index(a["priority"]), a["due"] or "9999"))
+    return {"summary": summary, "actions": actions[:MAX_KEPT if previous else MAX_ACTIONS], "schedules": schedules, "waiting": waiting,
+            "analyzed": analyzed}
 
 
 def analysis_dict(row: sqlite3.Row) -> dict:
-    out = {"mail_count": 0, "latest_mail_id": 0, **json.loads(row["result"]), "created_at": row["created_at"]}
+    out = {**json.loads(row["result"]), "created_at": row["created_at"]}
     for i, a in enumerate(out["actions"]):
         a.setdefault("id", f"a{i}")  # saved before to-dos had ids
         a.setdefault("confirmed_at", row["confirmed_at"])  # saved when the analysis was confirmed as a whole
@@ -216,7 +342,29 @@ def carry_confirmed(old: dict | None, actions: list[dict]) -> None:
 
 def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
     row = db.execute("SELECT * FROM message_analyses WHERE offer_id = ?", (offer_id,)).fetchone()
-    return analysis_dict(row) if row else None
+    if row is None:
+        return None
+    out = analysis_dict(row)
+    latest = {"message": out.pop("latest_message_id", 0), "mail": out.pop("latest_mail_id", 0)}
+    out.pop("message_count", None)
+    out.pop("mail_count", None)
+    if "analyzed" not in out:  # saved before what was read was kept: it is what the ids up to the newest then were
+        out["analyzed"] = {s: [r[0] for r in db.execute(f"{ITEM_IDS[s]} AND id <= ?", (offer_id, latest[s]))] for s in SOURCES}
+    # a 日程 that is over is not shown; duplicate = the calendar has it already (worked out now: the user may have added it by hand)
+    have = [dict(r) for r in db.execute("SELECT start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
+    now = datetime.now()
+    out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have)}
+                        for c in out.get("schedules", []) if not is_past(c, now)]
+    return out
+
+
+def stored_schedule(c: dict) -> dict:
+    return {k: v for k, v in c.items() if k != "duplicate"}
+
+
+def stored(analysis: dict) -> dict:
+    """An analysis as it is saved: without what get_analysis works out when it reads (created_at, the duplicate flags)."""
+    return {**{k: v for k, v in analysis.items() if k != "created_at"}, "schedules": [stored_schedule(c) for c in analysis["schedules"]]}
 
 
 def check_offer(db: sqlite3.Connection, offer_id: int) -> sqlite3.Row:
@@ -234,16 +382,46 @@ def read_analysis(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     return get_analysis(db, offer_id)
 
 
-@router.post("/offers/{offer_id}/analyze")
-def analyze(offer_id: int, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
-    """AI reads this company's messages and mails (one DeepSeek call), the result replaces the saved analysis of the company
-    (not confirmed yet) and is returned like GET .../analysis. Nothing is sent anywhere."""
-    content = analyze_offer(db, check_offer(db, offer_id), lang)
-    carry_confirmed(get_analysis(db, offer_id), content["actions"])
+_busy: set[int] = set()  # companies being analyzed right now (by a request or by analyze_all)
+_busy_lock = threading.Lock()
+
+
+@contextmanager
+def claimed(offer_id: int):
+    """One analysis of a company at a time: a second one would read the same new mails again."""
+    with _busy_lock:
+        if offer_id in _busy:
+            raise HTTPException(409, detail={"code": "analyze.running"})
+        _busy.add(offer_id)
+    try:
+        yield
+    finally:
+        with _busy_lock:
+            _busy.discard(offer_id)
+
+
+def save_analysis(db: sqlite3.Connection, offer_id: int, content: dict) -> None:
     db.execute("INSERT OR REPLACE INTO message_analyses (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
                (offer_id, json.dumps(content, ensure_ascii=False), now_iso()))
     db.commit()
+
+
+@router.post("/offers/{offer_id}/analyze")
+def analyze(offer_id: int, full: bool = False, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """AI reads what is new in this company's messages and mails (one DeepSeek call; none when nothing is new), updates the saved
+    analysis of the company and returns it like GET .../analysis. full=true reads everything again and replaces it. Nothing is sent anywhere."""
+    offer = check_offer(db, offer_id)
+    with claimed(offer_id):
+        content = analyze_offer(db, offer, lang, full)
+        if content is not None:
+            save_analysis(db, offer_id, content)
     return get_analysis(db, offer_id)
+
+
+def write_analysis(db: sqlite3.Connection, offer_id: int, analysis: dict) -> None:
+    """Writes an analysis back as read (what an older one lacked is kept from now on); the row's own confirmed_at is retired."""
+    db.execute("UPDATE message_analyses SET result = ?, confirmed_at = NULL WHERE offer_id = ?", (json.dumps(stored(analysis), ensure_ascii=False), offer_id))
+    db.commit()
 
 
 def set_confirmed(db: sqlite3.Connection, offer_id: int, action_id: str, at: str | None) -> dict:
@@ -256,9 +434,7 @@ def set_confirmed(db: sqlite3.Connection, offer_id: int, action_id: str, at: str
     if action is None:
         raise HTTPException(404, detail={"code": "analyze.action_not_found"})
     action["confirmed_at"] = at
-    saved = {k: v for k, v in analysis.items() if k != "created_at"}
-    db.execute("UPDATE message_analyses SET result = ?, confirmed_at = NULL WHERE offer_id = ?", (json.dumps(saved, ensure_ascii=False), offer_id))
-    db.commit()
+    write_analysis(db, offer_id, analysis)
     return analysis
 
 
@@ -272,3 +448,145 @@ def confirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depen
 def unconfirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Takes the 已确认 of a to-do back (its card opens again). Returns the analysis."""
     return set_confirmed(db, offer_id, action_id, None)
+
+
+def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op: str) -> dict:
+    """What the user does with a 日程 the analysis found: add it to the 日程 tab, ignore it, or take the ignoring back.
+    Returns the analysis."""
+    analysis = get_analysis(db, offer_id)
+    if analysis is None:
+        raise HTTPException(404, detail={"code": "analyze.not_found"})
+    c = next((c for c in analysis["schedules"] if c["id"] == schedule_id), None)
+    if c is None:
+        raise HTTPException(404, detail={"code": "analyze.schedule_not_found"})
+    if op == "add" and c["state"] != "added":
+        c["schedule_id"] = insert_schedule(db, offer_id, ScheduleIn(**{k: c[k] for k in SCHEDULE_KEYS}))
+        c["state"] = "added"
+    elif op == "ignore" and c["state"] is None:
+        c["state"] = "ignored"
+    elif op == "restore" and c["state"] == "ignored":
+        c["state"] = None
+    write_analysis(db, offer_id, analysis)  # commits, the new 日程 with it
+    return get_analysis(db, offer_id)
+
+
+@router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/add")
+def add_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """Puts a 日程 the analysis found on the 日程 tab (state "added", schedule_id = the new 日程). Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "add")
+
+
+@router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/ignore")
+def ignore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """The user does not want this 日程 (state "ignored"). Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "ignore")
+
+
+@router.delete("/offers/{offer_id}/analysis/schedules/{schedule_id}/ignore")
+def restore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """Takes the ignoring of a 日程 back. Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "restore")
+
+
+# ---------- the analysis of every company ----------
+
+class AnalyzeAll:
+    """Background run: the incremental analysis of every company that has messages or mails not read yet, a few at a time.
+    Stopping lets the ones under way finish and drops the rest; what was read stays read."""
+
+    WORKERS = 3
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._state = self._idle()
+
+    @staticmethod
+    def _idle() -> dict:
+        return {"state": "idle", "total": 0, "done": 0, "updated": 0, "failed": [], "running": [], "done_ids": [],
+                "started_at": None, "finished_at": None}
+
+    def snapshot(self, db: sqlite3.Connection) -> dict:
+        """The run's state plus what is still unread right now (pending: companies, messages, mails)."""
+        with self._lock:
+            state = {k: list(v) if isinstance(v, list) else v for k, v in self._state.items()}
+        pending = pending_offers(db)
+        return {**state, "pending": {"offers": len(pending), "messages": sum(len(n["message"]) for _, _, n in pending),
+                                     "mails": sum(len(n["mail"]) for _, _, n in pending)}}
+
+    def start(self, db: sqlite3.Connection, lang: str) -> bool:
+        with self._lock:
+            if self._state["state"] == "running":
+                return False
+            targets = [(offer_id, company) for offer_id, company, _ in pending_offers(db)]
+            self._cancel.clear()
+            self._state = {**self._idle(), "state": "running" if targets else "done", "total": len(targets),
+                           "started_at": now_iso(), "finished_at": None if targets else now_iso()}
+        if targets:
+            threading.Thread(target=self._run, args=(targets, lang), daemon=True).start()
+        return True
+
+    def cancel(self) -> None:
+        self._cancel.set()  # companies not started yet are dropped
+
+    def _run(self, targets: list[tuple[int, str]], lang: str) -> None:
+        with ThreadPoolExecutor(self.WORKERS) as pool:
+            list(pool.map(lambda t: self._one(t[0], t[1], lang), targets))
+        with self._lock:
+            stopped = self._cancel.is_set() and self._state["done"] < self._state["total"]
+            self._state.update(state="cancelled" if stopped else "done", running=[], finished_at=now_iso())
+
+    def _one(self, offer_id: int, company: str, lang: str) -> None:
+        if self._cancel.is_set():
+            return
+        with self._lock:
+            self._state["running"].append({"id": offer_id, "company": company})
+        failure, updated = None, False
+        db = connect()
+        try:
+            offer = check_offer(db, offer_id)
+            with claimed(offer_id):
+                content = analyze_offer(db, offer, lang)
+                if content is not None:
+                    save_analysis(db, offer_id, content)
+                    updated = True
+        except HTTPException as e:
+            failure = {"code": e.detail["code"], "params": e.detail.get("params", {})}
+        except Exception as e:  # noqa: BLE001  one company failing must not stop the others
+            failure = {"code": "analyze.failed", "params": {"error": str(e)}}
+        finally:
+            db.close()
+        with self._lock:
+            s = self._state
+            s["running"] = [r for r in s["running"] if r["id"] != offer_id]
+            s["done"] += 1
+            if failure:
+                s["failed"].append({"offer_id": offer_id, "company": company, **failure})
+            elif updated:
+                s["updated"] += 1
+                s["done_ids"].append(offer_id)
+
+
+analyze_all = AnalyzeAll()
+
+
+@router.get("/analyze/all")
+def analyze_all_status(db: sqlite3.Connection = Depends(get_db)):
+    """{state: idle | running | done | cancelled, total, done, updated, failed: [{offer_id, company, code, params}],
+    running: [{id, company}], done_ids, pending: {offers, messages, mails}, started_at, finished_at} of the last run of the
+    analysis of every company; pending is what is unread now (what a run would read)."""
+    return analyze_all.snapshot(db)
+
+
+@router.post("/analyze/all", status_code=202)
+def analyze_all_start(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """Reads what is new in every company's messages and mails, a company after the other (see AnalyzeAll)."""
+    if not analyze_all.start(db, lang):
+        raise HTTPException(409, detail={"code": "analyze.all_running"})
+    return analyze_all.snapshot(db)
+
+
+@router.delete("/analyze/all")
+def analyze_all_cancel(db: sqlite3.Connection = Depends(get_db)):
+    analyze_all.cancel()
+    return analyze_all.snapshot(db)

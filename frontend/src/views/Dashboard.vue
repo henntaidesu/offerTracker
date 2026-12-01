@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import { toast } from '../toast'
+import AnalyzeAllCard from '../components/AnalyzeAllCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import UnreadTags from '../components/UnreadTags.vue'
 import { EVENT_MAP, STATUSES, daysUntil, eventTitle, formatDate, formatDateTime } from '../constants'
@@ -90,6 +91,8 @@ function dueLabel(d) {
           </RouterLink>
         </div>
       </section>
+
+      <AnalyzeAllCard />
 
       <section class="kpis">
         <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" class="card kpi" :class="{ hl: k.hl }">

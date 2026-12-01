@@ -3,18 +3,23 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import ReplyButton from './ReplyButton.vue'
-import { analyses, analyzeOffer, analyzing, confirmAction, loadAnalysis, myAddresses } from '../analysis'
-import { formatDateTime, localNow } from '../constants'
+import { api } from '../api'
+import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { confirmDialog } from '../confirm'
+import { SCHEDULE_MAP, formatDate, formatDateTime, localNow, scheduleTime } from '../constants'
+import { toast } from '../toast'
 
 // The AI 分析 of a company, shown in both the 消息 tab and the 邮件 tab (it is one analysis): AI reads the messages and the
 // mails together and lists what is still to do, most urgent first, and what only waits for the company. An item points back to the
 // message or mail it comes from (the other tab is opened for one that is not here) and, when it is a reply, carries the AI 回复 button.
-// The analysis is saved; each to-do is confirmed (已确认) on its own, which folds its card (it can be opened again or taken back)
+// The analysis is saved and grows: a run hands the AI only the messages and mails it has not read yet (从头分析 hands it all again).
+// Each to-do is confirmed (已确认) on its own, which folds its card (it can be opened again or taken back). The 日程 the AI found
+// (interviews, 说明会, deadlines ... that are still ahead) are cards of their own: 加入日程 puts one into the company's 日程, 忽略 sets it aside
 const props = defineProps({
   offer: { type: Object, required: true },
   tab: { type: String, required: true }, // the tab it is shown in: 'messages' | 'mail'
 })
-const emit = defineEmits(['goto'])
+const emit = defineEmits(['goto', 'update:offer'])
 const { t } = useI18n()
 const router = useRouter()
 
@@ -24,19 +29,26 @@ const mails = computed(() => props.offer.emails ?? [])
 const mine = ref([]) // my own mail address: a mail from it is my reply
 
 const result = computed(() => analyses[props.offer.id])
-const busy = computed(() => !!analyzing[props.offer.id])
-const pending = computed(() => result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0)
+const own = computed(() => !!analyzing[props.offer.id]) // a run of this page is going
+// the global 分析 is working on this company
+const byAll = computed(() => globalJob.value?.state === 'running' && globalJob.value.running.some((o) => o.id === props.offer.id))
+const busy = computed(() => own.value || byAll.value)
+const schedules = computed(() => result.value?.schedules ?? [])
+// to confirm: the to-dos not confirmed yet and the 日程 not decided on (one that is in the 日程 already needs nothing)
+const pending = computed(() => (result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0) + schedules.value.filter((s) => !s.state && !s.duplicate).length)
 const open = reactive({}) // confirmed cards that were opened again to read (action id -> true)
 const confirming = reactive({}) // action ids whose confirmation is being saved
-// messages and mails that came after the analysis was made (a sync or a fetch brings them in)
+const deciding = reactive({}) // ids of the 日程 whose adding / ignoring is being saved
+// messages and mails the AI has not read yet (an analysis lists the ids it has read; a sync or a fetch brings in new ones)
 const newer = computed(() => {
-  if (!result.value) return 0
-  return messages.value.filter((m) => m.id > result.value.latest_message_id).length + mails.value.filter((m) => m.id > result.value.latest_mail_id).length
+  const read = result.value?.analyzed
+  const seen = { message: new Set(read?.message), mail: new Set(read?.mail) }
+  return messages.value.filter((m) => !seen.message.has(m.id)).length + mails.value.filter((m) => !seen.mail.has(m.id)).length
 })
 const basis = computed(() =>
   [
-    result.value.message_count && t('analyze.nMessages', { n: result.value.message_count }),
-    result.value.mail_count && t('analyze.nMails', { n: result.value.mail_count }),
+    result.value.analyzed?.message?.length && t('analyze.nMessages', { n: result.value.analyzed.message.length }),
+    result.value.analyzed?.mail?.length && t('analyze.nMails', { n: result.value.analyzed.mail.length }),
   ].filter(Boolean).join(' + '),
 )
 
@@ -62,7 +74,33 @@ async function setConfirmed(a, undo) {
   delete confirming[a.id]
 }
 
+// a 日程 the AI found: added to the company's 日程, ignored, or taken back from ignored
+async function decide(sc, op) {
+  deciding[sc.id] = true
+  const ok = await decideSchedule(props.offer.id, sc.id, op)
+  if (ok && op === 'add') await refreshSchedules()
+  delete deciding[sc.id]
+}
+
+// the company's 日程 and 进展 as they are now, so the 日程 tab counts the one just added
+async function refreshSchedules() {
+  const offerId = props.offer.id
+  try {
+    const { schedules: list, events } = await api.getOffer(offerId)
+    if (props.offer.id === offerId) emit('update:offer', { ...props.offer, schedules: list, events })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+// 从头分析 sends everything to the AI again, so it asks first
+async function runFull() {
+  if (!(await confirmDialog(t('analyze.fullConfirm'), { title: t('analyze.fullTitle'), okText: t('analyze.runFull') }))) return
+  analyzeOffer(props.offer.id, { full: true })
+}
+
 onMounted(async () => {
+  if (!globalJob.value) loadGlobalJob() // a global run that started before this page was opened
   mine.value = await myAddresses()
 })
 
@@ -77,13 +115,18 @@ watch(
   <section class="analysis">
     <header>
       <h3>{{ $t('analyze.title') }}</h3>
-      <span v-if="busy" class="muted hint">{{ $t('analyze.busyHint') }}</span>
-      <span v-else-if="result?.actions.length" class="hint" :class="pending ? 'muted' : 'ok'">
+      <span v-if="own" class="muted hint">{{ $t('analyze.busyHint') }}</span>
+      <span v-else-if="byAll" class="muted hint">{{ $t('analyze.busyAll') }}</span>
+      <span v-else-if="result && (result.actions.length || schedules.length)" class="hint" :class="pending ? 'muted' : 'ok'">
         {{ pending ? $t('analyze.pending', { n: pending }) : $t('analyze.allConfirmed') }}
       </span>
       <span class="spacer" />
-      <button type="button" class="btn sm" :class="{ primary: !result }" :disabled="busy" :title="$t('analyze.tip')" @click="analyzeOffer(offer.id)">
-        {{ busy ? $t('analyze.running') : result ? $t('analyze.rerun') : $t('analyze.run') }}
+      <button v-if="result" type="button" class="btn ghost sm" :disabled="busy" :title="$t('analyze.fullTip')" @click="runFull">{{ $t('analyze.runFull') }}</button>
+      <button v-if="!result" type="button" class="btn primary sm" :disabled="busy" :title="$t('analyze.tip')" @click="analyzeOffer(offer.id)">
+        {{ busy ? $t('analyze.running') : $t('analyze.run') }}
+      </button>
+      <button v-else type="button" class="btn sm" :disabled="busy || !newer" :title="newer ? $t('analyze.tip') : $t('analyze.noNew')" @click="analyzeOffer(offer.id)">
+        {{ busy ? $t('analyze.running') : $t('analyze.runNew', { n: newer }) }}
       </button>
     </header>
 
@@ -121,7 +164,42 @@ watch(
           </template>
         </li>
       </ol>
-      <p v-else class="none">{{ $t('analyze.none') }}</p>
+      <p v-else-if="!pending" class="none">{{ $t('analyze.none') }}</p>
+
+      <div v-if="schedules.length" class="schedules">
+        <h4>{{ $t('analyze.schedules') }}</h4>
+        <ol class="actions sched-list">
+          <li v-for="sc in schedules" :key="sc.id" :class="{ folded: sc.state }" :style="{ '--c': SCHEDULE_MAP[sc.type]?.color ?? 'var(--muted)' }">
+            <div class="top">
+              <span class="stype">{{ SCHEDULE_MAP[sc.type]?.label ?? sc.type }}</span>
+              <strong class="title">{{ sc.title }}</strong>
+              <span class="when num">🕒 {{ formatDate(sc.start_at) }} {{ scheduleTime(sc) }}</span>
+              <span v-if="sc.location" class="where muted">📍 {{ sc.location }}</span>
+              <template v-if="sc.state === 'added'">
+                <span class="done-tag">✓ {{ $t('analyze.scheduleAdded') }}</span>
+                <RouterLink :to="`/offers/${offer.id}/schedule`" class="link">{{ $t('analyze.viewSchedule') }}</RouterLink>
+              </template>
+              <template v-else-if="sc.state === 'ignored'">
+                <span class="muted ignored">{{ $t('analyze.scheduleIgnored') }}</span>
+                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'restore')">{{ $t('analyze.restoreSchedule') }}</button>
+              </template>
+              <span v-else-if="sc.duplicate" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
+            </div>
+            <template v-if="!sc.state">
+              <p v-if="sc.quote" class="quote" :title="sc.quote">{{ $t('analyze.quote', { quote: sc.quote }) }}</p>
+              <div class="ops">
+                <button v-if="itemOf(sc)" type="button" class="link" @click="view(sc)">{{ $t(sc.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
+                <a v-if="sc.url" :href="sc.url" target="_blank" rel="noopener noreferrer" class="link">{{ $t('analyze.openLink') }}</a>
+                <span class="spacer" />
+                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'ignore')">{{ $t('analyze.ignoreSchedule') }}</button>
+                <button v-if="!sc.duplicate" type="button" class="btn primary sm" :disabled="deciding[sc.id]" :title="$t('analyze.addScheduleTip')" @click="decide(sc, 'add')">
+                  {{ $t('analyze.addSchedule') }}
+                </button>
+              </div>
+            </template>
+          </li>
+        </ol>
+      </div>
 
       <div v-if="result.waiting.length" class="waiting">
         <h4>{{ $t('analyze.waiting') }}</h4>
@@ -177,6 +255,21 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .link { padding: 0; border: 0; background: none; color: var(--accent); font: 12px var(--font); cursor: pointer; }
 .link:hover { text-decoration: underline; }
 .link:disabled { opacity: .5; cursor: default; }
+
+/* the 日程 the AI found: cards like the to-dos, the edge in the colour of the kind of 日程 */
+.schedules { margin-top: 14px; }
+.sched-list { margin-top: 4px; }
+.sched-list > li { border-left-color: var(--c); }
+.stype { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); }
+.when { flex: none; font-size: 12px; color: var(--text-2); }
+.where { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.dup-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.ignored { flex: none; font-size: 12px; }
+.sched-list > li.folded .stype, .sched-list > li.folded .title, .sched-list > li.folded .when, .sched-list > li.folded .where { opacity: .6; }
+.quote {
+  margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 
 .none { margin: 12px 0 0; font-size: 13px; color: var(--ok); }
 .waiting { margin-top: 12px; }

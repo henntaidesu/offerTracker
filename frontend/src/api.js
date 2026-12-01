@@ -3,7 +3,7 @@ import { STATUS_MAP } from './constants'
 
 // The backend sends codes, not prose: {code, params} for errors, and validator messages are codes too.
 // Text comes from messages/backend/*.js, so errors show in the active locale.
-function codeMessage(code, params = {}) {
+export function codeMessage(code, params = {}) {
   if (!te(`backend.${code}`)) return code
   // params that hold a status key (e.g. errors.status_backward) show the status label
   const shown = { ...params }
@@ -67,9 +67,15 @@ export const api = {
   updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
   readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
   getAnalysis: (offerId) => request('GET', `/offers/${offerId}/analysis`), // the saved AI 分析 of the messages and mails ({summary, actions, waiting, ...}), or null
-  analyzeOffer: (offerId) => request('POST', `/offers/${offerId}/analyze`), // AI reads the messages and mails; the result replaces the saved analysis
+  analyzeOffer: (offerId, full = false) => request('POST', `/offers/${offerId}/analyze${full ? '?full=1' : ''}`), // AI reads the messages and mails not analyzed yet (all of them with full) and updates the saved analysis
+  analyzeAllStatus: () => request('GET', '/analyze/all'), // the global run: {state, total, done, updated, failed, running, done_ids, pending, ...}
+  analyzeAllStart: () => request('POST', '/analyze/all'), // analyzes what is new of every company, in the background
+  analyzeAllCancel: () => request('DELETE', '/analyze/all'),
   confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
   unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back
+  addAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`), // a 日程 the AI found goes into the company's 日程: returns the analysis
+  ignoreAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/ignore`),
+  restoreAnalysisSchedule: (offerId, sid) => request('DELETE', `/offers/${offerId}/analysis/schedules/${sid}/ignore`), // takes the ignoring back
   uploadImage: (offerId, file, groupId) =>
     request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

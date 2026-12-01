@@ -1,5 +1,6 @@
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { api } from './api'
+import { t } from './i18n'
 import { toast } from './toast'
 
 // The AI 分析 of each company's messages and mails (offerId -> the saved analysis, null when there is none), as the backend
@@ -17,11 +18,12 @@ export async function loadAnalysis(offerId) {
   }
 }
 
-export async function analyzeOffer(offerId) {
+/** Reads what is new (full: everything again) and updates the saved analysis. */
+export async function analyzeOffer(offerId, { full = false } = {}) {
   if (analyzing[offerId]) return
   analyzing[offerId] = true
   try {
-    analyses[offerId] = await api.analyzeOffer(offerId)
+    analyses[offerId] = await api.analyzeOffer(offerId, full)
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -37,6 +39,107 @@ export async function confirmAction(offerId, actionId, undo = false) {
   } catch (e) {
     toast(e.message, 'err')
     return false
+  }
+}
+
+/** What to do with a 日程 the AI found: op 'add' (into the company's 日程), 'ignore', or 'restore' (takes ignoring back): true when it was saved. */
+export async function decideSchedule(offerId, scheduleId, op) {
+  const call = { add: api.addAnalysisSchedule, ignore: api.ignoreAnalysisSchedule, restore: api.restoreAnalysisSchedule }[op]
+  try {
+    analyses[offerId] = await call(offerId, scheduleId)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
+// ---- the global 分析: every company's new messages and mails, one after the other, run by the backend ----
+
+// the run as the backend reports it (null until asked): {state, total, done, updated, failed, running, done_ids, pending, ...}
+export const globalJob = ref(null)
+const POLL_MS = 1500
+let poller = null
+let watching = false // true while this page started / joined a run, so its end is announced once
+let runStart = null
+const refreshed = new Set() // companies of the run whose analysis was reloaded already
+
+// a company the run has finished is reloaded when its analysis is on screen (or was loaded before)
+function refreshDone(ids = []) {
+  for (const id of ids) {
+    if (refreshed.has(id)) continue
+    refreshed.add(id)
+    if (id in analyses) loadAnalysis(id)
+  }
+}
+
+/** One line on how a finished (or stopped) run went. */
+export function jobResult(status) {
+  if (!status.total) return t('analyze.all.nothing')
+  const failed = status.failed.length
+  return t(`analyze.all.${status.state === 'cancelled' ? 'stopped' : 'done'}${failed ? 'Failed' : ''}`, { n: status.updated, failed })
+}
+
+function announce(status) {
+  toast(jobResult(status), status.failed.length ? 'err' : 'ok', 6000)
+}
+
+function follow(status) {
+  if (status.started_at !== runStart) {
+    runStart = status.started_at
+    refreshed.clear()
+  }
+  globalJob.value = status
+  clearTimeout(poller)
+  poller = null
+  if (status.state === 'running') {
+    watching = true
+    refreshDone(status.done_ids)
+    poller = setTimeout(poll, POLL_MS)
+  } else if (watching) {
+    watching = false
+    refreshDone(status.done_ids)
+    announce(status)
+  }
+}
+
+async function poll() {
+  try {
+    follow(await api.analyzeAllStatus())
+  } catch (e) {
+    watching = false
+    toast(e.message, 'err')
+  }
+}
+
+/** Asks the backend for the run's state (and follows it while it is running). */
+export async function loadGlobalJob() {
+  try {
+    follow(await api.analyzeAllStatus())
+  } catch {
+    // what is on screen stays
+  }
+}
+
+export async function startAnalyzeAll() {
+  try {
+    watching = true // a run that ends at once (nothing new) is announced too
+    const started = await api.analyzeAllStart()
+    follow(started?.state ? started : await api.analyzeAllStatus())
+  } catch (e) {
+    watching = false
+    // already running (another tab): follow that run instead of failing
+    const status = await api.analyzeAllStatus().catch(() => null)
+    if (status?.state === 'running') return follow(status)
+    toast(e.message, 'err')
+  }
+}
+
+export async function cancelAnalyzeAll() {
+  try {
+    follow(await api.analyzeAllCancel())
+  } catch (e) {
+    toast(e.message, 'err')
   }
 }
 

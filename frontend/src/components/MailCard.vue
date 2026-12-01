@@ -148,7 +148,7 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('mail.card.readAll') }}</button>
     </div>
 
-    <MessageAnalysis v-if="offer.emails.length" tab="mail" :offer="offer" @goto="(id) => goto(`m${id}`)" />
+    <MessageAnalysis v-if="offer.emails.length" tab="mail" :offer="offer" @goto="(id) => goto(`m${id}`)" @update:offer="(o) => emit('update:offer', o)" />
 
     <OutboxPanel :offer-id="offer.id" kind="mail" @sent="onReplySent" />
 

@@ -115,7 +115,7 @@ async function readAll() {
       <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
     </div>
 
-    <MessageAnalysis tab="messages" :offer="offer" @goto="reveal" />
+    <MessageAnalysis tab="messages" :offer="offer" @goto="reveal" @update:offer="(o) => emit('update:offer', o)" />
 
     <OutboxPanel :offer-id="offer.id" kind="message" @sent="refreshEvents" />
 

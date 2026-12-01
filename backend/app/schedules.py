@@ -150,20 +150,22 @@ NOTE_LANG = {"zh": "用简体中文写", "en": "write in English", "ja": "日本
 WEEKDAYS = ("月", "火", "水", "木", "金", "土", "日")
 CALENDAR_DAYS = 35  # how far the date table handed to the model reaches
 SKIPPED_LIMIT = 6  # how many left-out passages the model may explain
-PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{company}」的消息或邮件，请找出其中求职者需要出席或赶上的日程，每一项单独列出：面试、面谈、说明会、笔试、实习的时间，以及各种截止 —— 材料 / ES 提交，回复、报名、选择面谈日程，动画视聴，适性检查 / Web テスト 的受検期限，マイページ登録等。
-规则：
-- 日期只取文中写明、或能从文中确切换算出来的，不要猜。让求职者从多个候选日期里挑选的（还没有确定），候选日期本身不要提取；但「请在某日前回复 / 选择」的截止要提取。已取消的也不要。
-- 参考日期是这条消息的发送日：{ref}（{weekday}曜日）。文中日期没写年份时，取不早于参考日期的最近一年（注意跨年）；日期后括号里的星期可以用来核对年份。时间一律是日本当地时间。
-- 相对的期限要换算成具体日期，按下面的日历查，不要自己心算（「第 n 天」= 参考日期之后 n 天）：「本メール到着より7日以内」「7日以内に」「1週間以内」= 第 7 天；「本日中」= 第 0 天；「明日まで」= 第 1 天；「来週月曜」等照日历找；「月末」= 当月最后一天。「近日中」「今週中」「できるだけ早く」这类没有确定日子的不要提取。换算出来的，note 开头写明依据，如「原文：本メール到着より7日以内（按邮件发送日推算）」。
-- 日历（第 n 天=日期）：{calendar}
-- start_at 写成 YYYY-MM-DDTHH:MM；只有日期、没有时刻时写成 YYYY-MM-DD，并把 all_day 设为 true（截止日没写时刻就是这种）。文中只给了开始时刻时 end_at 为 null；给了结束时刻或时长（如「60分」）时算出 end_at。
+PAST_REASON = {"zh": "已经过去（{when}）", "en": "already past ({when})", "ja": "すでに過去です（{when}）"}
+SCHEDULE_FIELDS = """- start_at 写成 YYYY-MM-DDTHH:MM；只有日期、没有时刻时写成 YYYY-MM-DD，并把 all_day 设为 true（截止日没写时刻就是这种）。文中只给了开始时刻时 end_at 为 null；给了结束时刻或时长（如「60分」）时算出 end_at。
 - 一条消息里有几项就分别列出，即使截止日相同也要各列一项：例如「动画视聴」和「适性检查受検」都是 7 日以内，就是两项，各有各的 title 和 url；「一次面談」和「面谈前一天截止的材料提交」也是两项。
 - type 从这些里选一个：interview（面试 / 面接 / 选考面谈）、casual（カジュアル面談 / 座谈 / 说明性质的面谈）、briefing（说明会 / セミナー）、test（笔试 / 适性检查 / Web テスト，含它的受検期限）、internship（实习 / インターン）、deadline（动画视聴、材料提交、回复、报名等其余截止）、other。
 - title 简短，沿用原文的叫法（如「一次面談」「会社説明会」），不要带公司名。截止类要写明是什么的截止，如「適性検査 受検期限」「動画視聴 期限」「ES 提出期限」。
 - 正文里的链接已换成 〈URL1 域名〉 这样的标记。url：这一项要打开的链接，只写标记的编号（如 "URL2"），不要自己拼链接；按原文上下文（如「【動画視聴URL】」「【適性検査受検URL】」）对应到各自的那一项，没有对应链接就空字符串。マイページ的登录链接不属于某一项，除非那一项本身就是登录 / 注册。note 里不要写链接。
 - location：线下写地址 / 会场，线上写会议平台名（如 Microsoft Teams）。
 - note（{note_lang}）：一两句话，写这项要准备或提交的东西和期限（如必要书类、持ち物、联系人、注意事项）；需要登录或受検时用的 ID / 受検番号也记在这里。没有就空字符串。
-- quote：这一项在原文里的依据 —— 逐字摘抄原句（不改写、不翻译、不省略中间的字，链接标记照抄），30～150 字，要包含日期 / 时刻那一句。
+- quote：这一项在原文里的依据 —— 逐字摘抄原句（不改写、不翻译、不省略中间的字，链接标记照抄），30～150 字，要包含日期 / 时刻那一句。"""  # what one 日程 of an answer is made of; shared by the parse and the analysis prompts ({note_lang})
+PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{company}」的消息或邮件，请找出其中求职者需要出席或赶上的日程，每一项单独列出：面试、面谈、说明会、笔试、实习的时间，以及各种截止 —— 材料 / ES 提交，回复、报名、选择面谈日程，动画视聴，适性检查 / Web テスト 的受検期限，マイページ登録等。
+规则：
+- 日期只取文中写明、或能从文中确切换算出来的，不要猜。让求职者从多个候选日期里挑选的（还没有确定），候选日期本身不要提取；但「请在某日前回复 / 选择」的截止要提取。已取消的也不要。
+- 参考日期是这条消息的发送日：{ref}（{weekday}曜日）。文中日期没写年份时，取不早于参考日期的最近一年（注意跨年）；日期后括号里的星期可以用来核对年份。时间一律是日本当地时间。
+- 相对的期限要换算成具体日期，按下面的日历查，不要自己心算（「第 n 天」= 参考日期之后 n 天）：「本メール到着より7日以内」「7日以内に」「1週間以内」= 第 7 天；「本日中」= 第 0 天；「明日まで」= 第 1 天；「来週月曜」等照日历找；「月末」= 当月最后一天。「近日中」「今週中」「できるだけ早く」这类没有确定日子的不要提取。换算出来的，note 开头写明依据，如「原文：本メール到着より7日以内（按邮件发送日推算）」。
+- 日历（第 n 天=日期）：{calendar}
+{fields}
 - reason（{note_lang}）：一句话说明这条消息里找到了什么、没找到什么，如「只列了候选日期，看不出求职者选了哪一天」。
 - skipped：文中出现了日期 / 时间 / 期限相关内容、却没有提取的，每项 {{"quote": 原文原句（逐字摘抄）, "reason": 没提取的原因（{note_lang}）}}，如：几个候选日期里看不出求职者选了哪一个、「毎週水曜日」这类只有定期安排没有具体日期、已取消、「近日中」没有确定日子。最多 {skipped_limit} 项；没有这类内容时为空数组。
 - 没有可提取的日程时 schedules 为空数组，reason 和 skipped 照常填写。
@@ -278,7 +280,8 @@ def parse_schedules(company: str, payload: ScheduleParseIn, lang: str) -> tuple[
     on and where that stands in payload.text, the model's one-line reason, the passages it left out with why), nothing is saved."""
     ref = payload.sent_at or datetime.now()
     system = PARSE_PROMPT.format(company=company, ref=ref.date().isoformat(), weekday=WEEKDAYS[ref.weekday()],
-                                 calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang], skipped_limit=SKIPPED_LIMIT)
+                                 calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang], skipped_limit=SKIPPED_LIMIT,
+                                 fields=SCHEDULE_FIELDS.format(note_lang=NOTE_LANG[lang]))
     text, urls = mask_urls(payload.text.strip())
     user = "\n\n".join(filter(None, [f"主题：{payload.subject.strip()}" if payload.subject.strip() else "", text]))
     out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0)
@@ -310,6 +313,13 @@ def same_schedule(have: dict, new: dict) -> bool:
     return have["type"] == new["type"] or have["title"] == new["title"]
 
 
+def is_past(schedule: dict, now: datetime) -> bool:
+    """Whether a 日程 (start_at / end_at as local_iso gives them, all_day) is over: its end, or else its start, is behind
+    now; an all-day one is over from the next day on. What was read out of a message and is over is not offered."""
+    last = schedule["end_at"] or schedule["start_at"]
+    return last[:10] < now.date().isoformat() if schedule["all_day"] else last < now.isoformat(timespec="seconds")
+
+
 @router.post("/offers/{offer_id}/schedules/parse")
 def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.Connection = Depends(get_db),
                           lang: str = Depends(get_lang)):
@@ -317,8 +327,8 @@ def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.C
     {schedules: [...], reason, skipped: [...]}. Nothing is saved: the user confirms them (and may change them), then each kept
     one is created with POST /offers/{id}/schedules. duplicate = a 日程 that is already there (see same_schedule) or was listed
     before it. Every one carries quote (the passage of payload.text it rests on) and quote_pos ([start, end) of it in
-    payload.text, in code points, null when it could not be found there); skipped = [{quote, reason, pos}], the passages that
-    mention a date or time but were not taken, with why; reason = what the model found in the message, in a line."""
+    payload.text, in code points, null when it could not be found there); a 日程 that is over is not offered; skipped = [{quote, reason, pos}], the
+    passages that mention a date or time but were not taken (the ones over included), with why; reason = what the model found in the message, in a line."""
     row = db.execute("SELECT company FROM offers WHERE id = ?", (offer_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "errors.offer_not_found"})
@@ -327,9 +337,13 @@ def parse_offer_schedules(offer_id: int, payload: ScheduleParseIn, db: sqlite3.C
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
     have = [dict(r) for r in db.execute("SELECT start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
-    out = []
+    out, now = [], datetime.now()
     for s, quote, pos in sorted(found, key=lambda f: f[0].start_at):
         data = normalize({**s.model_dump(exclude={"done"}), "start_at": local_iso(s.start_at), "end_at": local_iso(s.end_at)})
+        if is_past(data, now):  # not offered: it is over; the passage is listed with the ones left out, so the page can say why
+            when = data["start_at"][:10] if data["all_day"] else data["start_at"][:16].replace("T", " ")
+            skipped.append({"quote": quote, "reason": PAST_REASON[lang].format(when=when), "pos": pos})
+            continue
         duplicate = any(same_schedule(h, data) for h in have)
         have.append(data)
         out.append({**data, "duplicate": duplicate, "quote": quote, "quote_pos": pos})
