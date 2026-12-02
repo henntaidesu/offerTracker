@@ -32,6 +32,7 @@ TICK = 15  # seconds between looks at the queue
 NOW_GRACE = 45  # a reply set for less than this far ahead goes out at once
 SEND_TIMEOUT = 20 * 60  # seconds a Chrome send may take, a hand login included
 SENDER_MODULE = "app.sync.send_message"
+SITE_ACTIONS = ("approve", "decline")  # outbox kinds that answer the offer itself on its site (site_action.py)
 CONTEXT_ITEMS = 6  # earlier mails / messages shown to the model, the one answered included
 ITEM_CHARS = 3000
 _stop = threading.Event()
@@ -291,15 +292,21 @@ def deliver_mail(db: sqlite3.Connection, row) -> None:
 
 def run_sender(db: sqlite3.Connection, source: str, external_id: str, text: str) -> None:
     """Runs the Chrome sender and waits for what it reports; raises SendError unless it says the reply went out."""
-    log_path = DATA_DIR / f"{source}_reply.log"
+    run_chrome(db, source, SENDER_MODULE, f"{source}_reply.log",
+               {"OFFER_REPLY": json.dumps({"source": source, "external_id": external_id, "text": text}, ensure_ascii=False)})
+
+
+def run_chrome(db: sqlite3.Connection, source: str, module: str, log_name: str, job_env: dict) -> None:
+    """Runs a Chrome job module (sync/*.py that writes to the site) and waits for what it reports; raises SendError unless
+    it reports a result."""
+    log_path = DATA_DIR / log_name
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
-           "OFFER_LOGIN": json.dumps(get_login(db, source), ensure_ascii=False),
-           "OFFER_REPLY": json.dumps({"source": source, "external_id": external_id, "text": text}, ensure_ascii=False)}
+           "OFFER_LOGIN": json.dumps(get_login(db, source), ensure_ascii=False), **job_env}
     outcome = None
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen(
             # in the exe sys.executable is the program itself: launcher.py takes over --run-module (see sync/base.py)
-            [sys.executable, "--run-module", SENDER_MODULE] if getattr(sys, "frozen", False) else [sys.executable, "-m", SENDER_MODULE],
+            [sys.executable, "--run-module", module] if getattr(sys, "frozen", False) else [sys.executable, "-m", module],
             cwd=BACKEND_DIR, env=env, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8")
         timer = threading.Timer(SEND_TIMEOUT, stop_tree, (proc,))
         timer.start()
@@ -348,7 +355,11 @@ def deliver(outbox_id: int) -> None:
             return
         error = None
         try:
-            (deliver_mail if row["kind"] == "mail" else deliver_message)(db, row)
+            if row["kind"] in SITE_ACTIONS:
+                from .site_action import deliver_site_action  # imports this module
+                deliver_site_action(db, row)
+            else:
+                (deliver_mail if row["kind"] == "mail" else deliver_message)(db, row)
         except Busy:
             db.execute("UPDATE outbox SET status = 'pending' WHERE id = ?", (outbox_id,))
             db.commit()
@@ -362,7 +373,9 @@ def deliver(outbox_id: int) -> None:
             db.execute("UPDATE outbox SET status = 'failed', error = ? WHERE id = ?", (json.dumps(error, ensure_ascii=False), outbox_id))
         else:
             db.execute("UPDATE outbox SET status = 'sent', error = NULL, sent_at = ? WHERE id = ?", (now_iso(), outbox_id))
-            if row["kind"] == "mail":
+            if row["kind"] in SITE_ACTIONS:
+                pass  # deliver_site_action wrote the offer's new status and its timeline entry
+            elif row["kind"] == "mail":
                 add_coded_event(db, row["offer_id"], "message", "events.reply_sent_mail", now_iso(), {"to": row["to_addr"]}, note=row["body"][:300])
             else:
                 add_coded_event(db, row["offer_id"], "message", "events.reply_sent_message", now_iso(), {}, note=row["body"][:300])

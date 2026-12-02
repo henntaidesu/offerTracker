@@ -33,6 +33,7 @@ from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
 from .schedules import offer_schedules
+from .site_action import router as site_action_router
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
 from .sync_tasks import router as sync_tasks_router
@@ -74,6 +75,7 @@ app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
 app.include_router(outbox_router)
+app.include_router(site_action_router)
 app.include_router(analyze_router)
 app.include_router(ai_router)
 app.add_middleware(

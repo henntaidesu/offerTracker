@@ -14,6 +14,7 @@ import MessagesCard from '../components/MessagesCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
 import SchedulesCard from '../components/SchedulesCard.vue'
+import SiteOfferActions from '../components/SiteOfferActions.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Stars from '../components/Stars.vue'
 import SourceIcon from '../components/SourceIcon.vue'
@@ -296,6 +297,8 @@ async function removeEvent(e) {
         <button v-if="next" class="btn primary" @click="setStatus(next)">{{ $t('offerDetail.nextStep', { status: STATUS_MAP[next].label }) }}</button>
       </div>
     </div>
+
+    <SiteOfferActions v-model:offer="offer" />
 
     <nav class="tabs">
       <RouterLink

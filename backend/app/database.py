@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE TABLE IF NOT EXISTS outbox (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     offer_id    INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
-    kind        TEXT    NOT NULL,                  -- 'mail' | 'message'
+    kind        TEXT    NOT NULL,                  -- 'mail' | 'message' | 'approve' | 'decline' (site_action.py)
     ref_id      INTEGER,                           -- the mail / message that is answered
     to_addr     TEXT    NOT NULL DEFAULT '',       -- mail only
     subject     TEXT    NOT NULL DEFAULT '',       -- mail only
