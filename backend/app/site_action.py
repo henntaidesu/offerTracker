@@ -1,7 +1,8 @@
-"""Answering an offer on its site: 承認 (approve) / 辞退 (decline) on OfferBox.
+"""Answering an offer on its site: 承認 / 受諾 (approve) and 辞退 (decline), on OfferBox and TechOffer.
 
-The page asks for it once the user confirmed; it is queued in the outbox (kind 'approve' / 'decline', subject = the 辞退理由
-value, body = the 辞退理由詳細) and done in the background by Chrome (sync/offer_action.py), like a reply. Like a reply it is
+The page asks for it once the user confirmed; it is queued in the outbox (kind 'approve' / 'decline'; subject = the answer
+chosen for approve, or the 辞退理由 as JSON [{value, details}]; body = the message / free text) and done in the background by
+Chrome (sync/offer_action.py), like a reply. Like a reply it is
 never repeated by itself: one that could not be confirmed is marked failed, since it may have gone through.
 """
 import json
@@ -16,28 +17,59 @@ from .database import add_coded_event, get_db, now_iso
 from .outbox import Busy, dispatch_due, get_offer_row, outbox_dict, run_chrome
 from .sync import JOBS
 from .sync.base import RUNNING, claim_profile, release_profile
-from .sync.offer_action import DECLINE_REASONS
+from .sync.offer_action import APPROVE, REASONS, check_reasons, describe_reasons, takes_text
 
 router = APIRouter(prefix="/api")
 
 ACTION_MODULE = "app.sync.offer_action"
-SITES = ("offerbox",)  # sites whose offers can be answered from here
-WAITING_LABELS = ("承認待ち", "再オファー", "保留")  # external_status of an offer that waits for an answer
-NEW_STATE = {  # action -> (external_status the site shows afterwards, status here)
-    "approve": ("承認済み", "interviewing"),
-    "decline": ("辞退", "declined"),
+# site -> what can be done there, and the external_status of an offer that waits for an answer
+SITES = {
+    "offerbox": {"actions": ("approve", "decline"), "waiting": ("承認待ち", "再オファー", "保留")},
+    "techoffer": {"actions": ("approve", "decline"), "waiting": ("未回答", "保留")},
 }
+NEW_STATE = {  # (site, action) -> (external_status the site shows afterwards, status here)
+    ("offerbox", "approve"): ("承認済み", "interviewing"),
+    ("offerbox", "decline"): ("辞退", "declined"),
+    ("techoffer", "approve"): ("受諾済み", "interviewing"),
+    ("techoffer", "decline"): ("辞退", "declined"),
+}
+KINDS = ("approve", "decline")
 OPEN_BEFORE_APPROVE = ("new", "reviewing")  # an approved offer moves on to 选考中 only from these
+
+
+class ReasonPick(BaseModel):
+    value: str = Field(max_length=100)
+    details: list[str] = Field(default_factory=list, max_length=10)
 
 
 class SiteActionIn(BaseModel):
     action: Literal["approve", "decline"]
-    reason: str = Field("", max_length=10)  # decline: a key of DECLINE_REASONS
-    detail: str = Field("", max_length=2000)  # decline: 辞退理由詳細, shown to the company
+    choice: str = Field("", max_length=10)  # approve: the answer the site asks for (offer_action.APPROVE), '' = its default
+    reasons: list[ReasonPick] = Field(default_factory=list, max_length=12)  # decline: see offer_action.REASONS
+    detail: str = Field("", max_length=2000)  # free text / message shown to the company
 
 
 def waiting(offer) -> bool:
-    return any(k in (offer["external_status"] or "") for k in WAITING_LABELS)
+    labels = SITES.get(offer["external_source"], {}).get("waiting", ())
+    return any(k in (offer["external_status"] or "") for k in labels)
+
+
+def choice_label(source: str, value: str) -> str:
+    """The label of the answer chosen for an approve ('' where the site asks for none)."""
+    return next((c["label"] for c in APPROVE.get(source, {}).get("choices", []) if c["value"] == value), "")
+
+
+def stored_reasons(subject: str) -> list[dict]:
+    """The outbox subject of a decline: JSON [{value, details}]; the first OfferBox release stored the bare REASON value."""
+    if not subject:
+        return []
+    try:
+        picks = json.loads(subject)
+        if isinstance(picks, list):
+            return picks
+    except ValueError:
+        pass
+    return [{"value": subject, "details": []}]
 
 
 def check_site(offer) -> str:
@@ -49,8 +81,8 @@ def check_site(offer) -> str:
 
 def latest(db: sqlite3.Connection, offer_id: int):
     row = db.execute(
-        f"SELECT * FROM outbox WHERE offer_id = ? AND kind IN ({','.join('?' * len(NEW_STATE))}) ORDER BY id DESC LIMIT 1",
-        (offer_id, *NEW_STATE)).fetchone()
+        f"SELECT * FROM outbox WHERE offer_id = ? AND kind IN ({','.join('?' * len(KINDS))}) ORDER BY id DESC LIMIT 1",
+        (offer_id, *KINDS)).fetchone()
     return outbox_dict(row) if row else None
 
 
@@ -58,13 +90,20 @@ def latest(db: sqlite3.Connection, offer_id: int):
 def get_site_action(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     """What the page needs for the 承認 / 辞退 card: whether the offer can be answered, the reasons, the last action."""
     offer = get_offer_row(db, offer_id)
-    supported = offer["external_source"] in SITES and bool(offer["external_id"])
+    source = offer["external_source"]
+    supported = source in SITES and bool(offer["external_id"])
+    last = latest(db, offer_id)
+    if last:
+        last["reasons_text"] = describe_reasons(source, stored_reasons(last["subject"])) if last["kind"] == "decline" \
+            else choice_label(source, last["subject"])
     return {
         "supported": supported,
         "waiting": supported and waiting(offer),
-        "site": JOBS[offer["external_source"]].label if supported else "",
-        "reasons": [{"value": k, "label": v} for k, v in DECLINE_REASONS.items()],
-        "last": latest(db, offer_id),
+        "site": JOBS[source].label if supported else "",
+        "actions": list(SITES[source]["actions"]) if supported else [],
+        "decline": REASONS.get(source) if supported else None,
+        "approve": APPROVE.get(source) if supported else None,
+        "last": last,
     }
 
 
@@ -72,15 +111,30 @@ def get_site_action(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
 def create_site_action(offer_id: int, payload: SiteActionIn, db: sqlite3.Connection = Depends(get_db)):
     offer = get_offer_row(db, offer_id)
     check_site(offer)
+    if payload.action not in SITES[offer["external_source"]]["actions"]:
+        raise HTTPException(400, detail={"code": "offer_action.unsupported"})
     if not waiting(offer):
         raise HTTPException(409, detail={"code": "offer_action.not_waiting_here"})
-    if payload.action == "decline" and payload.reason not in DECLINE_REASONS:
-        raise HTTPException(422, detail={"code": "offer_action.bad_reason"})
+    picks = [p.model_dump() for p in payload.reasons] if payload.action == "decline" else []
+    if payload.action == "decline" and (code := check_reasons(offer["external_source"], picks)):
+        raise HTTPException(422, detail={"code": code})
     last = latest(db, offer_id)
     if last and last["status"] in ("pending", "sending"):
         raise HTTPException(409, detail={"code": "offer_action.in_progress"})
-    reason = payload.reason if payload.action == "decline" else ""
-    detail = payload.detail.strip() if payload.action == "decline" else ""
+    approve = APPROVE[offer["external_source"]]
+    if payload.action == "approve":
+        choices = [c["value"] for c in approve["choices"]]
+        choice = payload.choice or (choices[0] if choices else "")
+        if choices and choice not in choices:
+            raise HTTPException(422, detail={"code": "offer_action.bad_choice"})
+        reason = choice
+    else:
+        reason = json.dumps(picks, ensure_ascii=False) if picks else ""
+    # text only where the site's form has a box for it (TechOffer: その他 / その他（自由記述）; 受諾 message)
+    if payload.action == "decline":
+        detail = payload.detail.strip() if takes_text(offer["external_source"], picks) else ""
+    else:
+        detail = payload.detail.strip() if approve["message"] else ""
     now = now_iso()
     outbox_id = db.execute(
         "INSERT INTO outbox (offer_id, kind, subject, body, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -97,20 +151,23 @@ def deliver_site_action(db: sqlite3.Connection, row) -> None:
     if JOBS[source].snapshot()["state"] in RUNNING or not claim_profile(source):
         raise Busy
     job = {"source": source, "external_id": str(offer["external_id"]), "action": row["kind"],
-           "reason": row["subject"], "detail": row["body"]}
+           "choice": row["subject"] if row["kind"] == "approve" else "",
+           "reasons": stored_reasons(row["subject"]) if row["kind"] == "decline" else [], "detail": row["body"]}
     try:
         run_chrome(db, source, ACTION_MODULE, f"{source}_action.log", {"OFFER_ACTION": json.dumps(job, ensure_ascii=False)})
     finally:
         release_profile(source)
 
-    external, status = NEW_STATE[row["kind"]]
+    external, status = NEW_STATE[(source, row["kind"])]
     if row["kind"] == "approve" and offer["status"] not in OPEN_BEFORE_APPROVE:
         status = offer["status"]
     now = now_iso()
     db.execute("UPDATE offers SET external_status = ?, status = ?, updated_at = ? WHERE id = ?", (external, status, now, offer["id"]))
     params = {"site": JOBS[source].label}
     if row["kind"] == "decline":
-        params["reason"] = DECLINE_REASONS.get(row["subject"], "")
+        params["reason"] = describe_reasons(source, stored_reasons(row["subject"]))
+    else:
+        params["choice"] = choice_label(source, row["subject"])
     add_coded_event(db, offer["id"], "status", f"events.offer_{row['kind']}d", now, params, note=row["body"][:300])
     if status != offer["status"]:
         add_coded_event(db, offer["id"], "status", "events.status_changed", now, {"from": offer["status"], "to": status})

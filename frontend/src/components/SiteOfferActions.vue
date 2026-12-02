@@ -7,15 +7,20 @@ import { daysUntil, formatDate, formatDateTime } from '../constants'
 import { toast } from '../toast'
 import Modal from './Modal.vue'
 
-// 承認 / 辞退 of an offer that waits for an answer on its site (OfferBox). The answer is done by Chrome in the background
-// (like a reply); the card shows it while it runs and what came of it, then reloads the offer for its new status.
+// 承認 / 受諾 / 辞退 of an offer that waits for an answer on its site (OfferBox, TechOffer). The answer is done by Chrome
+// in the background (like a reply); the card shows it while it runs and what came of it, then reloads the offer for its new
+// status. The 辞退 dialog follows the site's own form (info.decline): one reason or several, each with the details the site
+// asks for, and a free text box where the site has one. Accepting asks for the site's answer and message where it has them
+// (TechOffer), else it is only confirmed (OfferBox).
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
 
 const info = ref(null)
 const submitting = ref(false)
-const declineForm = reactive({ open: false, reason: '', detail: '' })
+// picks: reason value -> chosen details (a reason is chosen while it has a key)
+const declineForm = reactive({ open: false, picks: {}, detail: '' })
+const approveForm = reactive({ open: false, choice: '', message: '' })
 const DAY = 24 * 3600 * 1000
 
 const last = computed(() => info.value?.last)
@@ -32,11 +37,32 @@ const deadline = computed(() => {
   const due = n < 0 ? t('offerDetail.due.past', { n: -n }) : n === 0 ? t('offerDetail.due.today') : t('offerDetail.due.left', { n })
   return t('siteAction.deadline', { date: formatDate(d), due })
 })
-const reasonLabel = (value) => info.value?.reasons.find((r) => r.value === value)?.label ?? ''
+const can = (action) => info.value?.actions.includes(action)
+const approveCfg = computed(() => info.value?.approve ?? { label: '', choices: [], message: false })
+const approveLabel = computed(() => approveCfg.value.label || t('siteAction.approve'))
+const actionLabel = (kind) => (kind === 'approve' ? approveLabel.value : t('siteAction.decline'))
+
+const cfg = computed(() => info.value?.decline ?? { multi: false, text: 'always', items: [] })
+const picked = computed(() => Object.entries(declineForm.picks).map(([value, details]) => ({ value, details })))
+const isPicked = (r) => r.value in declineForm.picks
+function toggleReason(r, on) {
+  if (!cfg.value.multi) declineForm.picks = {}
+  if (on) declineForm.picks[r.value] = declineForm.picks[r.value] ?? []
+  else delete declineForm.picks[r.value]
+}
+function toggleDetail(r, d, on) {
+  const list = declineForm.picks[r.value] ?? []
+  declineForm.picks[r.value] = r.detail_multi ? (on ? [...list, d] : list.filter((x) => x !== d)) : [d]
+}
+// reasons that ask for details but have none chosen yet
+const missingDetails = computed(() => cfg.value.items.filter((r) => isPicked(r) && r.details.length && !declineForm.picks[r.value].length))
+const declineReady = computed(() => picked.value.length > 0 && !missingDetails.value.length)
+const showText = computed(() => cfg.value.text === 'always'
+  || picked.value.some((p) => cfg.value.text_values?.includes(p.value) || p.details.some((d) => cfg.value.text_values?.includes(d))))
 
 function lastText() {
   const l = last.value
-  const what = t(`siteAction.${l.kind}`)
+  const what = actionLabel(l.kind)
   if (l.status === 'pending') return t('siteAction.state.pending', { what })
   if (l.status === 'sending') return t('siteAction.state.sending', { what, site: info.value.site })
   if (l.status === 'sent') return t('siteAction.state.done', { what, time: formatDateTime(l.sent_at) })
@@ -52,7 +78,7 @@ async function load() {
     // finished while the page looked: tell, and show the offer's new status
     if (before && now && before.id === now.id && ['pending', 'sending'].includes(before.status) && before.status !== now.status) {
       if (now.status === 'sent') {
-        toast(t('siteAction.doneToast', { what: t(`siteAction.${now.kind}`) }))
+        toast(t('siteAction.doneToast', { what: actionLabel(now.kind) }))
         emit('update:offer', await api.getOffer(props.offer.id))
       } else if (now.status === 'failed') {
         toast(t('siteAction.failedToast', { error: lastError.value }), 'err', 8000)
@@ -87,23 +113,39 @@ async function start(data) {
 }
 
 async function approve() {
+  const c = approveCfg.value
+  // a site that asks for an answer or takes a message gets the dialog; else (OfferBox) it is only confirmed
+  if (c.choices.length || c.message) {
+    Object.assign(approveForm, { open: true, choice: c.choices[0]?.value ?? '', message: '' })
+    return
+  }
   const ok = await confirmDialog(t('siteAction.approveConfirm', { company: props.offer.company, site: info.value.site }), {
-    title: t('siteAction.approveTitle'), okText: t('siteAction.approve'),
+    title: t('siteAction.approveTitle'), okText: approveLabel.value,
   })
   if (ok) await start({ action: 'approve' })
 }
 
+async function sendApprove() {
+  const ok = await confirmDialog(t('siteAction.acceptConfirm', { company: props.offer.company, site: info.value.site, what: approveLabel.value }), {
+    title: t('siteAction.acceptTitle', { what: approveLabel.value }), okText: approveLabel.value,
+  })
+  if (!ok) return
+  if (await start({ action: 'approve', choice: approveForm.choice, detail: approveForm.message.trim() })) approveForm.open = false
+}
+
 function openDecline() {
-  Object.assign(declineForm, { open: true, reason: '', detail: '' })
+  Object.assign(declineForm, { open: true, picks: {}, detail: '' })
 }
 
 async function decline() {
-  if (!declineForm.reason) return toast(t('siteAction.needReason'), 'err')
+  if (!picked.value.length) return toast(t('siteAction.needReason'), 'err')
+  if (missingDetails.value.length) return toast(t('siteAction.needDetails', { reason: missingDetails.value[0].label }), 'err')
   const ok = await confirmDialog(t('siteAction.declineConfirm', { company: props.offer.company, site: info.value.site }), {
     title: t('siteAction.declineTitle'), okText: t('siteAction.decline'), danger: true,
   })
   if (!ok) return
-  if (await start({ action: 'decline', reason: declineForm.reason, detail: declineForm.detail.trim() })) declineForm.open = false
+  const data = { action: 'decline', reasons: picked.value, detail: showText.value ? declineForm.detail.trim() : '' }
+  if (await start(data)) declineForm.open = false
 }
 </script>
 
@@ -115,32 +157,65 @@ async function decline() {
         <span v-if="info.waiting && deadline" class="muted small">{{ deadline }}</span>
       </div>
       <div v-if="canAnswer" class="sa-buttons">
-        <button class="btn" :disabled="submitting" @click="openDecline">{{ $t('siteAction.decline') }}</button>
-        <button class="btn primary" :disabled="submitting" @click="approve">{{ $t('siteAction.approve') }}</button>
+        <button v-if="can('decline')" class="btn" :disabled="submitting" @click="openDecline">{{ $t('siteAction.decline') }}</button>
+        <button v-if="can('approve')" class="btn primary" :disabled="submitting" @click="approve">{{ approveLabel }}</button>
       </div>
     </div>
     <div v-if="lastShown" class="sa-last" :class="last.status">
       <span class="state">{{ lastText() }}</span>
-      <span v-if="last.kind === 'decline' && last.subject" class="muted small">{{ $t('siteAction.reasonShort', { reason: reasonLabel(last.subject) }) }}</span>
+      <span v-if="last.kind === 'decline' && last.reasons_text" class="muted small">{{ $t('siteAction.reasonShort', { reason: last.reasons_text }) }}</span>
       <div v-if="last.status === 'failed'" class="err">{{ lastError }}</div>
     </div>
 
-    <Modal v-if="declineForm.open" :title="$t('siteAction.declineDialog', { company: offer.company })" width="560px" @close="declineForm.open = false">
-      <p class="muted small warn">{{ $t('siteAction.declineWarn', { site: info.site }) }}</p>
-      <fieldset class="reasons">
-        <legend>{{ $t('siteAction.reason') }}<em>*</em></legend>
-        <label v-for="r in info.reasons" :key="r.value" class="reason">
-          <input v-model="declineForm.reason" type="radio" name="decline-reason" :value="r.value" />
-          <span>{{ r.label }}</span>
+    <Modal v-if="approveForm.open" :title="$t('siteAction.acceptDialog', { company: offer.company, what: approveLabel })" width="520px" @close="approveForm.open = false">
+      <fieldset v-if="approveCfg.choices.length" class="reasons">
+        <legend>{{ $t('siteAction.acceptChoice') }}<em>*</em></legend>
+        <label v-for="c in approveCfg.choices" :key="c.value" class="reason">
+          <input v-model="approveForm.choice" type="radio" name="accept-choice" :value="c.value" />
+          <span>{{ c.label }}</span>
         </label>
       </fieldset>
-      <label class="field">
+      <label v-if="approveCfg.message" class="field">
+        <span>{{ $t('siteAction.acceptMessage') }}</span>
+        <textarea v-model="approveForm.message" class="textarea" rows="5" maxlength="2000" :placeholder="$t('siteAction.acceptMessageHint')" />
+      </label>
+      <template #footer>
+        <button class="btn" @click="approveForm.open = false">{{ $t('common.cancel') }}</button>
+        <button class="btn primary" :disabled="submitting || (approveCfg.choices.length && !approveForm.choice)" @click="sendApprove">{{ approveLabel }}</button>
+      </template>
+    </Modal>
+
+    <Modal v-if="declineForm.open" :title="$t('siteAction.declineDialog', { company: offer.company })" width="560px" @close="declineForm.open = false">
+      <p class="muted small warn">{{ $t('siteAction.declineWarn', { site: info.site }) }}</p>
+      <fieldset class="reasons" :class="{ multi: cfg.multi }">
+        <legend>{{ cfg.multi ? $t('siteAction.reasonMulti') : $t('siteAction.reason') }}<em>*</em></legend>
+        <div v-for="r in cfg.items" :key="r.value" class="reason-block" :class="{ on: isPicked(r) && r.details.length }">
+          <label class="reason">
+            <input
+              :type="cfg.multi ? 'checkbox' : 'radio'" name="decline-reason" :checked="isPicked(r)"
+              @change="toggleReason(r, $event.target.checked)"
+            />
+            <span>{{ r.label }}</span>
+          </label>
+          <div v-if="isPicked(r) && r.details.length" class="details">
+            <span class="muted small">{{ r.detail_multi ? $t('siteAction.detailsMulti') : $t('siteAction.detailsOne') }}</span>
+            <label v-for="d in r.details" :key="d" class="reason">
+              <input
+                :type="r.detail_multi ? 'checkbox' : 'radio'" :name="`decline-detail-${r.value}`"
+                :checked="declineForm.picks[r.value].includes(d)" @change="toggleDetail(r, d, $event.target.checked)"
+              />
+              <span>{{ d }}</span>
+            </label>
+          </div>
+        </div>
+      </fieldset>
+      <label v-if="showText" class="field">
         <span>{{ $t('siteAction.detail') }}</span>
         <textarea v-model="declineForm.detail" class="textarea" rows="4" maxlength="2000" :placeholder="$t('siteAction.detailHint')" />
       </label>
       <template #footer>
         <button class="btn" @click="declineForm.open = false">{{ $t('common.cancel') }}</button>
-        <button class="btn danger" :disabled="submitting || !declineForm.reason" @click="decline">{{ $t('siteAction.declineSubmit') }}</button>
+        <button class="btn danger" :disabled="submitting || !declineReady" @click="decline">{{ $t('siteAction.declineSubmit') }}</button>
       </template>
     </Modal>
   </div>
@@ -160,10 +235,14 @@ async function decline() {
 .err { flex-basis: 100%; font-size: 12px; line-height: 1.6; color: var(--danger); overflow-wrap: anywhere; }
 .warn { margin: 0 0 12px; }
 .reasons { border: 0; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+.reasons.multi { grid-template-columns: 1fr; gap: 6px; }
+.reason-block.on { padding: 6px 10px 8px; border: 1px solid var(--border); border-radius: var(--radius); }
+.details { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; margin: 6px 0 0 22px; }
+.details > .muted { grid-column: 1 / -1; }
 .reasons legend { margin-bottom: 8px; font-size: 13px; font-weight: 500; }
 .reasons legend em { color: var(--danger); font-style: normal; margin-left: 2px; }
 .reason { display: flex; align-items: flex-start; gap: 6px; font-size: 13px; line-height: 1.5; cursor: pointer; }
 .reason input { margin-top: 3px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-@media (max-width: 560px) { .reasons { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .reasons, .details { grid-template-columns: 1fr; } }
 </style>
