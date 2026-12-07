@@ -81,6 +81,10 @@ export const api = {
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),
   deleteImage: (id) => request('DELETE', `/images/${id}`),
   imageUrl: (id) => `/api/images/${id}`,
+  // 视频分析 of a video / audio file: {transcript, result, error, ..., job: the run under way or null}
+  getMediaAnalysis: (id) => request('GET', `/images/${id}/analysis`),
+  analyzeMedia: (id, full = false) => request('POST', `/images/${id}/analyze${full ? '?full=1' : ''}`), // runs in the background: poll getMediaAnalysis
+  stopMediaAnalysis: (id) => request('DELETE', `/images/${id}/analyze`),
   createImageGroup: (offerId, name) => request('POST', `/offers/${offerId}/image-groups`, { name }),
   renameImageGroup: (id, name) => request('PATCH', `/image-groups/${id}`, { name }),
   deleteImageGroup: (id) => request('DELETE', `/image-groups/${id}`),

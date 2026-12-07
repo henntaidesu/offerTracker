@@ -237,6 +237,20 @@ CREATE TABLE IF NOT EXISTS offer_images (
     created_at TEXT    NOT NULL
 );
 
+-- 视频分析 of a video / audio file among the images (media.py): transcript is JSON [{start, end, text}] from the local speech
+-- model, result JSON from the AI (NULL = not analyzed yet); error is JSON {code, params} of the last run when it failed
+CREATE TABLE IF NOT EXISTS media_analyses (
+    image_id      INTEGER PRIMARY KEY REFERENCES offer_images(id) ON DELETE CASCADE,
+    transcript    TEXT,
+    language      TEXT    NOT NULL DEFAULT '',
+    duration      REAL,
+    whisper_model TEXT    NOT NULL DEFAULT '',
+    result        TEXT,
+    model         TEXT    NOT NULL DEFAULT '',
+    error         TEXT,
+    created_at    TEXT    NOT NULL
+);
+
 -- 逆質問: questions to ask a company in a 面談 / interview; offer_id NULL = for any company
 CREATE TABLE IF NOT EXISTS interview_questions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -390,6 +404,7 @@ DEFAULT_SETTINGS = {
     "chatgpt_model": "gpt-6.1-terra",
     "gemini_model": "gemini-3-flash",
     "benchmark_company": "",  # the most wanted company (typed in): its research total counts as 100, the others relative to it
+    "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); settings page picks it
 }
 
 

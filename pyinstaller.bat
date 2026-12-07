@@ -43,7 +43,7 @@ if errorlevel 1 (
     if errorlevel 1 ( echo ERROR: pip install pyinstaller failed & pause & exit /b 1 )
 )
 rem Missing backend deps would produce an exe that fails on import at startup
-python -c "import fastapi, uvicorn, playwright" >nul 2>&1
+python -c "import fastapi, uvicorn, playwright, faster_whisper" >nul 2>&1
 if errorlevel 1 (
     echo Backend deps missing, installing from backend\requirements.txt ...
     python -m pip install -r "%ROOT%backend\requirements.txt"
@@ -89,6 +89,8 @@ if not exist "%ROOT%frontend\dist\index.html" (
 )
 
 rem ===== Build exe =====
+rem faster_whisper: its VAD model (assets\*.onnx) is data, not code. ctranslate2: its DLLs.
+rem The speech model itself is not bundled: it is downloaded on first use into data\whisper.
 rem Console window stays open: it shows the server log and closing it stops the server.
 rem frontend\dist is bundled and read from _MEIPASS at runtime (backend/app/main.py).
 rem --runtime-tmpdir: extract into "runtime" next to the exe, NOT %TEMP%. Storage Sense /
@@ -110,6 +112,8 @@ python -m PyInstaller --onefile --console --clean --noconfirm ^
     --hidden-import app.sync.offerbox ^
     --hidden-import app.sync.techoffer ^
     --hidden-import app.sync.send_message ^
+    --collect-data faster_whisper ^
+    --collect-all ctranslate2 ^
     --distpath "%RELEASE%" ^
     --workpath "%ROOT%build" ^
     --specpath "%ROOT%build" ^

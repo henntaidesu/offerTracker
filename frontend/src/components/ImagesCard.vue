@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
+import MediaViewer from './MediaViewer.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 // every change answers with the whole offer (delete image: nothing); the page keeps the offer
@@ -11,6 +12,9 @@ const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
 
 const DRAG_TYPE = 'application/x-offer-image' // dataTransfer type of a thumbnail dragged to another group
+// videos and audio recordings sit among the images; the server checks the exact type (main.upload_image)
+const uploadable = (f) => /^(image|video|audio)\//.test(f.type)
+const isMedia = (img) => /^(video|audio)\//.test(img.mime)
 
 // 未分组 first (only when it has images, or there is no group yet), then the groups in creation order
 const sections = computed(() => {
@@ -24,15 +28,15 @@ const sections = computed(() => {
 
 // the group that paste / the header 上传 button / a drop outside any group upload into; set by clicking a group
 const target = ref(null)
-const targetName = computed(() => sections.value.find((s) => s.id === target.value)?.name ?? t('offerDetail.images.ungrouped'))
 
 const fileInput = ref(null)
 const uploading = ref(false)
 const dragOver = ref(undefined) // section id under a drag (null = 未分组), undefined = none
-const viewing = ref(null) // image shown full size
+const viewing = ref(null) // image shown full size, or video / audio in the MediaViewer
+const analyzing = ref(false) // opened from the thumbnail's AI 分析 button: the viewer starts the analysis itself
 
 async function upload(files, groupId) {
-  const images = [...files].filter((f) => f.type.startsWith('image/'))
+  const images = [...files].filter(uploadable)
   if (!images.length || uploading.value) return
   uploading.value = true
   target.value = groupId
@@ -104,7 +108,7 @@ async function remove(img) {
 
 // group name editing: newName is the 新建分组 box, editing / editName rename one group in place
 const newName = ref(null)
-const editing = ref(null)
+const editing = ref(undefined) // id of the group being renamed; undefined = none (null is 未分组, which is never renamed)
 const editName = ref('')
 const newInput = ref(null)
 
@@ -134,9 +138,9 @@ function startRename(s) {
 
 async function saveRename() {
   const id = editing.value
-  if (id == null) return // Enter / Esc already closed the box; its blur comes after
+  if (id === undefined) return // Enter / Esc already closed the box; its blur comes after
   const name = editName.value.trim()
-  editing.value = null
+  editing.value = undefined
   if (!name || name === props.offer.image_groups.find((g) => g.id === id)?.name) return
   try {
     emit('update:offer', await api.renameImageGroup(id, name))
@@ -157,6 +161,11 @@ async function removeGroup(s) {
 }
 
 const focusInput = (el) => el?.focus()
+
+// the MediaViewer finished a 视频分析: the thumbnail gets its 已分析 mark
+function markAnalyzed(id) {
+  emit('update:offer', { ...props.offer, images: props.offer.images.map((i) => (i.id === id ? { ...i, analyzed: true } : i)) })
+}
 </script>
 
 <template>
@@ -173,11 +182,9 @@ const focusInput = (el) => el?.focus()
         <button class="btn sm" :disabled="uploading" @click="pick(target)">
           {{ uploading ? $t('offerDetail.images.uploading') : '+ ' + $t('offerDetail.images.add') }}
         </button>
-        <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" multiple hidden @change="onPick" />
+        <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,video/*,audio/*,.mkv,.m4a" multiple hidden @change="onPick" />
       </div>
     </div>
-    <p class="card-body tips muted">{{ $t('offerDetail.images.tips', { group: targetName }) }}</p>
-
     <div class="card-body sections">
       <section
         v-for="s in sections" :key="s.id ?? 'none'" class="section" :class="{ on: target === s.id, drag: dragOver === s.id }"
@@ -186,7 +193,7 @@ const focusInput = (el) => el?.focus()
         <div class="sec-head">
           <input
             v-if="editing === s.id" :ref="focusInput" v-model="editName" class="input rename" maxlength="100"
-            @keydown.enter="saveRename" @keydown.esc="editing = null" @blur="saveRename" @click.stop
+            @keydown.enter="saveRename" @keydown.esc="editing = undefined" @blur="saveRename" @click.stop
           />
           <h3 v-else>{{ s.name }}</h3>
           <span class="muted num">{{ s.images.length }}</span>
@@ -203,7 +210,18 @@ const focusInput = (el) => el?.focus()
             v-for="img in s.images" :key="img.id" class="thumb" :title="img.name" draggable="true"
             @dragstart="$event.dataTransfer.setData(DRAG_TYPE, img.id); $event.dataTransfer.effectAllowed = 'move'"
           >
-            <img :src="api.imageUrl(img.id)" :alt="img.name" loading="lazy" draggable="false" @click="viewing = img" />
+            <button v-if="img.mime.startsWith('audio/')" class="audio" draggable="false" @click="viewing = img">
+              <span class="note">♪</span><span class="name">{{ img.name || $t('offerDetail.images.audio') }}</span>
+            </button>
+            <template v-else-if="isMedia(img)">
+              <video :src="api.imageUrl(img.id) + '#t=0.5'" preload="metadata" muted draggable="false" @click="viewing = img" />
+              <span class="play" aria-hidden="true">▶</span>
+            </template>
+            <img v-else :src="api.imageUrl(img.id)" :alt="img.name" loading="lazy" draggable="false" @click="viewing = img" />
+            <span v-if="img.analyzed" class="done">✦ {{ $t('offerDetail.images.analyzed') }}</span>
+            <button v-else-if="isMedia(img)" class="ai" draggable="false" @click.stop="analyzing = true; viewing = img">
+              ✦ {{ $t('offerDetail.media.analyze') }}
+            </button>
             <button class="del" :title="$t('common.delete')" @click.stop="remove(img)">✕</button>
           </div>
         </div>
@@ -211,7 +229,11 @@ const focusInput = (el) => el?.focus()
       </section>
     </div>
 
-    <div v-if="viewing" class="viewer" @click="viewing = null">
+    <MediaViewer
+      v-if="viewing && isMedia(viewing)" :media="viewing" :groups="offer.image_groups" :autostart="analyzing"
+      @close="viewing = null; analyzing = false" @move="move(viewing.id, $event)" @analyzed="markAnalyzed"
+    />
+    <div v-else-if="viewing" class="viewer" @click="viewing = null">
       <img :src="api.imageUrl(viewing.id)" :alt="viewing.name" />
       <div class="viewer-bar" @click.stop>
         <a class="open" :href="api.imageUrl(viewing.id)" target="_blank" rel="noopener">{{ viewing.name || '↗' }} ↗</a>
@@ -231,7 +253,6 @@ const focusInput = (el) => el?.focus()
 .tools { display: flex; align-items: center; gap: 8px; }
 .new-group { display: flex; align-items: center; gap: 6px; }
 .new-group .input { height: 28px; width: 200px; font-size: 13px; }
-.tips { margin: 0; padding-bottom: 0; font-size: 12px; }
 
 .sections { display: flex; flex-direction: column; gap: 12px; }
 .section { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px 12px; }
@@ -245,7 +266,27 @@ const focusInput = (el) => el?.focus()
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
 .thumb { position: relative; aspect-ratio: 1; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); cursor: grab; }
-.thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
+.thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
+.thumb video { background: #000; }
+.play {
+  position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%;
+  background: rgb(0 0 0 / 0.55); color: #fff; font-size: 15px; display: grid; place-items: center; padding-left: 3px; pointer-events: none;
+}
+.audio {
+  width: 100%; height: 100%; border: 0; background: var(--surface-2); color: var(--text-2); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; font: 12px var(--font);
+}
+.audio .note { font-size: 34px; color: var(--accent); }
+.audio .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai {
+  position: absolute; left: 6px; bottom: 6px; padding: 3px 10px; border: 0; border-radius: 4px; font: 600 12px var(--font);
+  background: var(--accent); color: #fff; cursor: pointer;
+}
+.ai:hover { filter: brightness(1.1); }
+.done {
+  position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; font-size: 11px;
+  background: rgb(0 0 0 / 0.65); color: #fff; pointer-events: none;
+}
 .del {
   position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; border-radius: 50%;
   background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; cursor: pointer; opacity: 0;

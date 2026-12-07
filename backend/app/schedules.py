@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ValidationError
 
 from .database import add_coded_event, get_db, now_iso
-from .i18n import get_lang
+from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
 from .schemas import ACTIVE_STATUSES, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType
 
@@ -281,7 +281,7 @@ def parse_schedules(company: str, payload: ScheduleParseIn, lang: str) -> tuple[
     ref = payload.sent_at or datetime.now()
     system = PARSE_PROMPT.format(company=company, ref=ref.date().isoformat(), weekday=WEEKDAYS[ref.weekday()],
                                  calendar=calendar_hint(ref.date()), note_lang=NOTE_LANG[lang], skipped_limit=SKIPPED_LIMIT,
-                                 fields=SCHEDULE_FIELDS.format(note_lang=NOTE_LANG[lang]))
+                                 fields=SCHEDULE_FIELDS.format(note_lang=NOTE_LANG[lang])) + output_rule(lang)
     text, urls = mask_urls(payload.text.strip())
     user = "\n\n".join(filter(None, [f"主题：{payload.subject.strip()}" if payload.subject.strip() else "", text]))
     out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0)

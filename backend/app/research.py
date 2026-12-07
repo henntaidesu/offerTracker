@@ -4,13 +4,16 @@ Pipeline: search the web and crawl the official site (webresearch.gather) -> Dee
 of each page -> DeepSeek writes a fixed JSON report citing the pages as [n] -> the overall score is
 computed here from per-dimension scores and fixed weights, so it stays comparable across companies.
 """
+import http.client
 import json
 import os
 import re
+import unicodedata
 import sqlite3
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -43,7 +46,7 @@ WEIGHTS = {k: w for k, _, w, _ in DIMENSIONS}
 # (group label, [(key, label, what to write)])
 EMPLOYMENT_GROUPS = [
     ("薪资构成", [
-        ("monthly_salary", "月薪 / 初任给", "按学历列出总额，标明本 Offer 对应的那一档"),
+        ("monthly_salary", "月薪 / 初任给", "按学历列出总额，标明求职者学历对应的那一档"),
         ("salary_breakdown", "基本给 + 固定残業代", "基本给多少、固定残業代多少对应几小时、超出部分是否另付"),
         ("bonus", "赏与", "年几次、哪几个月、合计约几个月分（按基本给还是月薪算）、是否有决算赏与；写不出月数就写未知"),
         ("raise", "昇给", "年几次、几月、平均幅度"),
@@ -123,6 +126,16 @@ GRAD_BENCHMARKS = {
     "master": ("大学院卒", 299_000),
     "doctor": ("大学院卒", 299_000),
 }
+# the applicant's education as the prompts name it: the tier of a 初任給 table to take
+DEGREE_PROMPT_LABELS = {
+    "bachelor": "大学卒（学士）",
+    "master": "大学院卒（修士了）",
+    "doctor": "大学院卒（博士了；招聘没有单列博士时按修士那一档）",
+}
+
+
+def degree_label(degree: str) -> str:
+    return DEGREE_PROMPT_LABELS.get(degree, DEGREE_PROMPT_LABELS["master"])
 # The statistic has no bonus, so packages are compared with this many bonus months on the benchmark side
 # and assumed for the offer when its bonus is unknown. A working assumption, not a statistic.
 TYPICAL_BONUS_MONTHS = 4.0
@@ -157,7 +170,8 @@ METRIC_HINTS = {
     "turnover_rate": "年离职率（百分比数字）",
     "avg_tenure_years": "平均勤续年数",
     "employees": "员工数（单体优先）",
-    "review_rating": "员工口碑评分（5 分制，OpenWork / 就活会議 / ONE CAREER 等，写出处到 reputation）",
+    "review_rating": "员工口碑的公司整体综合评分（5 分制）：优先用 OpenWork 的公司整体评分（不是某一位回答者的「回答者による総合評価」）；"
+                     "找不到 OpenWork 时才用就活会議 / ONE CAREER 等，source 里写明网站名",
 }
 GRADES = [(90, "S"), (80, "A"), (65, "B"), (50, "C"), (0, "D")]
 BASIC_FIELDS = [
@@ -185,10 +199,11 @@ OUTPUT_RULES = {
 
 SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分析师，帮助求职者对发来 Offer 的公司做背景调查。
 要求：
-- 资料来源有三类：「募集要项」「企业消息」（企业本次直接给出的一手资料）和「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号）。
+- 资料来源有这几类：一手资料「募集要项」「企业消息」（招聘平台站内消息）「企业邮件」「公司视频」（说明会等视频的语音识别文字稿经 AI 总结，专有名词和数字可能听错），以及「网络资料 [n]」（联网搜索抓取的网页摘录，n 是来源编号；标了「仅搜索摘要」的来源不是网页原文，而是搜索 AI 对该网页的转述，可信度较低）。
 - 薪资（pay、monthly_salary、salary_breakdown 等薪资构成）只能依据网络资料，每个数字都要带 [n]；网络资料里没有就写 null /「{unknown}」，不要使用募集要项或企业消息里的金额。
 - 新卒招聘写的金额是区间或「一例」（如「月給 約26万円〜34万円」）时，pay 里填下限（260000），文字里写出完整区间；招聘没有按学历分档时，这个金额就适用于所有学历，照填，不要因为是区间、示例或没分学历就写 null。
-- 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」。
+- 求职者的学历是「{degree}」。初任给按学历分档时，pay 里的月薪总额、基本给等只取「{degree}」那一档的金额，不要取大学卒或其他学历的金额；monthly_salary 里列出各档，并写明哪一档对应「{degree}」。
+- 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」「（邮件）」「（视频）」；视频里的数字只能作参考，不要作为 metrics 的唯一依据。
 - 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
 - housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「{not_found}」，绝对不要凭印象或募集要项以外的推测填写。
 - 资料里没有的内容只陈述你有把握的事实；不确定就写「{unknown}」（pay 里写 null），绝对不要编造数字、新闻或评价。
@@ -196,7 +211,8 @@ SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分
 - dispatch：判断这家公司对新人的实际工作形态。人才派遣 = 以劳动者派遣为主业、新人被派往客户公司；SES = 客先常驻的准委任技术服务；受托开发 = 在自社承接客户项目；自社业务 = 自社产品/服务/制造/销售。持有派遣许可（派xx-xxxxxx）但主业不是派遣的不算派遣，要写清楚。依据要带 [n]。
 - 就职信息每一项都尽量写满细节（金额、次数、条件、期限），不要只写「有」。
 - 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。
-- metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），不知道就写 null，不要估算；口碑评分取各口碑网站的综合评分（5 分制）。
+- metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），每一项写 value 和 source：source 写来源编号 [n] 或「（募集要项）」「（消息）」「（邮件）」，数字必须是那个来源原文里写着的；不知道就 value 写 null，不要估算、不要换算；口碑评分取口碑网站写明的综合评分（5 分制），并在 source 里写是哪个网站的 [n]。程序会到来源原文里核对每个数字，对不上的不计分。
+- pay 里的数字也会到网页原文里核对：只写网页上照写的金额（区间填下限），不要自己加减换算。
 - 评分为 0-10 的数字，严格按每个维度给出的评分标准打分；完全没有依据时 score 写 null（不计入总分），不要默认给 5；理由一句话，具体。
 - {output_rule}"""
 
@@ -207,7 +223,8 @@ PAGE_TYPES = {"official": "官网", "recruit": "新卒招聘", "midcareer": "中
 
 EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面是一个网页的正文摘录（{kind}）。
 只提取这个网页上明确写出的、关于「{company}」本身的事实；同集团其他公司、网页上其他公司的广告与推荐一律忽略。重点：
-初任给（按学历）、基本给 / 固定残業代、赏与（次数、月数）、昇给、各种手当、
+初任给（按学历分档时每一档各写一条：大学卒・学部卒 / 修士了・大学院卒 / 博士了 等，金额照原文，不要只写大学卒那一档）、
+基本给 / 固定残業代、赏与（次数、月数）、昇给、各种手当、
 住宅手当 / 家赁补助 / 社宅 / 寮 / 借上社宅（金额、自付额、条件、年限）、转勤与勤务地、
 工作时间、加班时长、年间休日、有休取得、离职率、平均勤续、平均年龄、员工数、营收与利润、事业内容与主要客户、
 是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金、
@@ -280,7 +297,7 @@ def _schema_text() -> str:
     basics = ", ".join(f'"{k}": "{label}"' for k, label in BASIC_FIELDS)
     dims = "\n".join(f'  - {k}（{label}）：{hint}' for k, label, _, hint in DIMENSIONS)
     scores = ", ".join(f'"{k}": {{"score": 0, "reason": ""}}' for k, *_ in DIMENSIONS)
-    metrics = ", ".join(f'"{k}": "{METRIC_HINTS[k]}，数字或 null"' for k in METRICS)
+    metrics = ", ".join(f'"{k}": {{"value": "{METRIC_HINTS[k]}，数字或 null", "source": "[n] 或 （募集要项）/（消息）/（邮件）"}}' for k in METRICS)
     housing = ", ".join(f'"{k}": "{label}：{hint}，带 [n]"' for k, label, hint in HOUSING_FIELDS)
     housing += ", " + ", ".join(f'"{k}": "{hint}"' for k, hint in HOUSING_NUMBERS.items())
     allowance = ALLOWANCE_ITEM + "（网页上出现的每一种手当各一项，只能依据网络资料）"
@@ -375,6 +392,7 @@ POSTING_KEYS = ("title", "employment_status", "job_type_duties", "work_locations
                 "holiday", "treatment", "recruitment_headcount", "personnel_sought")
 POSTING_CHARS = 8000   # per posting, after dropping empty values
 MESSAGE_CHARS = 6000   # all incoming messages together, newest first
+MAIL_CHARS = 6000      # all mails of the company together (the user's own replies left out), newest first
 
 
 def _compact(value):
@@ -402,8 +420,8 @@ def _postings(db: sqlite3.Connection, offer_id: int) -> list[dict]:
     return out
 
 
-def _first_hand(db: sqlite3.Connection, offer_id: int, postings: list[dict]) -> str:
-    """募集要項 and company messages synced for this offer, as prompt text."""
+def _first_hand(db: sqlite3.Connection, offer_id: int, postings: list[dict], media: bool = True) -> str:
+    """募集要項, the company's messages and mails, and what its analyzed videos (説明会 etc.) say, as prompt text."""
     parts = []
     for i, p in enumerate(postings, 1):
         data = _compact({k: p["data"][k] for k in POSTING_KEYS if k in p["data"]})
@@ -421,6 +439,26 @@ def _first_hand(db: sqlite3.Connection, offer_id: int, postings: list[dict]) -> 
         msgs.append(text)
     if msgs:
         parts.append("【企业消息（新→旧）】\n" + "\n---\n".join(msgs))
+    from .media import media_notes  # media and outbox import this module
+    from .outbox import own_text
+    from .sync.base import get_login
+    mine = (get_login(db, "gmail").get("email") or "").strip().lower()
+    budget, mails = MAIL_CHARS, []
+    for r in db.execute(
+        "SELECT subject, body, sent_at, sender_addr FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC",
+        (offer_id,),
+    ):
+        if budget <= 0:
+            break
+        if mine and (r["sender_addr"] or "").lower() == mine:
+            continue  # the user's own replies say nothing about the company
+        text = f"[{r['sent_at'] or ''}] {r['subject'] or ''}\n{own_text(r['body'])[:budget]}"
+        budget -= len(text)
+        mails.append(text)
+    if mails:
+        parts.append("【企业邮件（新→旧）】\n" + "\n---\n".join(mails))
+    if media and (notes := media_notes(db, offer_id)):
+        parts.append("【公司相关视频的内容（说明会等，本地语音识别后由 AI 总结，专有名词可能有误）】\n" + notes)
     return "\n\n".join(parts)
 
 
@@ -431,9 +469,12 @@ def _num(value) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     if isinstance(value, str):
-        m = re.search(r"\d+(?:\.\d+)?", value.replace(",", ""))
-        if m:
-            return float(m.group()) * (10_000 if "万" in value else 1)
+        text = value.replace(",", "").replace("，", "")
+        if m := re.search(r"(\d+(?:\.\d+)?)\s*万", text):  # the amount the 万 belongs to, not a year before it
+            return float(m.group(1)) * 10_000
+        for m in re.finditer(r"\d+(?:\.\d+)?", text):
+            if not re.match(r"\s*年", text[m.end():]):  # 2024年度 is a year, not the number
+                return float(m.group())
     return None
 
 
@@ -459,9 +500,13 @@ def apply_salary(report: dict, degree: str) -> dict:
     else:
         report["pay_source_code"], report["pay_source_params"] = "research.pay_source_none", {}
 
+    if pay["bonus_months"] is not None and not 0 < pay["bonus_months"] <= 12:
+        pay["bonus_months"] = None  # an amount written where the months go
     base = pay["base_salary"]
     if not base:
         report["salary_analysis"] = None
+        if isinstance(report.get("scores"), dict):
+            report["scores"].pop("salary", None)  # no computed salary score -> no total, not one the model guessed
         return report
     bench_label, bench = GRAD_BENCHMARKS.get(degree, GRAD_BENCHMARKS["master"])
     regular = base + (pay["allowances"] or 0)
@@ -540,6 +585,8 @@ def apply_metrics(report: dict, posting_metrics: dict) -> dict:
             continue
         sub = _interp(value, anchors)
         part = {"code": f"research.score_{key}", "params": {"value": f"{value:g}", "score": f"{sub:.1f}"}}
+        if key == "review_rating" and report.get("review_site"):
+            part = {"code": "research.score_review_rating_site", "params": {**part["params"], "site": report["review_site"]}}
         by_dim.setdefault(dim, []).append((part, sub))
     for dim, parts in by_dim.items():
         report["scores"][dim] = {
@@ -596,6 +643,7 @@ class Trace:
         self.stages: list[dict] = []  # {code, start, end}: seconds from the start of the run
         self.calls: list[dict] = []
         self._lock = threading.Lock()
+        self.provider: str | None = None  # the AI of the run, fixed when it starts: a switch on the settings page meanwhile does not mix them
 
     def now(self) -> float:
         return round(time.time() - self.t0, 2)
@@ -613,7 +661,7 @@ class Trace:
         with self._lock:
             call = {"id": len(self.calls) + 1, "stage": stage, "label": label, "model": model, "messages": messages,
                     "reasoning": "", "content": "", "finish_reason": None, "usage": None, "error": None,
-                    "start": self.now(), "seconds": None}
+                    "start": self.now(), "seconds": None, "provider": self.provider}
             self.calls.append(call)
         return call
 
@@ -670,7 +718,7 @@ def _chat(messages: list[dict], model: str, temperature: float = 0.3, call: dict
     it on reasoning alone (finish_reason 'length', the answer empty or cut off). The server's own limit applies.
     The answer is not always JSON, and any model may occasionally wrap or garble it: an answer that does not
     parse is asked once more."""
-    provider = active_provider()
+    provider = (call or {}).get("provider") or active_provider()
     key = api_key() if provider == "deepseek" else None
     if provider == "deepseek" and not key:
         raise ResearchError("research.no_api_key")
@@ -709,7 +757,7 @@ def _chat(messages: list[dict], model: str, temperature: float = 0.3, call: dict
             except urllib.error.HTTPError as e:
                 detail = e.read().decode(errors="replace")[:300]
                 raise ResearchError("research.deepseek_http_error", status=e.code, detail=detail) from e
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:  # IncompleteRead: the stream broke off
                 raise ResearchError("research.deepseek_unreachable", reason=str(getattr(e, "reason", e))) from e
             try:
                 return _parse_json(call["content"])
@@ -749,7 +797,9 @@ def extract_page(company: str, page: dict, model: str, trace: Trace | None = Non
             raise
         return {"same_company": False, "page_type": "", "facts": []}
     facts = [str(f).strip() for f in out.get("facts") or [] if str(f).strip()] if isinstance(out, dict) else []
-    same = bool(out.get("same_company", True)) or page["official"]
+    raw = out.get("same_company", True)
+    same = {"true": True, "false": False}.get(raw.strip().lower(), True) if isinstance(raw, str) else bool(raw)
+    same = same or page["official"]
     return {"same_company": same, "page_type": _page_key(out, page), "facts": facts if same else []}
 
 
@@ -759,6 +809,8 @@ def _web_text(pages: list[dict]) -> str:
         if not p["facts"]:
             continue
         tag = "官网" if p["official"] else PAGE_TYPES.get(p["page_type"], "网页")
+        if p.get("ai_text"):
+            tag += "，仅搜索摘要"
         lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
         lines += [f"- {f}" for f in p["facts"]]
         if p["dispatch_licenses"]:
@@ -767,9 +819,9 @@ def _web_text(pages: list[dict]) -> str:
 
 
 def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", lang: str = "zh",
-                  trace: Trace | None = None) -> dict:
+                  trace: Trace | None = None, degree: str = "master") -> dict:
     words = RESULT_WORDS.get(lang, RESULT_WORDS["zh"])
-    system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"],
+    system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"], degree=degree_label(degree),
                                   output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]))
     messages = [
         {"role": "system", "content": system},
@@ -845,11 +897,13 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
         say("research.stage_followup" if code == "research.stage_search" else code, done, total)
 
     try:
-        extra = gather_followup(company, topics, {p["url"] for p in pages}, progress)
+        extra = gather_followup(company, topics, {p["url"] for p in pages}, progress,
+                                provider=trace.provider if trace else None, fresh=True, degree=degree)
     except SearchUnavailable:
         extra = []
     for n, page in enumerate(extra, len(pages) + 1):
         page["n"] = n
+        page["ai_text"] = bool(page.get("from_search")) and (trace.provider if trace else None) not in (None, "deepseek")
     with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
         for page, got in zip(extra, pool.map(lambda p: extract_page(company, p, model, trace), extra)):
             page.update(got)
@@ -858,13 +912,13 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
     material = _followup_material(pages, topics)
     if not material:
         return report
-    degree_label = GRAD_BENCHMARKS.get(degree, GRAD_BENCHMARKS["master"])[0]
+    label = degree_label(degree)
     pay = report.get("pay") if isinstance(report.get("pay"), dict) else {}
     employment = report.get("employment") if isinstance(report.get("employment"), dict) else {}
     system = FOLLOWUP_PROMPT.format(
         company=company,
-        tasks="\n".join(f"- {FOLLOWUP_TOPICS[t][0]}" for t in topics).replace("{degree}", degree_label),
-        shape=", ".join(FOLLOWUP_TOPICS[t][1] for t in topics).replace("{degree}", degree_label),
+        tasks="\n".join(f"- {FOLLOWUP_TOPICS[t][0]}" for t in topics).replace("{degree}", label),
+        shape=", ".join(FOLLOWUP_TOPICS[t][1] for t in topics).replace("{degree}", label),
         output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]),
     )
     known = {"pay": {k: v for k, v in pay.items() if v is not None},
@@ -894,14 +948,14 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
     got = part("salary")
     if _found(got.get("text"), cited_ok):
         for key in ("monthly_total", "base_salary", "fixed_overtime_pay", "fixed_overtime_hours"):
-            if pay.get(key) is None:
+            if _num(pay.get(key)) is None:
                 pay[key] = _num(got.get(key))
         fill_text("monthly_salary", got["text"])
     got = part("allowances")
     items = _allowance_items(got.get("items"), cited_ok)
     if items:
         report["allowance_items"] = items
-        if pay.get("allowances") is None:
+        if _num(pay.get("allowances")) is None:
             pay["allowances"] = _num(got.get("allowances_total"))
         if _found(got.get("text"), cited_ok):
             fill_text("allowances", got["text"])
@@ -973,6 +1027,252 @@ def apply_dispatch(report: dict, pages: list[dict]) -> dict:
     return report
 
 
+# ---------- numbers checked against the sources ----------
+
+FIRST_HAND_LABELS = re.compile(r"募集要[项項]|消息|邮件|郵件|メール|メッセージ|posting|message|mail", re.I)
+# pay fields whose number must stand in a source; derived ones (base from total) are worked out after the check
+PAY_CHECKED = ("monthly_total", "base_salary", "fixed_overtime_pay", "fixed_overtime_hours", "bonus_months")
+PAY_TEXTS = {  # the employment texts whose citations say where a pay number comes from
+    "monthly_total": ("monthly_salary", "salary_breakdown"), "base_salary": ("monthly_salary", "salary_breakdown"),
+    "fixed_overtime_pay": ("salary_breakdown", "monthly_salary"), "fixed_overtime_hours": ("salary_breakdown", "monthly_salary"),
+    "bonus_months": ("bonus",), "allowances": ("allowances", "salary_breakdown"),
+}
+
+
+# review sites by host: the review rating says which one it comes from (their scales differ)
+REVIEW_SITES = {
+    "openwork.jp": "OpenWork", "syukatsu-kaigi.jp": "就活会議", "onecareer.jp": "ONE CAREER",
+    "en-hyouban.com": "エン カイシャの評判", "jobtalk.jp": "転職会議", "career.levtech.jp": "レバテック",
+}
+# OpenWork's company-wide rating: the number right before the list of rating labels (「3.31 待遇面の満足度 社員の士気
+# …」), or 「総合評価 3.31」; a single reviewer's is 「回答者による総合評価 3.6 回答日 … 待遇面の満足度 4.0」, not taken
+OPENWORK_RATING = [
+    re.compile(r"(?<![\d.])([1-5]\.\d{1,2})\s+待遇面の満足度\s+(?![\s\d.])"),
+    re.compile(r"(?<!回答者による)総合評価\s*[:：]?\s*([1-5]\.\d{1,2})(?![\d.])"),
+]
+
+
+def _review_site(url: str) -> str:
+    host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
+    return next((name for h, name in REVIEW_SITES.items() if host == h or host.endswith("." + h)), host)
+
+
+def prefer_openwork(report: dict, pages: list[dict]) -> dict:
+    """The review rating is OpenWork's company-wide one whenever a fetched OpenWork page about this company shows it,
+    whatever site the model took it from: one scale from company to company. Read from the page text, so it is checked
+    like any other number; without such a page the model's rating (another site's) stays."""
+    metrics, sources = report.setdefault("metrics", {}), report.setdefault("metric_sources", {})
+    for page in pages:
+        if not page.get("facts") or page.get("ai_text") or _review_site(page["url"]) != "OpenWork":
+            continue
+        if "/compa/" in page["url"]:
+            continue  # a comparison page: another company's rating stands next to this one's
+        for pattern in OPENWORK_RATING:
+            m = pattern.search(page.get("text") or "")
+            if m:
+                metrics["review_rating"] = float(m.group(1))
+                sources["review_rating"] = f"[{page['n']}]（OpenWork）"
+                return report
+    return report
+
+
+def mark_review_site(report: dict, pages: list[dict]) -> dict:
+    """Which site the (checked) review rating comes from, shown next to it."""
+    cited = [int(n) for n in CITE.findall((report.get("metric_sources") or {}).get("review_rating") or "")]
+    by_n = {p["n"]: p for p in pages}
+    has_rating = (report.get("metrics") or {}).get("review_rating") is not None
+    report["review_site"] = next((_review_site(by_n[n]["url"]) for n in cited if n in by_n), None) if has_rating else None
+    return report
+
+
+def split_metric_sources(report: dict) -> dict:
+    """metrics come as {key: {value, source}}: the numbers stay in metrics, the sources go to metric_sources
+    (an older answer with bare numbers has no source, so its numbers are not scored)."""
+    raw = report.get("metrics") if isinstance(report.get("metrics"), dict) else {}
+    metrics, sources = {}, {}
+    for key in METRICS:
+        item = raw.get(key)
+        if isinstance(item, dict):
+            metrics[key], sources[key] = item.get("value"), str(item.get("source") or "").strip()
+        else:
+            metrics[key], sources[key] = item, ""
+    report["metrics"], report["metric_sources"] = metrics, sources
+    return report
+
+
+def _amounts(text: str) -> list[float]:
+    """Every number in a text, also as yen where it is written with 万 / 千 (26万 -> 260000, 26万5千 / 26万5000 -> 265000,
+    260千円 -> 260000). Full-width digits and thousands separators are read too."""
+    text = unicodedata.normalize("NFKC", text or "").replace(",", "").replace("，", "")
+    out = []
+    for m in re.finditer(r"(\d+(?:\.\d+)?)\s*(万|千)?(?:\s*(\d+(?:\.\d+)?)\s*(千)?)?", text):
+        a, unit, b, unit2 = m.group(1), m.group(2), m.group(3), m.group(4)
+        v = float(a)
+        out.append(v)
+        if unit == "万":
+            yen = v * 10_000
+            if b is not None:
+                yen += float(b) * (1_000 if unit2 == "千" else 1) if (unit2 or len(b.split(".")[0]) == 4) else 0
+                out.append(float(b))
+            out += [v * 10_000, yen]
+        elif unit == "千":
+            out.append(v * 1_000)
+            if b is not None:
+                out.append(float(b))
+        elif b is not None:
+            out.append(float(b))
+    return out
+
+
+def _stands_in(value: float, amounts: list[float]) -> bool:
+    """value is one of the numbers (rounding allowed: 3.72 for 3.7, 15.94 for 15.9)."""
+    tol = max(abs(value) * 0.005, 0.051)
+    return any(abs(a - value) <= tol for a in amounts)
+
+
+class _Sources:
+    """The texts the numbers are checked against: each fetched page by its number (not the pages whose text is only a
+    search AI's account of them, nor pages without facts) and the first-hand material (postings, messages, mails)."""
+
+    def __init__(self, pages: list[dict], first_hand: str):
+        self.pages = {p["n"]: p for p in pages if p["facts"] and not p.get("ai_text")}
+        self.ai_pages = {p["n"] for p in pages if p.get("ai_text")}
+        # employee-review pages (OpenWork, 就活会議 …, or judged a review page when extracted)
+        self.reviews = {p["n"] for p in pages
+                        if p.get("page_type") == "review" or _review_site(p.get("url") or "") in REVIEW_SITES.values()}
+        self.first_hand = first_hand
+        self._cache: dict = {}
+
+    def amounts(self, key) -> list[float]:
+        if key not in self._cache:
+            text = self.first_hand if key == "first_hand" else self.pages[key]["text"] if key in self.pages else ""
+            self._cache[key] = _amounts(text)
+        return self._cache[key]
+
+    def cited(self, *texts) -> list:
+        """The sources the texts cite: page numbers ([n] of pages that can be checked) and 'first_hand'."""
+        keys = []
+        for text in texts:
+            text = str(text or "")
+            keys += [int(n) for n in CITE.findall(text) if int(n) in self.pages]
+            if FIRST_HAND_LABELS.search(re.sub(r"\[\d+\]", "", text)):
+                keys.append("first_hand")
+        return list(dict.fromkeys(keys))
+
+    def found(self, value: float, keys: list) -> bool:
+        return any(_stands_in(value, self.amounts(k)) for k in keys)
+
+    def found_beyond_reviews(self, value: float, keys: list) -> bool:
+        return self.found(value, [k for k in keys if k not in self.reviews])
+
+
+def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
+    """Every number that is scored or shown as a money card has to stand in the source it comes from: pay in the pages
+    the salary / bonus texts cite (any checkable page when they cite none), an allowance or housing amount in the pages
+    its own text cites, a metric in the source written next to it. A number that is not there is dropped (null: not
+    scored) and listed in report["unverified"] with what it was, so the page can show it as unchecked.
+    The model's own arithmetic (a bonus worked out from 年収, method 'estimated') is not looked for: it is marked as such."""
+    src = _Sources(pages, first_hand)
+    every_page = list(src.pages)
+    unverified, checked = [], 0
+    # allowance amounts (housing included) that only employee reviews give: shown in the text, not added to the pay
+    # scored (they vary between reviewers and often hold only for some)
+    review_only: list[dict] = []
+    allowances_from_items = False
+
+    def drop(field: str, code: str, value, reason: str, **params):
+        unverified.append({"field": field, "code": code, "value": value, "reason": f"research.unverified_{reason}",
+                           "params": params})
+
+    pay = report.get("pay") if isinstance(report.get("pay"), dict) else {}
+    employment = report.get("employment") if isinstance(report.get("employment"), dict) else {}
+    for key in (*PAY_CHECKED, "allowances"):
+        value = _num(pay.get(key))
+        if value is None:
+            continue
+        if key == "bonus_months" and report.get("bonus_method") == "estimated":
+            continue
+        checked += 1
+        keys = src.cited(*(employment.get(t) for t in PAY_TEXTS[key])) or every_page
+        if key == "allowances":
+            fixed = [a["amount"] for a in report.get("allowance_items") or [] if a.get("fixed") and a.get("amount")]
+            if fixed and abs(sum(fixed) - value) <= max(value * 0.01, 1):
+                allowances_from_items = True
+                continue  # the sum of the listed fixed allowances (each checked below)
+        if not src.found(value, keys):
+            pay[key] = None
+            drop(f"pay.{key}", f"research.check_{key}", value, "not_found")
+        elif key == "allowances" and not src.found_beyond_reviews(value, keys):
+            pay[key] = None
+            review_only.append({"field": "pay.allowances", "code": "research.check_allowances", "value": value, "params": {}})
+    report["pay"] = pay
+
+    for item in report.get("allowance_items") or []:
+        if item.get("amount") is None:
+            continue
+        checked += 1
+        cited = src.cited(item.get("condition"))
+        if not src.found(item["amount"], cited):
+            drop("allowance_items.amount", "research.check_allowance_amount", item["amount"], "not_found", name=item["name"])
+            item["amount"] = None
+        elif not src.found_beyond_reviews(item["amount"], cited):
+            review_only.append({"field": "allowance_items.amount", "code": "research.check_allowance_amount",
+                                "value": item["amount"], "params": {"name": item["name"]}})
+            item["amount"] = None
+    if allowances_from_items:  # the sum goes down with the items taken out
+        fixed = [a["amount"] for a in report.get("allowance_items") or [] if a.get("fixed") and a.get("amount")]
+        report["pay"]["allowances"] = sum(fixed) if fixed else None
+
+    housing = report.get("housing") if isinstance(report.get("housing"), dict) else {}
+    for number, text_key in (("allowance_amount", "housing_allowance"), ("company_housing_rent", "company_housing")):
+        value = _num(housing.get(number))
+        if value is None or value == 0:
+            continue  # 0 = no rent to pay: nothing to look for
+        checked += 1
+        cited = src.cited(housing.get(text_key))
+        if not src.found(value, cited):
+            housing[number] = None
+            drop(f"housing.{number}", f"research.check_{number}", value, "not_found")
+        elif number == "allowance_amount" and not src.found_beyond_reviews(value, cited):
+            housing[number] = None  # the text keeps what the reviews say
+            review_only.append({"field": "housing.allowance_amount", "code": "research.check_allowance_amount_housing",
+                                "value": value, "params": {}})
+
+    metrics, sources = report.get("metrics") or {}, report.get("metric_sources") or {}
+    for key in METRICS:
+        value = _num(metrics.get(key))
+        if value is None:
+            metrics[key] = None
+            continue
+        checked += 1
+        keys = src.cited(sources.get(key))
+        if not keys:
+            ai = any(int(n) in src.ai_pages for n in CITE.findall(sources.get(key) or ""))
+            drop(f"metrics.{key}", f"research.metric_{key}", value, "ai_text" if ai else "no_source")
+            metrics[key] = None
+        elif not src.found(value, keys):
+            drop(f"metrics.{key}", f"research.metric_{key}", value, "not_found", source=sources.get(key))
+            metrics[key] = None
+        else:
+            metrics[key] = value
+    report["metrics"] = metrics
+    report["unverified"] = unverified
+    report["review_only"] = review_only
+    report["verification"] = {"checked": checked, "unverified": len(unverified)}
+    return report
+
+
+def compare_posting_salary(report: dict, db: sqlite3.Connection, offer_id: int | None) -> dict:
+    """The monthly pay of this offer's own 募集要項 next to the one found on the web: not scored (the score compares
+    public pay across companies), shown so a large difference gets checked."""
+    row = db.execute("SELECT MAX(salary_monthly) FROM job_postings WHERE offer_id = ?", (offer_id,)).fetchone() if offer_id else None
+    posting = row[0] if row and row[0] else None
+    web = (report.get("pay") or {}).get("monthly_total")
+    report["posting_salary"] = posting
+    report["posting_salary_gap"] = round(web / posting - 1, 3) if posting and web else None
+    return report
+
+
 def score_report(report: dict) -> dict:
     """Clamp the per-dimension scores and add the weighted 0-100 total and a grade.
     Without a salary score there is no total: the headline number would otherwise look like a full assessment."""
@@ -1011,11 +1311,12 @@ def save_report(db: sqlite3.Connection, offer: dict, report: dict, model: str) -
                report = excluded.report, model = excluded.model, created_at = excluded.created_at""",
         (offer["company"], offer["id"], report["total"], json.dumps(report, ensure_ascii=False), model, created),
     )
-    # the offers' 月收 follow the monthly pay found on the web; left as they are when none was found
+    # the monthly pay found on the web fills in the offers' 月收 only where none is entered: what the user typed (often
+    # the actual offer) is never overwritten; the report shows the difference instead
     monthly = (report.get("pay") or {}).get("monthly_total")
     if monthly:
-        db.execute("UPDATE offers SET salary_min = ?, salary_max = ?, updated_at = ? WHERE company = ?",
-                   (round(monthly), round(monthly), created, offer["company"]))
+        db.execute("UPDATE offers SET salary_min = ?, salary_max = ?, updated_at = ? WHERE company = ? AND salary_min IS NULL"
+                   " AND salary_max IS NULL", (round(monthly), round(monthly), created, offer["company"]))
     db.commit()
     return {"company": offer["company"], "model": model, "created_at": created, **report}
 
@@ -1123,8 +1424,9 @@ def _start_run(db: sqlite3.Connection, offer: dict, model: str) -> int:
     ).lastrowid
     db.execute(
         "DELETE FROM research_runs WHERE company = ? AND id NOT IN"
-        " (SELECT id FROM research_runs WHERE company = ? ORDER BY id DESC LIMIT ?)",
-        (offer["company"], offer["company"], RUNS_KEPT),
+        " (SELECT id FROM research_runs WHERE company = ? ORDER BY id DESC LIMIT ?)"
+        " AND id IS NOT (SELECT json_extract(report, '$.run_id') FROM company_reports WHERE company = ?)",  # the report's own run stays
+        (offer["company"], offer["company"], RUNS_KEPT, offer["company"]),
     )
     db.commit()
     return run_id
@@ -1164,6 +1466,7 @@ def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str
         raise ResearchError("research.no_api_key" if provider == "deepseek" else "research.llm_not_logged_in",
                             **({} if provider == "deepseek" else {"provider": PROVIDERS[provider]}))
     trace = trace or Trace()
+    trace.provider = provider
     # one model for the whole run, so every stage of a report comes from the same model
     model = current_model(db)
     run_id = _start_run(db, offer, model)
@@ -1186,10 +1489,13 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
         if progress:
             progress(code, done, total)
 
+    degree = get_settings(db)["degree"]  # the applicant's: searched for, and the 初任給 tier taken
     try:
-        pages = gather(offer["company"], say)
+        pages = gather(offer["company"], say, provider=trace.provider, fresh=True, degree=degree)
     except SearchUnavailable as e:
         raise ResearchError(e.code, **e.params) from e
+    for page in pages:  # ChatGPT / Gemini: a search result's text is the AI's account of the page, not the page
+        page["ai_text"] = bool(page.get("from_search")) and trace.provider not in (None, "deepseek")
     if not pages:
         # no web material at all: a report built on nothing would look like a real assessment, so don't save it
         raise ResearchError("research.no_pages")
@@ -1201,17 +1507,21 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
             page.update(got)
             say("research.stage_extract", i, len(pages))
 
+    if not any(p["facts"] for p in pages):
+        # every extraction failed (rate limit, the AI unreachable): a report from the model's memory must not replace a real one
+        raise ResearchError("research.extract_failed")
+
     say("research.stage_summarize", 0, 1)
     postings = _postings(db, offer["id"])
-    degree = get_settings(db)["degree"]
-    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang, trace)
+    report = call_deepseek(offer, model, _first_hand(db, offer["id"], postings), _web_text(pages), lang, trace, degree)
+    report = split_metric_sources(report)
     report = deepen_required(report, offer, pages, model, degree, lang, trace, say)
     report["run_id"] = run_id
     used = {p["n"] for p in pages if p["facts"]}
     report["sources"] = [
         {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
          "page_type": "research.page_type_official" if p["official"] else f"research.page_type_{p['page_type'] or 'other'}",
-         "facts": len(p["facts"]), "used": p["n"] in used}
+         "facts": len(p["facts"]), "used": p["n"] in used, "ai_text": bool(p.get("ai_text"))}
         for p in pages
     ]
     report["official_site"] = next((p["url"] for p in pages if p["official"]), None)
@@ -1221,8 +1531,12 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     for item in (report.get("scores") or {}).values() if isinstance(report.get("scores"), dict) else ():
         if isinstance(item, dict):
             item.pop("basis", None)  # only the computed scores may claim a data basis
+    report = prefer_openwork(report, pages)
+    report = verify_numbers(report, pages, _first_hand(db, offer["id"], postings, media=False))
+    report = mark_review_site(report, pages)
     report = apply_salary(report, degree)
     report = apply_metrics(report, _posting_metrics(postings))
+    report = compare_posting_salary(report, db, offer["id"])
     return save_report(db, offer, score_report(report), model)
 
 
@@ -1259,6 +1573,23 @@ def call_view(call: dict, full: bool = True) -> dict:
     return view
 
 
+_researching: set[str] = set()  # companies being researched now, by a single run or the batch: never two runs of one company
+_researching_lock = threading.Lock()
+
+
+def claim_company(company: str) -> bool:
+    with _researching_lock:
+        if company in _researching:
+            return False
+        _researching.add(company)
+        return True
+
+
+def release_company(company: str) -> None:
+    with _researching_lock:
+        _researching.discard(company)
+
+
 class ResearchJobs:
     """Single-offer research runs in the background (it takes a few minutes); the page polls the stage."""
 
@@ -1278,8 +1609,9 @@ class ResearchJobs:
         return job
 
     def is_running(self, company: str) -> bool:
-        with self._lock:
-            return any(j.get("running") and j.get("company") == company for j in self._jobs.values())
+        """A run of this company is under way, a single one or the batch's."""
+        with _researching_lock:
+            return company in _researching
 
     def call_messages(self, offer_id: int, call_id: int) -> list[dict] | None:
         """The full prompt of one call of the running job (the live view only carries a preview)."""
@@ -1294,8 +1626,8 @@ class ResearchJobs:
 
     def start(self, offer: dict, lang: str = "zh") -> bool:
         with self._lock:
-            # one run per company: offers of the same company share a report
-            if any(j.get("running") and j.get("company") == offer["company"] for j in self._jobs.values()):
+            # one run per company: offers of the same company share a report (the batch counts too)
+            if not claim_company(offer["company"]):
                 return False
             self._jobs[offer["id"]] = {"running": True, "company": offer["company"], "code": "research.stage_prepare",
                                        "params": {}, "done": 0, "total": 0,
@@ -1321,6 +1653,7 @@ class ResearchJobs:
             with self._lock:
                 self._traces.pop(offer["id"], None)
             self._set(offer["id"], running=False, finished_at=now_iso())
+            release_company(offer["company"])
 
 
 research_jobs = ResearchJobs()
@@ -1400,6 +1733,10 @@ class BatchResearch:
                         return
                     offer, lang = self._queue.pop(0)
                     self._state.update(current=offer["company"], current_id=offer["id"], code="", params={})
+                if not claim_company(offer["company"]):  # researched from its own page right now: that run makes the report
+                    with self._lock:
+                        self._state["done"] += 1
+                    continue
                 try:
                     research_offer(db, offer,
                                    lambda code, done, total: self._update(code=code, params={"done": done, "total": total}),
@@ -1413,6 +1750,8 @@ class BatchResearch:
                     with self._lock:
                         self._state["errors"].append({"company": offer["company"], "code": "research.failed",
                                                       "params": {"detail": str(e)}})
+                finally:
+                    release_company(offer["company"])
                 with self._lock:
                     self._state["done"] += 1
         finally:

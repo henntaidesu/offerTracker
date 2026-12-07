@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../api'
 import { toast } from '../toast'
 import AnalyzeAllCard from '../components/AnalyzeAllCard.vue'
+import CompanyLogo from '../components/CompanyLogo.vue'
+import SourceIcon from '../components/SourceIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import UnreadTags from '../components/UnreadTags.vue'
 import { EVENT_MAP, STATUSES, daysUntil, eventTitle, formatDate, formatDateTime } from '../constants'
@@ -63,13 +65,6 @@ function dueLabel(d) {
 
 <template>
   <div class="page">
-    <div class="page-head">
-      <div>
-        <h1>{{ $t('dashboard.title') }}</h1>
-        <p>{{ $t('dashboard.subtitle') }}</p>
-      </div>
-    </div>
-
     <div v-if="!stats" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
@@ -80,15 +75,23 @@ function dueLabel(d) {
           <span class="muted">{{ $t('dashboard.unreadSummary', { companies: stats.unread.companies, messages: stats.unread.messages, mails: stats.unread.mails }) }}</span>
         </div>
         <div class="card-body">
-          <ul class="ulist">
-            <li v-for="o in stats.unread.items" :key="o.id">
-              <RouterLink :to="`/offers/${o.id}`" class="uco" :title="o.position">{{ o.company }}</RouterLink>
-              <UnreadTags :id="o.id" :messages="o.unread_messages" :mails="o.unread_mails" />
-            </li>
-          </ul>
-          <RouterLink v-if="stats.unread.companies > stats.unread.items.length" to="/offers?status=all" class="umore">
-            {{ $t('dashboard.unreadMore', { n: stats.unread.companies - stats.unread.items.length }) }}
-          </RouterLink>
+          <div class="ucards">
+            <RouterLink v-for="o in stats.unread.items" :key="o.id" :to="`/offers/${o.id}`" class="ucard">
+              <CompanyLogo :offer="o" :size="36" />
+              <div class="utext">
+                <div class="uline">
+                  <span class="uco">{{ o.company }}</span>
+                  <SourceIcon :source="o.source" icon-only />
+                  <StatusBadge :status="o.status" />
+                </div>
+                <span class="upos muted" :title="o.position">{{ o.position }}</span>
+              </div>
+              <div class="uside">
+                <span class="utags"><UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" /></span>
+                <span v-if="o.latest_at" class="num muted">{{ formatDateTime(o.latest_at) }}</span>
+              </div>
+            </RouterLink>
+          </div>
         </div>
       </section>
 
@@ -211,13 +214,25 @@ function dueLabel(d) {
 
 <style scoped>
 .unread { margin-bottom: 14px; border-color: var(--accent); }
-.ulist { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 14px; }
-.ulist li { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 5px; }
-.ulist li:hover { background: var(--surface-2); }
-.uco { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.uco:hover { color: var(--accent); }
-.umore { display: inline-block; margin: 8px 8px 0; font-size: 12px; color: var(--accent); }
-.umore:hover { text-decoration: underline; }
+.ucards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; container-type: inline-size; }
+.ucard {
+  min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 12px; background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; transition: border-color .15s;
+}
+.ucard:hover { border-color: var(--accent); }
+.utext { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.uline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.uline > :not(.uco) { flex: none; }
+.uco, .upos { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.uco { font-size: 13px; font-weight: 600; }
+.upos { font-size: 12px; }
+.uside { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; }
+.utags { display: flex; gap: 4px; }
+/* narrow two-column cards: tighter padding, smaller logo gap, date under the tags stays */
+@container (max-width: 900px) {
+  .ucard { gap: 8px; padding: 8px 10px; }
+  .uside { font-size: 11px; }
+}
 
 .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 14px; }
 .kpi { display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; transition: border-color .15s; }
@@ -263,6 +278,9 @@ function dueLabel(d) {
 @media (max-width: 1100px) {
   .kpis { grid-template-columns: repeat(3, 1fr); }
   .grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .ucards { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
   .kpis { grid-template-columns: 1fr 1fr; }

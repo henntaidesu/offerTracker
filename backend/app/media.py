@@ -1,0 +1,337 @@
+"""视频分析: a video (or audio recording) uploaded on the 图片 tab is transcribed on this computer with faster-whisper (PyAV, which
+it brings along, decodes any format: no ffmpeg needed), and the transcript goes to the AI chosen on the settings page (research._chat),
+which says what the video is about: what kind of video it is, a summary, the key points with the time they come up, what the user
+should note, and questions worth asking the company.
+
+The speech model (settings page: whisper_model) is downloaded once into data/whisper/<model>. One transcription runs at a time,
+since it takes every CPU core: the others wait as queued. The transcript is kept, so analyzing again (another AI, another language)
+only repeats the AI call; full=true transcribes again too. A run can be stopped while it waits or transcribes.
+
+Saved per file (media_analyses): transcript [{start, end, text}] (seconds), language, duration, whisper_model,
+result {kind, summary, points: [{title, detail, time, at}], tips, questions} (at = time in seconds or None), model, error, created_at.
+"""
+import json
+import os
+import sqlite3
+import threading
+import traceback
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from .database import DATA_DIR, IMAGES_DIR, connect, get_db, get_settings, now_iso
+from .i18n import get_lang, output_rule
+from .research import ResearchError, _chat, model_name
+from .schedules import NOTE_LANG
+
+router = APIRouter(prefix="/api")
+
+# uploaded next to the images (main.upload_image); the browser plays them from GET /api/images/{id}
+MEDIA_TYPES = {
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov", "video/x-matroska": ".mkv",
+    "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/wav": ".wav", "audio/x-wav": ".wav",
+    "audio/webm": ".weba", "audio/ogg": ".ogg",
+}
+MEDIA_MAX_BYTES = 4 * 1024 ** 3
+
+WHISPER_DIR = DATA_DIR / "whisper"
+WHISPER_MODELS = {"tiny": 75, "base": 145, "small": 484, "medium": 1530, "large-v3-turbo": 1620}  # MB downloaded once
+TRANSCRIPT_CHARS = 60000  # handed to the AI; about three hours of speech
+MAX_POINTS = 12
+MAX_TIPS = 6
+
+PROMPT = """你在帮求职者整理日本公司「{company}」相关的一段视频（文件名：{name}），可能是会社説明会、社員インタビュー、面接录像、选考说明等。
+用户发来的是本地语音识别得到的文字稿，每行开头是该句的时间 [分:秒]。语音识别会有错字，专有名词尤其容易错，请结合上下文理解。
+
+判断这段视频讲了什么，只输出一个 JSON 对象：
+{{
+  "kind": "视频的类型，一个短语，如 会社説明会、社員インタビュー、面接、事業紹介",
+  "summary": "整体讲了什么，3～6 句",
+  "points": [{{"title": "要点（简短）", "detail": "具体内容，保留原文的数字、日期、制度名", "time": "这段内容开始的时间 分:秒"}}],
+  "tips": ["对求职者值得注意的地方：要准备的事、要确认的条件、风险或亮点"],
+  "questions": ["面试或面谈时可以问这家公司的问题（逆質問），针对视频里没讲清楚的地方"]
+}}
+规则：
+- points 按出现的先后，最多 {max_points} 条；tips、questions 各最多 {max_tips} 条，没有就给空数组。
+- 只写文字稿里有的内容，不要编造；听不清、不确定的地方不要猜。
+- time 必须取自文字稿里的时间。
+- 除 JSON 键名外的文字：{note_lang}；公司名、制度名等专有名词保留日文原文。"""
+
+
+class MediaError(Exception):
+    """code = a media.* code the frontend translates."""
+
+    def __init__(self, code: str, **params):
+        super().__init__(code)
+        self.code = code
+        self.params = params
+
+
+class Cancelled(Exception):
+    pass
+
+
+# ---------- runs ----------
+
+_jobs: dict[int, dict] = {}  # image id -> the run under way: {stage, progress, model, cancel}
+_jobs_lock = threading.Lock()
+_transcribing = threading.Lock()  # one transcription at a time
+_loaded: dict[str, object] = {}  # whisper model name -> WhisperModel, only the one used last stays in memory
+
+
+def job_state(image_id: int) -> dict | None:
+    """{stage: queued | download | load | transcribe | analyze, progress: 0..1 or None} of the run under way."""
+    with _jobs_lock:
+        job = _jobs.get(image_id)
+        if job is None:
+            return None
+        stage, progress = job["stage"], job["progress"]
+    if stage == "download":  # the model files grow while they come in
+        folder = WHISPER_DIR / job["model"]
+        got = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if folder.is_dir() else 0
+        progress = min(got / (WHISPER_MODELS[job["model"]] * 1024 * 1024), 0.99)
+    return {"stage": stage, "progress": progress, "model": job["model"]}
+
+
+def _stage(job: dict, stage: str, progress: float | None = None) -> None:
+    if job["cancel"].is_set():
+        raise Cancelled
+    with _jobs_lock:
+        job.update(stage=stage, progress=progress)
+
+
+def _model(name: str, job: dict):
+    """The speech model, downloaded on first use; int8 on the CPU (a GPU needs CUDA libraries the exe does not ship)."""
+    from faster_whisper import WhisperModel
+    from faster_whisper.utils import download_model
+
+    if name in _loaded:
+        return _loaded[name]
+    folder = WHISPER_DIR / name
+    if not (folder / "model.bin").is_file():
+        _stage(job, "download", 0)
+        try:
+            download_model(name, output_dir=str(folder))
+        except Exception as e:  # noqa: BLE001  no network, Hugging Face unreachable, disk full
+            raise MediaError("media.download_failed", detail=str(e)[:300]) from e
+    _stage(job, "load")
+    _loaded.clear()
+    _loaded[name] = WhisperModel(str(folder), device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
+    return _loaded[name]
+
+
+def decode(path) -> "np.ndarray":
+    """The sound track as 16 kHz mono float32, what the model takes. Done here rather than by faster-whisper's own
+    decode_audio, which passes PyAV arguments newer PyAV releases no longer accept."""
+    import av
+    import numpy as np
+
+    try:
+        with av.open(str(path)) as container:
+            if not container.streams.audio:
+                raise MediaError("media.no_audio")
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=16000)
+            chunks = []
+            for frame in container.decode(audio=0):
+                chunks += [f.to_ndarray().ravel() for f in resampler.resample(frame)]
+            chunks += [f.to_ndarray().ravel() for f in resampler.resample(None)]
+    except av.FFmpegError as e:
+        raise MediaError("media.decode_failed", detail=str(e)[:300]) from e
+    if not chunks:
+        raise MediaError("media.no_audio")
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
+def transcribe(path, name: str, prompt: str, job: dict) -> tuple[list[dict], str, float]:
+    """-> ([{start, end, text}], language, duration). prompt (the company name) helps with the proper nouns."""
+    model = _model(name, job)
+    _stage(job, "transcribe", 0)
+    audio = decode(path)
+    segments, info = model.transcribe(audio, beam_size=5, vad_filter=True, condition_on_previous_text=False,
+                                      initial_prompt=prompt or None)
+    out = []
+    for seg in segments:  # transcribed lazily, one segment after the other
+        if job["cancel"].is_set():
+            raise Cancelled
+        if text := seg.text.strip():
+            out.append({"start": round(seg.start, 1), "end": round(seg.end, 1), "text": text})
+        with _jobs_lock:
+            job["progress"] = min(seg.end / info.duration, 1) if info.duration else None
+    return out, info.language, round(info.duration, 1)
+
+
+def clock(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def _seconds(text: str) -> float | None:
+    try:
+        parts = [float(p) for p in str(text).strip().strip("[]").split(":")]
+    except ValueError:
+        return None
+    if not 2 <= len(parts) <= 3:
+        return None
+    return sum(p * 60 ** i for i, p in enumerate(reversed(parts)))
+
+
+def _texts(value, limit: int) -> list[str]:
+    return [str(v).strip() for v in value if str(v).strip()][:limit] if isinstance(value, list) else []
+
+
+def summarize(company: str, name: str, transcript: list[dict], language: str, duration: float, lang: str) -> tuple[dict, str]:
+    """One AI call over the transcript -> (result, model)."""
+    lines, size = [], 0
+    for seg in transcript:
+        line = f"[{clock(seg['start'])}] {seg['text']}"
+        size += len(line) + 1
+        if size > TRANSCRIPT_CHARS:
+            lines.append("（文字稿过长，后面的部分省略）")
+            break
+        lines.append(line)
+    system = PROMPT.format(company=company, name=name or "-", max_points=MAX_POINTS, max_tips=MAX_TIPS, note_lang=NOTE_LANG[lang]) + output_rule(lang)
+    user = f"文字稿（识别出的语言：{language or '-'}，时长 {clock(duration or 0)}）：\n" + "\n".join(lines)
+    model = model_name()
+    out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model, temperature=0.2)
+    points = []
+    for p in out.get("points") if isinstance(out.get("points"), list) else []:
+        if isinstance(p, dict) and (p.get("title") or p.get("detail")):
+            time = str(p.get("time") or "").strip()
+            points.append({"title": str(p.get("title") or "").strip(), "detail": str(p.get("detail") or "").strip(),
+                           "time": time, "at": _seconds(time)})
+    return {"kind": str(out.get("kind") or "").strip(), "summary": str(out.get("summary") or "").strip(),
+            "points": points[:MAX_POINTS], "tips": _texts(out.get("tips"), MAX_TIPS),
+            "questions": _texts(out.get("questions"), MAX_TIPS)}, model
+
+
+def _save(db: sqlite3.Connection, image_id: int, **fields) -> None:
+    db.execute("INSERT OR IGNORE INTO media_analyses (image_id, created_at) VALUES (?, ?)", (image_id, now_iso()))
+    db.execute(f"UPDATE media_analyses SET {', '.join(f'{k} = ?' for k in fields)} WHERE image_id = ?", (*fields.values(), image_id))
+    db.commit()
+
+
+def _run(image_id: int, job: dict, lang: str, full: bool) -> None:
+    db = connect()
+    try:
+        image = fetch_media(db, image_id)
+        company = db.execute("SELECT company FROM offers WHERE id = ?", (image["offer_id"],)).fetchone()["company"]
+        saved = saved_analysis(db, image_id)
+        if full or saved is None or saved["transcript"] is None:
+            with _transcribing:
+                transcript, language, duration = transcribe(IMAGES_DIR / image["filename"], job["model"], company, job)
+            _save(db, image_id, transcript=json.dumps(transcript, ensure_ascii=False), language=language, duration=duration,
+                  whisper_model=job["model"], result=None, error=None)
+        else:
+            transcript, language, duration = saved["transcript"], saved["language"], saved["duration"]
+        if not transcript:
+            raise MediaError("media.no_speech")
+        _stage(job, "analyze")
+        result, model = summarize(company, image["name"], transcript, language, duration, lang)
+        _save(db, image_id, result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
+    except Cancelled:
+        pass  # a transcript finished before stays
+    except (MediaError, ResearchError) as e:
+        _fail(db, image_id, {"code": e.code, "params": e.params})
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc()
+        _fail(db, image_id, {"code": "media.failed", "params": {"detail": str(e)[:300]}})
+    finally:
+        db.close()
+        with _jobs_lock:
+            _jobs.pop(image_id, None)
+
+
+def _fail(db: sqlite3.Connection, image_id: int, error: dict) -> None:
+    try:
+        _save(db, image_id, error=json.dumps(error, ensure_ascii=False))
+    except sqlite3.IntegrityError:
+        pass  # the file was deleted meanwhile
+
+
+def start(image_id: int, lang: str, full: bool, whisper_model: str) -> None:
+    with _jobs_lock:
+        if image_id in _jobs:
+            raise HTTPException(409, detail={"code": "media.running"})
+        job = _jobs[image_id] = {"stage": "queued", "progress": None, "model": whisper_model, "cancel": threading.Event()}
+    threading.Thread(target=_run, args=(image_id, job, lang, full), daemon=True).start()
+
+
+def cancel(image_id: int) -> None:
+    """Stops the run of this file, if one is under way (it ends at the next segment; a model download is finished first)."""
+    with _jobs_lock:
+        if job := _jobs.get(image_id):
+            job["cancel"].set()
+
+
+# ---------- reading ----------
+
+def fetch_media(db: sqlite3.Connection, image_id: int) -> dict:
+    row = db.execute("SELECT * FROM offer_images WHERE id = ?", (image_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.image_not_found"})
+    if row["mime"] not in MEDIA_TYPES:
+        raise HTTPException(415, detail={"code": "media.not_media"})
+    return dict(row)
+
+
+def saved_analysis(db: sqlite3.Connection, image_id: int) -> dict | None:
+    row = db.execute("SELECT * FROM media_analyses WHERE image_id = ?", (image_id,)).fetchone()
+    if row is None:
+        return None
+    out = dict(row)
+    for key in ("transcript", "result", "error"):
+        out[key] = json.loads(out[key]) if out[key] else None
+    out.pop("image_id")
+    return out
+
+
+def read(db: sqlite3.Connection, image_id: int) -> dict:
+    """{transcript, language, duration, whisper_model, result, model, error, created_at} as saved (all null before the first
+    run) plus job: the run under way ({stage, progress, model}) or null."""
+    fetch_media(db, image_id)
+    saved = saved_analysis(db, image_id) or dict.fromkeys(
+        ("transcript", "language", "duration", "whisper_model", "result", "model", "error", "created_at"))
+    return {**saved, "job": job_state(image_id)}
+
+
+def media_notes(db: sqlite3.Connection, offer_id: int, chars: int = 5000) -> str:
+    """What the analyzed videos of a company say, as prompt text for the other AI features (公司背调 reads it as first-hand
+    material, 逆質問 as what the company said): kind, summary and key points of each, newest first, within chars."""
+    rows = db.execute(
+        "SELECT i.name, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id"
+        " WHERE i.offer_id = ? AND a.result IS NOT NULL ORDER BY a.created_at DESC", (offer_id,)).fetchall()
+    parts, left = [], chars
+    for r in rows:
+        try:
+            res = json.loads(r["result"])
+        except json.JSONDecodeError:
+            continue
+        lines = [f"【视频「{r['name'] or '-'}」" + (f" · {res.get('kind')}" if res.get("kind") else "") + f"】{res.get('summary', '')}"]
+        lines += [f"- [{p.get('time') or '-'}] {p.get('title', '')}：{p.get('detail', '')}" for p in res.get("points") or []]
+        text = "\n".join(lines)[:left]
+        parts.append(text)
+        left -= len(text)
+        if left <= 200:
+            break
+    return "\n\n".join(parts)
+
+
+# ---------- routes ----------
+
+@router.get("/images/{image_id}/analysis")
+def read_analysis(image_id: int, db: sqlite3.Connection = Depends(get_db)):
+    return read(db, image_id)
+
+
+@router.post("/images/{image_id}/analyze", status_code=202)
+def analyze(image_id: int, full: bool = False, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    """Starts the analysis in the background (poll GET .../analysis): transcribes the file unless its transcript is saved
+    already (full=true: always), then asks the AI. Nothing is sent anywhere but the transcript to the AI."""
+    fetch_media(db, image_id)
+    start(image_id, lang, full, get_settings(db)["whisper_model"])
+    return read(db, image_id)
+
+
+@router.delete("/images/{image_id}/analyze")
+def stop(image_id: int, db: sqlite3.Connection = Depends(get_db)):
+    cancel(image_id)
+    return read(db, image_id)

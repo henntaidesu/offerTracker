@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from .database import DATA_DIR, add_coded_event, connect, get_db, now_iso
 from .mail import require_login
 from .mailbox import MailError, send_mail
+from .analyze import get_analysis
 from .research import ResearchError, _chat, model_name
 from .schemas import OutboxIn, ReplyDraftIn
 from .sync import JOBS
@@ -34,6 +35,8 @@ SEND_TIMEOUT = 20 * 60  # seconds a Chrome send may take, a hand login included
 SENDER_MODULE = "app.sync.send_message"
 SITE_ACTIONS = ("approve", "decline")  # outbox kinds that answer the offer itself on its site (site_action.py)
 CONTEXT_ITEMS = 6  # earlier mails / messages shown to the model, the one answered included
+OTHER_ITEMS = 4  # the newest items of the other channel (messages for a mail, mails for a message): one thing is often said in both
+OTHER_CHARS = 1200
 ITEM_CHARS = 3000
 _stop = threading.Event()
 _thread: threading.Thread | None = None
@@ -66,6 +69,30 @@ REPLY_PROMPT = """你是求职者的代笔助手。求职者要回复公司「{c
 MAIL_FORM = ("这是邮件：开头写宛名（用对方来信署名里的公司和部署，不确定就写「{company} ご担当者様」），接着「お世話になっております。{name}です。」，"
              "结尾「何卒よろしくお願い申し上げます。」，最后附署名（姓名、学校、学部・学科，按「求职者」一行里登记的原文写；有联系方式时一并附上）。")
 MESSAGE_FORM = "这是招聘平台的站内消息：不要主题、不要长署名；开头一句简短问候（如「お世話になっております。{name}です。」），然后是正文，末尾「よろしくお願いいたします。」即可。"
+COMPOSE_PROMPT = """你是求职者的代笔助手。求职者要主动给公司「{company}」发一封新的{what}（不是回复某一封来信），请写出可以直接发出的正文{subject_rule}。
+规则：
+- 按「求职者的指示」写；没有指示时，根据往来和 AI 分析判断此刻最该联系对方的事（如确认进度、提交材料、询问日程、致谢），只写这一件事。
+- 语言与此前往来一致；往来是日语或没有往来时，写自然、礼貌的日语就活商务文体（です・ます体、敬語）。
+- {form}
+- 简洁，不要长篇客套。「求职者」一行里登记的姓名、学校、学部・学科、联系方式是真实信息，直接使用。
+- 不要编造求职者没有提供的事实：能出席的日期、联系方式、经历、志望理由等；必须由求职者自己决定、而指示里又没写的内容，用「〇〇」占位。
+- 不要使用 Markdown{no_subject}。
+只输出一个 JSON 对象：{json_shape}"""
+REVISE_PROMPT = """你是求职者的代笔助手。下面是求职者准备发给公司「{company}」的{what}回复草稿，草稿可能已经被求职者亲手改过。请按「修改要求」修改它。
+规则：
+- 只改修改要求涉及的地方，其余句子原样保留（尤其是求职者亲手改过的内容、署名、日期和数字），不要顺手润色别处。
+- 修改要求和往来内容冲突时以修改要求为准；但不要编造求职者没有提供的事实，必须由求职者自己决定的内容用「〇〇」占位。
+- 语言和文体与原稿一致（日语保持です・ます体、敬語），{form_hint}
+- 不要写主题行，不要使用 Markdown。
+只输出一个 JSON 对象：{{"body": "修改后的完整回复正文"}}"""
+REVISE_PART_PROMPT = """你是求职者的代笔助手。下面是求职者准备发给公司「{company}」的{what}回复草稿，求职者选中了其中一段，要按「修改要求」只改写这一段。
+规则：
+- 只输出替换「选中的部分」的新文字，它要能原样放回草稿的同一位置，与前后文衔接自然（保留原来的换行习惯）；不要输出草稿的其他部分。
+- 不要编造求职者没有提供的事实；必须由求职者自己决定的内容用「〇〇」占位。
+- 语言和文体与原稿一致（日语保持です・ます体、敬語）；不要使用 Markdown。
+只输出一个 JSON 对象：{{"text": "替换选中部分的新文字"}}"""
+MAIL_HINT = "保留宛名、开头问候、结尾敬语和署名的格式。"
+MESSAGE_HINT = "保持站内消息的简短格式。"
 QUOTE_START = re.compile(r"^\s*(-{2,}\s*(original message|元のメッセージ)|on .{5,100} wrote:|.{0,60}(wrote|書きました)\s*[:：]\s*$|_{10,}\s*$)", re.I)
 
 
@@ -121,15 +148,21 @@ def check_message_site(offer) -> str:
     return source
 
 
-def thread_lines(db: sqlite3.Connection, offer_id: int, kind: str, ref_id: int, mine_addr: str) -> tuple[list[str], dict]:
-    """The conversation up to the item that is answered, oldest first, and that item."""
+def thread_lines(db: sqlite3.Connection, offer_id: int, kind: str, ref_id: int | None, mine_addr: str) -> tuple[list[str], dict | None]:
+    """The conversation up to the item that is answered, oldest first, and that item; without ref_id (a new mail / message)
+    the newest items of the channel and no target."""
     if kind == "mail":
-        target = db.execute("SELECT * FROM emails WHERE id = ? AND offer_id = ?", (ref_id, offer_id)).fetchone()
-        if target is None:
-            raise HTTPException(404, detail={"code": "errors.mail_not_found"})
-        rows = db.execute(
-            "SELECT * FROM emails WHERE offer_id = ? AND (sent_at < ? OR (sent_at = ? AND id <= ?)) ORDER BY sent_at DESC, id DESC LIMIT ?",
-            (offer_id, target["sent_at"], target["sent_at"], ref_id, CONTEXT_ITEMS)).fetchall()
+        if ref_id is None:
+            target = None
+            rows = db.execute("SELECT * FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC LIMIT ?",
+                              (offer_id, CONTEXT_ITEMS)).fetchall()
+        else:
+            target = db.execute("SELECT * FROM emails WHERE id = ? AND offer_id = ?", (ref_id, offer_id)).fetchone()
+            if target is None:
+                raise HTTPException(404, detail={"code": "errors.mail_not_found"})
+            rows = db.execute(
+                "SELECT * FROM emails WHERE offer_id = ? AND (sent_at < ? OR (sent_at = ? AND id <= ?)) ORDER BY sent_at DESC, id DESC LIMIT ?",
+                (offer_id, target["sent_at"], target["sent_at"], ref_id, CONTEXT_ITEMS)).fetchall()
 
         def who(r) -> str:
             return "求职者（我）" if r["sender_addr"] == mine_addr else f"对方 {r['sender_name']} <{r['sender_addr']}>".strip()
@@ -137,12 +170,17 @@ def thread_lines(db: sqlite3.Connection, offer_id: int, kind: str, ref_id: int, 
         def text(r) -> str:
             return f"主题：{r['subject']}\n{own_text(r['body'])[:ITEM_CHARS]}"
     else:
-        target = db.execute("SELECT * FROM messages WHERE id = ? AND offer_id = ?", (ref_id, offer_id)).fetchone()
-        if target is None:
-            raise HTTPException(404, detail={"code": "errors.message_not_found"})
-        rows = db.execute(
-            "SELECT * FROM messages WHERE offer_id = ? AND (sent_at < ? OR (sent_at = ? AND id <= ?)) ORDER BY sent_at DESC, id DESC LIMIT ?",
-            (offer_id, target["sent_at"], target["sent_at"], ref_id, CONTEXT_ITEMS)).fetchall()
+        if ref_id is None:
+            target = None
+            rows = db.execute("SELECT * FROM messages WHERE offer_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?",
+                              (offer_id, CONTEXT_ITEMS)).fetchall()
+        else:
+            target = db.execute("SELECT * FROM messages WHERE id = ? AND offer_id = ?", (ref_id, offer_id)).fetchone()
+            if target is None:
+                raise HTTPException(404, detail={"code": "errors.message_not_found"})
+            rows = db.execute(
+                "SELECT * FROM messages WHERE offer_id = ? AND (sent_at < ? OR (sent_at = ? AND id <= ?)) ORDER BY sent_at DESC, id DESC LIMIT ?",
+                (offer_id, target["sent_at"], target["sent_at"], ref_id, CONTEXT_ITEMS)).fetchall()
 
         def who(r) -> str:
             return "求职者（我）" if r["direction"] == "out" else f"对方 {r['sender']}".strip()
@@ -150,49 +188,158 @@ def thread_lines(db: sqlite3.Connection, offer_id: int, kind: str, ref_id: int, 
         def text(r) -> str:
             return (r["body"] or "")[:ITEM_CHARS]
     rows = list(reversed(rows))
-    if not any(r["id"] == ref_id for r in rows):  # an item without a time sorts out of the query
+    if target is not None and not any(r["id"] == ref_id for r in rows):  # an item without a time sorts out of the query
         rows.append(target)
-    return [f"【{(r['sent_at'] or '时间不详').replace('T', ' ')[:16]} · {who(r)}】\n{text(r)}" for r in rows], dict(target)
+    return [f"【{(r['sent_at'] or '时间不详').replace('T', ' ')[:16]} · {who(r)}】\n{text(r)}" for r in rows], dict(target) if target else None
 
 
-def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
-    kind = payload.kind
+def other_channel(db: sqlite3.Connection, offer_id: int, kind: str, mine_addr: str) -> list[str]:
+    """The newest items of the other channel, oldest first: a company often says the same thing on the site and by mail
+    (a notice there, the details here), so the reply should know both."""
+    if kind == "mail":
+        rows = db.execute("SELECT * FROM messages WHERE offer_id = ? ORDER BY sent_at DESC, id DESC LIMIT ?", (offer_id, OTHER_ITEMS)).fetchall()
+        return [f"【站内消息 · {(r['sent_at'] or '时间不详').replace('T', ' ')[:16]} · "
+                f"{'求职者（我）' if r['direction'] == 'out' else ('对方 ' + (r['sender'] or '')).strip()}】\n{(r['body'] or '').strip()[:OTHER_CHARS]}"
+                for r in reversed(rows)]
+    rows = db.execute("SELECT * FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC LIMIT ?", (offer_id, OTHER_ITEMS)).fetchall()
+    return [f"【邮件 · {(r['sent_at'] or '时间不详').replace('T', ' ')[:16]} · "
+            f"{'求职者（我）' if mine_addr and r['sender_addr'] == mine_addr else ('对方 ' + (r['sender_name'] or r['sender_addr'] or '')).strip()}】\n"
+            f"主题：{r['subject']}\n{own_text(r['body'])[:OTHER_CHARS]}"
+            for r in reversed(rows)]
+
+
+def analysis_lines(db: sqlite3.Connection, offer_id: int) -> list[str]:
+    """What the saved AI 分析 of the company says is going on: where things stand, the open to-dos, what is awaited."""
+    analysis = get_analysis(db, offer_id)
+    if not analysis:
+        return []
+    lines = [f"AI 分析的概况：{analysis['summary']}"] if analysis.get("summary") else []
+    actions = [a for a in analysis["actions"] if not a.get("confirmed_at")][:6]
+    if actions:
+        lines.append("求职者还要做的事：" + "；".join(a["title"] + (f"（{a['due']}）" if a["due"] else "") for a in actions))
+    if analysis.get("waiting"):
+        lines.append("在等对方的事：" + "；".join(analysis["waiting"]))
+    return lines
+
+
+ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+NO_REPLY = re.compile(r"no-?reply|do-?not-?reply|mailer-daemon|postmaster|^notif|^info@.*(google|mynavi|rikunabi)", re.I)
+
+
+def company_address(db: sqlite3.Connection, offer, mine: set[str]) -> str:
+    """Where a new mail to the company goes: the address of its newest mail that is not mine (no no-reply sender), else the
+    contact on file or an address the company's mails give. The user checks it before sending."""
+    mine = {a.lower() for a in mine if a}
+    for row in db.execute("SELECT sender_addr FROM emails WHERE offer_id = ? AND excluded = 0 AND sender_addr != ''"
+                          " ORDER BY sent_at DESC, id DESC LIMIT 30", (offer["id"],)):
+        if row["sender_addr"].lower() not in mine and not NO_REPLY.search(row["sender_addr"]):
+            return row["sender_addr"]
+    texts = [offer["contact"] or ""] + [own_text(r["body"]) for r in db.execute(
+        "SELECT body FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC LIMIT 10", (offer["id"],))]
+    for text in texts:  # the contact on file, else an address the company's mails give to write to
+        for addr in ADDRESS.findall(text):
+            if addr.lower() not in mine and not NO_REPLY.search(addr):
+                return addr
+    return ""
+
+
+def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, instruction: str) -> dict:
+    """Everything a draft or a revision is written from: who writes, what is on file, the conversation."""
     if kind == "mail":
         mine = require_login(db)["email"].lower()
     else:
         check_message_site(offer)
-        mine = ""
-    lines, target = thread_lines(db, offer["id"], kind, payload.ref_id, mine)
+        mine = (get_login(db, "gmail").get("email") or "").strip().lower()
+    lines, target = thread_lines(db, offer["id"], kind, ref_id, mine if kind == "mail" else "")
     me = applicant(db, offer["id"])
-    name = me["name"] or "〇〇"
     upcoming = db.execute(
         "SELECT title, start_at, all_day, location FROM schedules WHERE offer_id = ? AND done = 0 AND start_at >= ? ORDER BY start_at LIMIT 5",
         (offer["id"], date.today().isoformat())).fetchall()
     profile = "；".join(f"{label}：{me[item] or '（未登记，署名处用「〇〇」占位）'}"
                        for label, item in (("姓名", "name"), ("学校", "university"), ("学部・学科", "faculty")))
-    facts = [f"公司：{offer['company']}" + (f"　职位：{offer['position']}" if offer["position"] else ""),
+    facts = [f"今天：{date.today().isoformat()}",
+             f"公司：{offer['company']}" + (f"　职位：{offer['position']}" if offer["position"] else ""),
              f"求职者：{profile}" + (f"；联系方式：{me['contact']}" if me["contact"] else "")]
     if upcoming:
         facts.append("求职者已有的日程：\n" + "\n".join(
             f"- {r['start_at'][:10] if r['all_day'] else r['start_at'][:16].replace('T', ' ')} {r['title']}" + (f"（{r['location']}）" if r["location"] else "")
             for r in upcoming))
-    if payload.instruction.strip():
-        facts.append(f"求职者的指示（回复里要体现）：{payload.instruction.strip()}")
-    system = REPLY_PROMPT.format(
-        company=offer["company"], what="邮件" if kind == "mail" else "站内消息",
-        form=(MAIL_FORM if kind == "mail" else MESSAGE_FORM).format(company=offer["company"], name=name))
-    user = "\n\n".join(["\n".join(facts), "往来（旧→新，最后一条是要回复的）：\n\n" + "\n\n".join(lines)])
+    facts += analysis_lines(db, offer["id"])
+    if instruction:
+        facts.append(f"求职者的指示（回复里要体现）：{instruction}")
+    parts = ["\n".join(facts)]
+    if other := other_channel(db, offer["id"], kind, mine):
+        parts.append(("同一家公司最近的站内消息" if kind == "mail" else "同一家公司最近的邮件") + "（仅供参考，旧→新）：\n\n" + "\n\n".join(other))
+    if ref_id is not None:
+        parts.append("往来（旧→新，最后一条是要回复的）：\n\n" + "\n\n".join(lines))
+    else:
+        parts.append(("此前的往来（旧→新，仅供参考，这次是主动新发）：\n\n" + "\n\n".join(lines)) if lines else "此前与对方在这个渠道还没有往来。")
+    return {"mine": mine, "target": target, "me": me, "context": "\n\n".join(parts)}
+
+
+def ask(system: str, user: str, temperature: float) -> dict:
     try:
-        out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.4)
+        return _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=temperature)
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
-    body = str(out.get("body") or "").strip()
+
+
+def revise(offer, kind: str, ctx: dict, current: str, selection: str, instruction: str) -> str:
+    """The draft changed as the user asked: the whole of it, or only the part they selected (put back here, so the rest
+    stays exactly as it was)."""
+    what = ("邮件" if kind == "mail" else "站内消息") if ctx["target"] else ("新" + ("邮件" if kind == "mail" else "站内消息") + "（不是回复）")
+    if selection and selection in current:
+        system = REVISE_PART_PROMPT.format(company=offer["company"], what=what)
+        user = "\n\n".join([ctx["context"], f"草稿全文：\n{current}", f"选中的部分：\n{selection}", f"修改要求：{instruction}"])
+        text = str(ask(system, user, 0.3).get("text") or "").strip("\n")
+        if not text.strip():
+            raise HTTPException(502, detail={"code": "reply.empty_draft"})
+        return current.replace(selection, text, 1)
+    system = REVISE_PROMPT.format(company=offer["company"], what=what, form_hint=MAIL_HINT if kind == "mail" else MESSAGE_HINT)
+    user = "\n\n".join([ctx["context"], f"当前草稿：\n{current}", f"修改要求：{instruction}"])
+    body = str(ask(system, user, 0.3).get("body") or "").strip()
     if not body:
         raise HTTPException(502, detail={"code": "reply.empty_draft"})
+    return body
+
+
+def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
+    """A new draft (from the conversation, and the user's points when given), or with current: that draft revised as
+    instruction says (only selection when given)."""
+    kind, instruction, current = payload.kind, payload.instruction.strip(), payload.current  # as is: selection is found in it
+    if current.strip() and not instruction:
+        raise HTTPException(422, detail={"code": "reply.empty_instruction"})
+    ctx = reply_context(db, offer, kind, payload.ref_id, "" if current.strip() else instruction)
+    me, mine, target = ctx["me"], ctx["mine"], ctx["target"]
+    subject = ""
+    if current.strip():
+        body = revise(offer, kind, ctx, current, payload.selection, instruction)
+    elif target is None:  # a new mail / message: the mail also gets a subject
+        what = "邮件" if kind == "mail" else "站内消息"
+        form = (MAIL_FORM if kind == "mail" else MESSAGE_FORM).format(company=offer["company"], name=me["name"] or "〇〇")
+        system = COMPOSE_PROMPT.format(
+            company=offer["company"], what=what, form=form.replace("用对方来信署名里的公司和部署", "用往来里对方署名的公司和部署"),
+            subject_rule="和主题" if kind == "mail" else "",
+            no_subject="" if kind == "mail" else "，不要写主题行",
+            json_shape='{"subject": "邮件主题（简短，带上求职者姓名，如「〇〇の件（氏名）」的格式）", "body": "正文"}' if kind == "mail" else '{"body": "正文"}')
+        result = ask(system, ctx["context"], 0.4)
+        body = str(result.get("body") or "").strip()
+        subject = str(result.get("subject") or "").strip()
+        if not body:
+            raise HTTPException(502, detail={"code": "reply.empty_draft"})
+    else:
+        system = REPLY_PROMPT.format(
+            company=offer["company"], what="邮件" if kind == "mail" else "站内消息",
+            form=(MAIL_FORM if kind == "mail" else MESSAGE_FORM).format(company=offer["company"], name=me["name"] or "〇〇"))
+        if not instruction:
+            system += "\n- 求职者这次没有给出指示：根据往来判断对方要求求职者做什么，写出最合适的回复；需要求职者自己决定的内容（如选哪个日期）用「〇〇」占位。"
+        body = str(ask(system, ctx["context"], 0.4).get("body") or "").strip()
+        if not body:
+            raise HTTPException(502, detail={"code": "reply.empty_draft"})
     missing = [item for item in SIGN_ITEMS if not me[item]]  # the page points the user to the エントリーシート for these
     if kind == "mail":
-        return {"kind": kind, "to": target["sender_addr"], "from": mine, "subject": reply_subject(target["subject"]), "body": body,
-                "profile_missing": missing}
+        return {"kind": kind, "to": target["sender_addr"] if target else company_address(db, offer, {mine, me["email"]}), "from": mine,
+                "subject": reply_subject(target["subject"]) if target else subject, "body": body, "profile_missing": missing}
     return {"kind": kind, "to": "", "from": "", "subject": "", "body": body, "site": JOBS[offer["external_source"]].label,
             "profile_missing": missing}
 
@@ -206,8 +353,9 @@ def get_offer_row(db: sqlite3.Connection, offer_id: int):
 
 @router.post("/offers/{offer_id}/reply/draft")
 def reply_draft(offer_id: int, payload: ReplyDraftIn, db: sqlite3.Connection = Depends(get_db)):
-    """AI writes an answer to one mail / message (one DeepSeek call). Nothing is saved or sent: the page shows the draft
-    for the user to edit and confirm, then queues it with POST /outbox."""
+    """AI writes an answer to one mail / message, or revises the draft the page sends back (current + instruction, only
+    selection when given); one AI call. Nothing is saved or sent: the page shows the draft for the user to edit and confirm,
+    then queues it with POST /outbox."""
     return draft_reply(db, get_offer_row(db, offer_id), payload)
 
 
@@ -376,9 +524,11 @@ def deliver(outbox_id: int) -> None:
             if row["kind"] in SITE_ACTIONS:
                 pass  # deliver_site_action wrote the offer's new status and its timeline entry
             elif row["kind"] == "mail":
-                add_coded_event(db, row["offer_id"], "message", "events.reply_sent_mail", now_iso(), {"to": row["to_addr"]}, note=row["body"][:300])
+                code = "events.reply_sent_mail" if row["ref_id"] is not None else "events.sent_mail"
+                add_coded_event(db, row["offer_id"], "message", code, now_iso(), {"to": row["to_addr"]}, note=row["body"][:300])
             else:
-                add_coded_event(db, row["offer_id"], "message", "events.reply_sent_message", now_iso(), {}, note=row["body"][:300])
+                code = "events.reply_sent_message" if row["ref_id"] is not None else "events.sent_message"
+                add_coded_event(db, row["offer_id"], "message", code, now_iso(), {}, note=row["body"][:300])
         db.commit()
     finally:
         db.close()

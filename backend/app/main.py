@@ -29,6 +29,9 @@ from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
+from .media import MEDIA_MAX_BYTES, MEDIA_TYPES
+from .media import cancel as cancel_media
+from .media import router as media_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
@@ -77,6 +80,7 @@ app.include_router(mail_router)
 app.include_router(outbox_router)
 app.include_router(site_action_router)
 app.include_router(analyze_router)
+app.include_router(media_router)
 app.include_router(ai_router)
 app.add_middleware(
     CORSMiddleware,
@@ -130,10 +134,12 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
     offer["image_groups"] = [
         dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
     ]
+    # images, videos and audio recordings (mime tells them apart); analyzed = a video whose 视频分析 is done
     offer["images"] = [
-        dict(r)
+        {**dict(r), "analyzed": bool(r["analyzed"])}
         for r in db.execute(
-            "SELECT id, group_id, name, mime, size, created_at FROM offer_images WHERE offer_id = ? ORDER BY id", (offer_id,)
+            "SELECT i.id, i.group_id, i.name, i.mime, i.size, i.created_at, a.result IS NOT NULL AS analyzed FROM offer_images i"
+            " LEFT JOIN media_analyses a ON a.image_id = i.id WHERE i.offer_id = ? ORDER BY i.id", (offer_id,)
         )
     ]
     return offer
@@ -386,23 +392,35 @@ def delete_image_group(group_id: int, db: sqlite3.Connection = Depends(get_db)):
 @app.post("/api/offers/{offer_id}/images", status_code=201)
 async def upload_image(offer_id: int, request: Request, name: str = "", group_id: int | None = None,
                        db: sqlite3.Connection = Depends(get_db)):
-    """The body is the raw image file (Content-Type = its type), so no multipart parser is needed."""
+    """The body is the raw image, video or audio file (Content-Type = its type), so no multipart parser is needed.
+    It is written to disk as it comes in: a video can be a few GB."""
     fetch_offer(db, offer_id)
     check_image_group(db, offer_id, group_id)
     mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if mime not in IMAGE_TYPES:
+    if mime in IMAGE_TYPES:
+        ext, limit, too_large = IMAGE_TYPES[mime], IMAGE_MAX_BYTES, {"code": "errors.image_too_large", "params": {"mb": IMAGE_MAX_BYTES // 1024 // 1024}}
+    elif mime in MEDIA_TYPES:
+        ext, limit, too_large = MEDIA_TYPES[mime], MEDIA_MAX_BYTES, {"code": "errors.media_too_large", "params": {"gb": MEDIA_MAX_BYTES // 1024 ** 3}}
+    else:
         raise HTTPException(415, detail={"code": "errors.image_type"})
-    data = await request.body()
-    if not data:
-        raise HTTPException(422, detail={"code": "errors.image_empty"})
-    if len(data) > IMAGE_MAX_BYTES:
-        raise HTTPException(413, detail={"code": "errors.image_too_large", "params": {"mb": IMAGE_MAX_BYTES // 1024 // 1024}})
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
-    filename = uuid.uuid4().hex + IMAGE_TYPES[mime]
-    (IMAGES_DIR / filename).write_bytes(data)
+    filename = uuid.uuid4().hex + ext
+    file, size = IMAGES_DIR / filename, 0
+    try:
+        with file.open("wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, detail=too_large)
+                f.write(chunk)
+        if not size:
+            raise HTTPException(422, detail={"code": "errors.image_empty"})
+    except BaseException:  # too large, empty, or the upload broke off: nothing half-written is kept
+        file.unlink(missing_ok=True)
+        raise
     db.execute(
         "INSERT INTO offer_images (offer_id, group_id, filename, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (offer_id, group_id, filename, name[:255], mime, len(data), now_iso()),
+        (offer_id, group_id, filename, name[:255], mime, size, now_iso()),
     )
     db.commit()
     return offer_detail(db, offer_id)
@@ -430,9 +448,13 @@ def move_image(image_id: int, payload: ImagePatch, db: sqlite3.Connection = Depe
 @app.delete("/api/images/{image_id}", status_code=204)
 def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
     image = fetch_image(db, image_id)
+    cancel_media(image_id)  # a 视频分析 under way stops
     db.execute("DELETE FROM offer_images WHERE id = ?", (image_id,))
     db.commit()
-    (IMAGES_DIR / image["filename"]).unlink(missing_ok=True)
+    try:
+        (IMAGES_DIR / image["filename"]).unlink(missing_ok=True)
+    except PermissionError:
+        pass  # Windows: the speech model is still reading the video; the row is gone, the file stays behind
     return Response(status_code=204)
 
 
@@ -700,7 +722,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         dict(r)
         for r in db.execute(
             f"""SELECT * FROM (
-                    SELECT o.id, o.company, o.position, o.status,
+                    SELECT o.id, o.company, o.position, o.status, o.source, o.logo,
                            {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
                            max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
                                COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
@@ -712,7 +734,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         "companies": len(unread_rows),
         "messages": sum(r["unread_messages"] for r in unread_rows),
         "mails": sum(r["unread_mails"] for r in unread_rows),
-        "items": unread_rows[:8],
+        "items": unread_rows,
     }
 
     return {

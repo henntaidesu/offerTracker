@@ -106,9 +106,10 @@ function follow(status) {
 async function poll() {
   try {
     follow(await api.analyzeAllStatus())
-  } catch (e) {
-    watching = false
-    toast(e.message, 'err')
+  } catch {
+    // the backend restarting or one slow answer must not leave the run shown as running forever: ask again a bit later
+    clearTimeout(poller)
+    poller = setTimeout(poll, POLL_MS * 4)
   }
 }
 

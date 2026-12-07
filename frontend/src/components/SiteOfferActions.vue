@@ -25,8 +25,9 @@ const DAY = 24 * 3600 * 1000
 
 const last = computed(() => info.value?.last)
 const running = computed(() => ['pending', 'sending'].includes(last.value?.status))
-// a finished answer stays on the card for a day; a failed one until the next try
-const lastShown = computed(() => last.value && (running.value || last.value.status === 'failed'
+// a finished answer stays on the card for a day; a failed one until the next try, or until a sync shows the offer
+// no longer waits (answered on the site itself)
+const lastShown = computed(() => last.value && (running.value || (last.value.status === 'failed' && info.value?.waiting)
   || (last.value.status === 'sent' && Date.now() - new Date(last.value.sent_at).getTime() < DAY)))
 const shown = computed(() => info.value?.supported && (info.value.waiting || lastShown.value))
 const canAnswer = computed(() => info.value?.waiting && !running.value)

@@ -279,6 +279,33 @@ const moneyCards = computed(() => {
   return cards
 })
 const basics = computed(() => rows(meta.value?.basic_fields, report.value?.basics))
+
+// ---- numbers checked against their sources (verify_numbers in research.py) ----
+const YEN_FIELDS = ['pay.monthly_total', 'pay.base_salary', 'pay.fixed_overtime_pay', 'pay.allowances', 'allowance_items.amount',
+  'housing.allowance_amount', 'housing.company_housing_rent']
+const check = computed(() => {
+  const v = report.value?.verification
+  if (!v) return null // a report from before the check
+  const items = (report.value.unverified ?? []).map((u) => t('researchCard.check.item', {
+    label: backendText(u.code, u.params),
+    value: YEN_FIELDS.includes(u.field) ? man(u.value) : u.value,
+    reason: backendText(u.reason),
+  }))
+  const reviewOnly = (report.value.review_only ?? []).map((u) => t('researchCard.check.reviewItem', {
+    label: backendText(u.code, u.params),
+    value: YEN_FIELDS.includes(u.field) ? man(u.value) : u.value,
+  }))
+  return { ...v, items, reviewOnly }
+})
+// the pay of this offer's own posting next to the one found on the web (not scored)
+const postingPay = computed(() => {
+  const r = report.value
+  if (!r?.posting_salary) return ''
+  const head = t('researchCard.check.postingSalary', { amount: man(r.posting_salary) })
+  if (r.posting_salary_gap == null) return head + t('researchCard.check.postingOnly')
+  if (Math.abs(r.posting_salary_gap) < 0.03) return head + t('researchCard.check.postingSame')
+  return head + t('researchCard.check.postingGap', { web: man(r.pay?.monthly_total), diff: pct(1 + r.posting_salary_gap) })
+})
 const lists = computed(() => [
   [t('researchCard.section.positives'), report.value?.positives],
   [t('researchCard.section.risks'), report.value?.risks],
@@ -375,6 +402,19 @@ const texts = computed(() => [
           {{ $t('researchCard.payData', { source: backendText(report.pay_source_code, { provider: reportAi, ...report.pay_source_params }) }) }}
           <template v-if="report.salary_analysis"> · {{ $t('researchCard.benchmark', { source: report.salary_analysis.benchmark_source }) }}</template>
         </div>
+        <div v-if="postingPay" class="small posting" :class="{ warn: report.posting_salary_gap != null && Math.abs(report.posting_salary_gap) >= 0.1 }">{{ postingPay }}</div>
+        <div v-if="check" class="check small" :class="{ warn: check.unverified }">
+          <b>{{ $t('researchCard.check.title') }}</b>
+          <template v-if="!check.unverified">{{ $t('researchCard.check.allOk', { n: check.checked }) }}</template>
+          <template v-else>
+            {{ $t('researchCard.check.some', { bad: check.unverified, n: check.checked }) }}
+            <ul><li v-for="(x, i) in check.items" :key="i">{{ x }}</li></ul>
+          </template>
+          <div v-if="check.reviewOnly.length" class="review-only">
+            {{ $t('researchCard.check.reviewOnly') }}
+            <ul><li v-for="(x, i) in check.reviewOnly" :key="i">{{ x }}</li></ul>
+          </div>
+        </div>
       </div>
       <div v-else class="card-body muted small">{{ $t('researchCard.legacy') }}</div>
 
@@ -461,7 +501,7 @@ const texts = computed(() => [
           <li v-for="s in sources" :key="s.n" :class="{ unused: !s.used }">
             <span class="sn num" :class="{ official: s.official }">{{ s.n }}</span>
             <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
-            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }) }}</template></span>
+            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.ai_text"> · {{ $t('researchCard.source.aiText') }}</template><template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }) }}</template></span>
           </li>
         </ol>
       </div>
@@ -477,6 +517,12 @@ const texts = computed(() => [
 
 <style scoped>
 .link { color: var(--accent); }
+.posting { margin-top: 6px; color: var(--text-2); }
+.posting.warn, .check.warn { color: var(--warn); }
+.check { margin-top: 8px; color: var(--text-2); line-height: 1.6; }
+.check b { margin-right: 6px; }
+.check ul { margin: 4px 0 0; padding-left: 18px; }
+.check .review-only { margin-top: 4px; color: var(--text-2); }
 .link:hover { text-decoration: underline; }
 .research code { font-family: var(--mono); font-size: 12px; color: var(--text-2); }
 .small { font-size: 12px; }

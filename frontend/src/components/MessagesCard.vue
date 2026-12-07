@@ -10,6 +10,7 @@ import { dayAgo, dayLabel } from '../timeline'
 import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyButton from './ReplyButton.vue'
+import ReplyDialog from './ReplyDialog.vue'
 
 // offer.messages comes newest first and is laid out by day, like the 邮件 tab. A message the sync stored is unread until
 // it is clicked (or all are read at once)
@@ -94,6 +95,11 @@ async function refreshEvents() {
   }
 }
 
+// 发消息: a new message in the company's chat on its site (only an offer that came from OfferBox / TechOffer has one)
+const SITES = ['offerbox', 'techoffer']
+const canMessage = computed(() => SITES.includes(props.offer.external_source) && !!props.offer.external_id)
+const composing = ref(false)
+
 async function readAll() {
   const ids = props.offer.messages.filter((m) => m.unread).map((m) => m.id)
   try {
@@ -112,8 +118,14 @@ async function readAll() {
       <h2>{{ $t('offerCards.messages.title') }}</h2>
       <span class="muted num">{{ offer.messages.length }}</span>
       <span v-if="unreadCount" class="new num">{{ unreadCount }} {{ $t('offerCards.messages.unread') }}</span>
-      <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
+      <span class="actions">
+        <button v-if="unreadCount" type="button" class="btn ghost sm" @click="readAll">{{ $t('offerCards.messages.readAll') }}</button>
+        <button v-if="canMessage" type="button" class="btn primary sm" :title="$t('reply.compose.newMessageTip')" @click="composing = true">
+          ✎ {{ $t('reply.compose.newMessage') }}
+        </button>
+      </span>
     </div>
+    <ReplyDialog v-if="composing" :offer-id="offer.id" :company="offer.company" kind="message" @close="composing = false" />
 
     <MessageAnalysis tab="messages" :offer="offer" @goto="reveal" @update:offer="(o) => emit('update:offer', o)" />
 
@@ -157,7 +169,7 @@ async function readAll() {
 <style scoped>
 .bar { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .new { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent); color: #fff; }
-.read-all { margin-left: auto; align-self: center; }
+.actions { margin-left: auto; align-self: center; display: flex; gap: 6px; }
 
 /* the rail runs through every day; a ring marks each day, a dot each message (same as the 邮件 tab) */
 .tl { list-style: none; margin: 0; padding: 0 0 0 28px; position: relative; }

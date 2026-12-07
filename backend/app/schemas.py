@@ -113,6 +113,7 @@ class SettingsPatch(BaseModel):
     gemini_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; echoed back as typed (the settings page shows it)
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
+    whisper_model: Literal["tiny", "base", "small", "medium", "large-v3-turbo"] | None = None  # media.WHISPER_MODELS
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 
@@ -276,10 +277,13 @@ class ScheduleParseIn(BaseModel):
 
 
 class ReplyDraftIn(BaseModel):
-    """Asks for an AI draft answering one mail / message of an offer; instruction = what the user wants the answer to say."""
+    """Asks for an AI draft answering one mail / message of an offer (ref_id), or a new one to the company (no ref_id);
+    instruction = what the user wants it to say."""
     kind: Literal["mail", "message"]
-    ref_id: int
+    ref_id: int | None = None
     instruction: str = Field("", max_length=2000)
+    current: str = Field("", max_length=20000)  # the draft as it stands on the page: given = revise it as instruction says
+    selection: str = Field("", max_length=10000)  # a part of current: only it is rewritten
 
 
 class OutboxIn(BaseModel):

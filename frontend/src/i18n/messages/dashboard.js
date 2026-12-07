@@ -1,8 +1,6 @@
 // views/Dashboard.vue: overview stats, pipeline / monthly charts, source table, lists.
 export default {
   zh: {
-    title: '概览',
-    subtitle: '追踪来自 TechOffer、OfferBox 等平台的 Offer 进展',
     loadFailed: '加载失败：{message}',
     kpiAll: '全部 Offer',
     kpiActive: '进行中',
@@ -11,7 +9,6 @@ export default {
     kpiWeek: '近 7 天新增',
     unreadTitle: '有新动态的公司',
     unreadSummary: '{companies} 家公司 · {messages} 条新消息 · {mails} 封新邮件',
-    unreadMore: '还有 {n} 家公司有未读，查看全部',
     pipelineTitle: '状态分布',
     pipelineHint: '点击查看',
     pipelineTip: '{label}：{n} 个',
@@ -36,8 +33,6 @@ export default {
     inDays: '{n} 天后',
   },
   en: {
-    title: 'Overview',
-    subtitle: 'Track your offers from TechOffer, OfferBox and other platforms',
     loadFailed: 'Failed to load: {message}',
     kpiAll: 'All offers',
     kpiActive: 'Active',
@@ -46,7 +41,6 @@ export default {
     kpiWeek: 'Added in last 7 days',
     unreadTitle: 'Companies with news',
     unreadSummary: '{companies} companies · {messages} new messages · {mails} new mails',
-    unreadMore: '{n} more companies have unread items, view all',
     pipelineTitle: 'By status',
     pipelineHint: 'Click to view',
     pipelineTip: '{label}: {n}',
@@ -71,8 +65,6 @@ export default {
     inDays: 'in {n} days',
   },
   ja: {
-    title: '概要',
-    subtitle: 'TechOffer、OfferBox など各プラットフォームから届いた Offer の進捗を管理します',
     loadFailed: '読み込みに失敗しました：{message}',
     kpiAll: '全 Offer',
     kpiActive: '進行中',
@@ -81,7 +73,6 @@ export default {
     kpiWeek: '直近7日間の追加',
     unreadTitle: '新着のある企業',
     unreadSummary: '{companies} 社 · 新着メッセージ {messages} 件 · 新着メール {mails} 件',
-    unreadMore: 'ほか {n} 社に未読があります。すべて表示',
     pipelineTitle: 'ステータス別',
     pipelineHint: 'クリックで表示',
     pipelineTip: '{label}：{n} 件',

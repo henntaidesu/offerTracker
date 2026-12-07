@@ -1,0 +1,267 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, codeMessage } from '../api'
+import { toast } from '../toast'
+import { formatFullTime } from '../constants'
+import Modal from './Modal.vue'
+
+// a video or audio file of the 图片 tab: the player, and its 视频分析 (local transcript + what the AI makes of it)
+const props = defineProps({
+  media: { type: Object, required: true },
+  groups: { type: Array, default: () => [] },
+  autostart: Boolean, // start the analysis right away when the file has none yet
+})
+const emit = defineEmits(['close', 'move', 'analyzed'])
+const { t } = useI18n()
+
+const POLL_MS = 1500
+
+const player = ref(null)
+const analysis = ref(null) // GET /images/{id}/analysis
+const whisperModel = ref('') // the speech model a new run would use (settings page)
+const tab = ref('result')
+const starting = ref(false)
+
+const job = computed(() => analysis.value?.job)
+const result = computed(() => analysis.value?.result)
+const transcript = computed(() => analysis.value?.transcript ?? [])
+const isAudio = computed(() => props.media.mime.startsWith('audio/'))
+
+let timer = null
+async function load() {
+  clearTimeout(timer)
+  try {
+    const was = analysis.value
+    analysis.value = await api.getMediaAnalysis(props.media.id)
+    if (was?.job && !analysis.value.job && analysis.value.result) emit('analyzed', props.media.id)
+  } catch (e) {
+    toast(e.message, 'err')
+    return
+  }
+  if (job.value) timer = setTimeout(load, POLL_MS)
+}
+
+onMounted(async () => {
+  load().then(() => {
+    if (props.autostart && analysis.value && !job.value && !result.value) analyze()
+  })
+  try {
+    whisperModel.value = (await api.getSettings()).whisper_model
+  } catch {}
+})
+onBeforeUnmount(() => clearTimeout(timer))
+watch(() => props.media.id, () => {
+  analysis.value = null
+  tab.value = 'result'
+  load()
+})
+
+async function analyze(full = false) {
+  starting.value = true
+  try {
+    analysis.value = await api.analyzeMedia(props.media.id, full)
+    toast(t('offerDetail.media.started'))
+    load()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    starting.value = false
+  }
+}
+
+async function stop() {
+  try {
+    analysis.value = await api.stopMediaAnalysis(props.media.id)
+    toast(t('offerDetail.media.stopped'))
+    load()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+const stageText = computed(() => job.value && t(`offerDetail.media.stage.${job.value.stage}`, { model: job.value.model }))
+const percent = computed(() => (job.value?.progress == null ? null : Math.round(job.value.progress * 100)))
+const errorText = computed(() => analysis.value?.error && codeMessage(analysis.value.error.code, analysis.value.error.params))
+
+function clock(sec) {
+  const s = Math.floor(sec ?? 0)
+  const mmss = `${Math.floor((s / 60) % 60)}:${String(s % 60).padStart(2, '0')}`
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss
+}
+
+function seek(sec) {
+  if (sec == null || !player.value) return
+  player.value.currentTime = sec
+  player.value.play().catch(() => {})
+}
+
+async function copyTranscript() {
+  const text = transcript.value.map((s) => `[${clock(s.start)}] ${s.text}`).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(t('offerDetail.media.copied'))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+</script>
+
+<template>
+  <Modal :title="media.name || '—'" width="1180px" @close="emit('close')">
+    <div class="layout">
+      <div class="left">
+        <audio v-if="isAudio" ref="player" class="audio" :src="api.imageUrl(media.id)" controls preload="metadata" />
+        <video v-else ref="player" class="video" :src="api.imageUrl(media.id)" controls preload="metadata" />
+        <div class="bar">
+          <a class="open" :href="api.imageUrl(media.id)" target="_blank" rel="noopener">↗ {{ media.name || media.id }}</a>
+          <label v-if="groups.length" class="move">{{ $t('offerDetail.images.moveTo') }}
+            <select class="select" :value="media.group_id ?? ''" @change="emit('move', $event.target.value ? Number($event.target.value) : null)">
+              <option value="">{{ $t('offerDetail.images.ungrouped') }}</option>
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="right">
+        <div v-if="!analysis" class="muted small">…</div>
+
+        <!-- a run under way -->
+        <div v-else-if="job" class="running">
+          <div class="run-head">
+            <span class="spin" aria-hidden="true" />
+            <span>{{ stageText }}</span>
+            <span v-if="percent != null" class="num muted">{{ percent }}%</span>
+            <button class="btn ghost sm stop" @click="stop">{{ $t('offerDetail.media.stop') }}</button>
+          </div>
+          <div class="progress" :class="{ indeterminate: percent == null }"><i :style="percent != null ? { width: percent + '%' } : null" /></div>
+        </div>
+
+        <!-- nothing analyzed yet -->
+        <div v-else-if="!result && !transcript.length" class="start">
+          <p v-if="errorText" class="error">{{ $t('offerDetail.media.failed') }}：{{ errorText }}</p>
+          <p class="muted small">{{ $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}</p>
+          <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
+        </div>
+
+        <template v-else>
+          <p v-if="errorText" class="error">
+            {{ $t('offerDetail.media.failed') }}：{{ errorText }}
+            <span v-if="transcript.length" class="muted"> · {{ $t('offerDetail.media.transcriptKept') }}</span>
+          </p>
+          <div class="right-head">
+            <div class="seg">
+              <button type="button" :class="{ on: tab === 'result' }" @click="tab = 'result'">{{ $t('offerDetail.media.tabResult') }}</button>
+              <button type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">
+                {{ $t('offerDetail.media.tabTranscript') }} <span class="num muted">{{ transcript.length }}</span>
+              </button>
+            </div>
+            <div class="actions">
+              <button class="btn sm" :disabled="starting || !transcript.length" :title="$t('offerDetail.media.reanalyzeHint')" @click="analyze()">
+                ↻ {{ $t('offerDetail.media.reanalyze') }}
+              </button>
+              <button class="btn ghost sm" :disabled="starting" :title="$t('offerDetail.media.retranscribeHint')" @click="analyze(true)">
+                {{ $t('offerDetail.media.retranscribe') }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="tab === 'result'" class="result">
+            <template v-if="result">
+              <div class="summary">
+                <span v-if="result.kind" class="badge">{{ result.kind }}</span>
+                <p>{{ result.summary }}</p>
+              </div>
+              <section v-if="result.points.length">
+                <h4>{{ $t('offerDetail.media.points') }}</h4>
+                <ul class="points">
+                  <li v-for="(p, i) in result.points" :key="i">
+                    <button v-if="p.at != null" class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(p.at)">{{ p.time }}</button>
+                    <div><b>{{ p.title }}</b><span v-if="p.detail"> — {{ p.detail }}</span></div>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="result.tips.length">
+                <h4>{{ $t('offerDetail.media.tips') }}</h4>
+                <ul class="list"><li v-for="(x, i) in result.tips" :key="i">{{ x }}</li></ul>
+              </section>
+              <section v-if="result.questions.length">
+                <h4>{{ $t('offerDetail.media.questions') }}</h4>
+                <ul class="list"><li v-for="(x, i) in result.questions" :key="i">{{ x }}</li></ul>
+              </section>
+              <p class="meta muted">
+                {{ $t('offerDetail.media.meta', { whisper: analysis.whisper_model, model: analysis.model, time: formatFullTime(analysis.created_at) }) }}
+              </p>
+            </template>
+          </div>
+
+          <div v-else class="transcript">
+            <div class="tr-head muted small">
+              <span v-if="analysis.language">{{ $t('offerDetail.media.lang', { lang: analysis.language }) }}</span>
+              <span v-if="analysis.duration">{{ $t('offerDetail.media.duration', { time: clock(analysis.duration) }) }}</span>
+              <button class="btn ghost sm" @click="copyTranscript">{{ $t('offerDetail.media.copy') }}</button>
+            </div>
+            <p v-for="(s, i) in transcript" :key="i" class="line">
+              <button class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(s.start)">{{ clock(s.start) }}</button>
+              <span>{{ s.text }}</span>
+            </p>
+          </div>
+        </template>
+      </div>
+    </div>
+  </Modal>
+</template>
+
+<style scoped>
+.layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+.left { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
+.video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius-sm); }
+.audio { width: 100%; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+.open { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.open:hover { color: var(--text); text-decoration: underline; }
+.move { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.move .select { height: 28px; font-size: 13px; }
+
+.right { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 72vh; overflow-y: auto; padding-right: 4px; }
+.small { font-size: 12px; }
+.error { margin: 0; color: var(--danger); font-size: 13px; line-height: 1.6; }
+.start { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.start p { margin: 0; line-height: 1.7; }
+
+.running { display: flex; flex-direction: column; gap: 10px; }
+.run-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.stop { margin-left: auto; }
+.spin { width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
+.progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--accent); transition: width 0.4s; }
+.progress.indeterminate i { width: 30%; animation: slide 1.2s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+.right-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.seg button { padding: 4px 12px; font-size: 13px; }
+.actions { display: flex; gap: 4px; }
+
+.result { display: flex; flex-direction: column; gap: 14px; font-size: 13px; line-height: 1.7; }
+.summary { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.summary p { margin: 0; }
+section h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.points, .list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.points li { display: flex; gap: 8px; align-items: baseline; }
+.list li { padding-left: 14px; position: relative; }
+.list li::before { content: '·'; position: absolute; left: 4px; color: var(--muted); }
+.meta { margin: 0; font-size: 12px; }
+
+.time {
+  flex: none; border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 0 6px;
+  font-size: 12px; line-height: 20px; cursor: pointer;
+}
+.time:hover { background: var(--accent); color: #fff; }
+.transcript { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.7; }
+.tr-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.tr-head .btn { margin-left: auto; }
+.line { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+</style>

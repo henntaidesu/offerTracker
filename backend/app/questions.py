@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from .database import get_db, now_iso
-from .i18n import get_lang
+from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, load_report, model_name
 from .schemas import QuestionIn, QuestionPatch
 
@@ -181,7 +181,7 @@ REPORT_KEYS = ("official_name", "summary", "business", "financials", "reputation
 CITATION = re.compile(r"\s*\[\d+\]")
 
 GENERATE_PROMPT = """你在帮一名在日本求职的求职者，准备面谈或面试时向公司「{company}」提出的问题（逆質問）。
-下面是这家公司的背调结果和求职者已经准备好的问题。请生成 {count} 个这家公司专属的问题：
+下面是这家公司的背调结果、公司在说明会视频和往来里讲过的内容，以及求职者已经准备好的问题（其中一部分可能没有）。请生成 {count} 个这家公司专属的问题：
 - 问题要针对这家公司的具体情况：背调里的风险点、没有公开或未知的信息、业务和技术方向、工作形态（派遣 / SES / 自社开发等）、待遇里不清楚的地方。不要问官网或招聘资料上一查就知道的事。
 - 问题用自然、礼貌的日语（です・ます体），可以直接在面谈里说出口；提到具体事实时自然带入，例如「〇〇事業に力を入れていると拝見しましたが…」。不要写来源编号。
 - 不要和「已有的问题」重复，也不要只是换个说法。
@@ -191,17 +191,35 @@ GENERATE_PROMPT = """你在帮一名在日本求职的求职者，准备面谈�
 只输出一个 JSON 对象：{{"questions": [{{"category": "分类", "question": "日语问题", "note": "备注"}}]}}"""
 
 
-def generate_for_offer(offer: dict, report: dict, existing: list[str], lang: str) -> list[dict]:
-    """DeepSeek writes questions for this company from its research report; returns candidates, nothing is saved."""
+def offer_material(db, offer_id: int) -> str:
+    """What the company itself told the user, from the other AI features: the AI 分析 of its messages and mails, and the
+    视频分析 of its videos (a 説明会 often leaves the very questions worth asking)."""
+    from .analyze import get_analysis
+    from .media import media_notes
+
+    parts = []
+    analysis = get_analysis(db, offer_id)
+    if analysis and analysis.get("summary"):
+        waiting = "\n在等对方：" + "；".join(analysis["waiting"]) if analysis.get("waiting") else ""
+        parts.append(f"往来的 AI 分析：{analysis['summary']}{waiting}")
+    if notes := media_notes(db, offer_id, 4000):
+        parts.append("公司视频（说明会等）的内容：\n" + notes)
+    return "\n\n".join(parts)
+
+
+def generate_for_offer(offer: dict, report: dict, existing: list[str], lang: str, material: str = "") -> list[dict]:
+    """DeepSeek writes questions for this company from its research report and what the company itself said (material);
+    returns candidates, nothing is saved."""
     facts = {k: report[k] for k in REPORT_KEYS if report.get(k)}
-    facts_text = CITATION.sub("", json.dumps(facts, ensure_ascii=False, indent=1))
+    facts_text = CITATION.sub("", json.dumps(facts, ensure_ascii=False, indent=1)) if facts else ""
     system = GENERATE_PROMPT.format(
         company=offer["company"], count=GENERATE_COUNT, note_lang=NOTE_LANG[lang],
         categories="、".join(c[lang] for c in CATEGORIES.values()),
-    )
+    ) + output_rule(lang)
     user = "\n\n".join(filter(None, [
         f"公司：{offer['company']}" + (f"\n职位：{offer['position']}" if offer.get("position") else ""),
-        f"背调结果：\n{facts_text}",
+        f"背调结果：\n{facts_text}" if facts_text else "",
+        f"公司自己讲过的内容（已经讲清楚的不要再问；讲得含糊、没讲到的可以追问）：\n{material}" if material else "",
         "已有的问题：\n" + "\n".join(f"- {q}" for q in existing) if existing else "",
     ]))
     out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.7)
@@ -289,13 +307,14 @@ def generate_questions(offer_id: int, db: sqlite3.Connection = Depends(get_db), 
         raise HTTPException(404, detail={"code": "errors.offer_not_found"})
     offer = dict(row)
     report = load_report(db, offer["company"])
-    if report is None:
+    material = offer_material(db, offer_id)
+    if report is None and not material:
         raise HTTPException(400, detail={"code": "errors.no_research_report"})
     existing = [r["question"] for r in db.execute(
         "SELECT question FROM interview_questions WHERE offer_id IS NULL OR offer_id = ? ORDER BY id", (offer_id,)
     )]
     try:
-        return {"questions": generate_for_offer(offer, report, existing, lang)}
+        return {"questions": generate_for_offer(offer, report or {}, existing, lang, material)}
     except ResearchError as e:
         raise HTTPException(502, detail={"code": e.code, "params": e.params})
 

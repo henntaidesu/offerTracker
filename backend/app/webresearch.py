@@ -40,10 +40,33 @@ QUERIES = [
     ("人员", "{c} 離職率 平均勤続年数 平均年齢"),
     ("晋升", "{c} 昇進 昇格 評価制度 キャリアパス"),
     ("口碑", "{c} 口コミ 評判 年収"),
+    ("口碑", "{c} OpenWork 社員クチコミ 総合評価"),
     ("公司", "{c} 会社概要 売上高 従業員数"),
     ("派遣", "{c} 労働者派遣事業 許可番号"),
     ("派遣", "{c} SES 客先常駐 派遣"),
 ]
+# the applicant's degree (settings.degree): one more 初任給 query for it, as the general ones bring up the 大卒
+# amount; bachelor needs none
+DEGREE_QUERIES = {
+    "master": ("待遇", "{c} 初任給 修士了 大学院卒 月給"),
+    "doctor": ("待遇", "{c} 初任給 博士了 博士課程修了 月給"),
+}
+# words of the degree's 初任給 row, kept when a long page is cut down to the parts around the keywords
+DEGREE_WORDS = {
+    "bachelor": ["大卒", "大学卒", "学部卒"],
+    "master": ["院卒", "大学院", "修士"],
+    "doctor": ["博士", "院卒", "大学院"],
+}
+
+
+def degree_queries(degree: str | None) -> list[tuple[str, str]]:
+    return QUERIES + ([DEGREE_QUERIES[degree]] if degree in DEGREE_QUERIES else [])
+
+
+def focus_keys(degree: str | None) -> list[str]:
+    return FOCUS_KEYS + DEGREE_WORDS.get(degree or "", [])
+
+
 # searched on the official site once it is known ({site} = its domain): recruit pages there often render with
 # JavaScript only, and the search results carry their text
 OFFICIAL_QUERIES = [
@@ -70,7 +93,8 @@ NOT_OFFICIAL = re.compile(
     r"unistyle|offerbox|techoffer|wantedly|green-japan|type\.jp|bizreach|\.go\.jp|xn--|minkabu|kabutan|"
     r"yahoo|irbank|buffett-code|ullet|note\.com|qiita|zenn|hatena|ameblo|navitime|mapion|itp\.ne|"
     r"openmoney|careermap|paiza|levtech|workport|jobcan|jobhakase|infomart|infoseek|jiji\.com|weblio|"
-    r"excite|livedoor|biglobe|newscast|news\."
+    r"excite|livedoor|biglobe|newscast|news\.|career-tetsujin|katsu-navi|mid-tenshoku|careerjobs|gaishishukatsu|"
+    r"goodfind|careerconnection|en-gage|indeed|stanby|kyujinbox|hellowork|jobq|shukatsu|kaisha-hyouban"
 )
 MAX_OFFICIAL_PAGES = 14
 # a job portal's page about one company: /job/39878/, /company/39876/, /company_info/10881.html,
@@ -90,19 +114,34 @@ OFFICIAL_SKIP = re.compile(
     r"お問い合わせ|問合せ|ニュース|お知らせ|プライバシー|個人情報|サイトマップ|エントリー",
     re.I,
 )
-# crawl order on the official site: recruit / welfare / numbers first, then company outline, then the rest
+# crawl order on the official site, matched against url + anchor text: pay / welfare first, then the numbers,
+# the company outline, the other recruit pages (staff interviews ...), business, IR, the rest
 OFFICIAL_PRIORITY = [
-    r"福利厚生|benefit|welfare|制度|手当|社宅|寮",
-    r"数字|number|data|データ",
-    r"募集要項|requirement|新卒|newgrad|freshers|採用|recruit",
-    r"会社概要|outline|profile|企業情報|会社情報|about|company|corporate",
+    r"募集要項|requirement|初任給|給与|待遇|福利厚生|benefit|welfare|手当|社宅|寮",
+    r"数字|number|data|データ|実績|results",
+    r"会社概要|企業概要|outline|profile|企業情報|会社情報|about|company|corporate",
+    r"新卒|newgrad|freshers|採用|recruit",
     r"事業|business|service|サービス|製品|product",
     r"IR|決算|業績|financ",
 ]
+RECRUIT_PAGE = re.compile(r"recruit|saiyo|採用|新卒|newgrad|freshers|career", re.I)
+# product catalogue pages, whatever words their paths share with the ones above (/solution/needs/data/)
+PRODUCT_PAGE = re.compile(r"solution|product|製品|ソリューション", re.I)
+# a site's recruit top page links to every recruit page: crawled first, with the top page
+RECRUIT_HUB = re.compile(r"^/(?:[a-z]{2}/)?(?:recruit|saiyo|careers?|newgrads?|shinsotsu)/?(?:index\.html?)?$", re.I)
+SKIP_FILES = re.compile(r"\.(pdf|jpe?g|png|gif|zip|xlsx?|docx?)$|/en/|/english/", re.I)
 
 
-def _official_priority(url: str) -> int:
-    return next((i for i, pat in enumerate(OFFICIAL_PRIORITY) if re.search(pat, url, re.I)), len(OFFICIAL_PRIORITY))
+def _official_priority(url: str, anchor: str = "") -> tuple[int, int]:
+    """Sort key of a page to crawl: (topic rank, 0 for a recruit page else 1); the recruit top page comes first."""
+    if RECRUIT_HUB.match(urllib.parse.urlsplit(url).path or "/"):
+        return (-1, 0)
+    text = url + " " + anchor
+    rank = next((i for i, pat in enumerate(OFFICIAL_PRIORITY) if re.search(pat, text, re.I)), len(OFFICIAL_PRIORITY))
+    recruit = RECRUIT_PAGE.search(text) is not None
+    if PRODUCT_PAGE.search(url) and not recruit:
+        rank = max(rank, OFFICIAL_PRIORITY.index(r"事業|business|service|サービス|製品|product"))
+    return (rank, 0 if recruit else 1)
 
 
 DISPATCH_LICENSE = re.compile(r"派\s?\d{2}\s?[-－‐]\s?\d{6}")
@@ -215,6 +254,9 @@ def _llm_search(query: str, provider: str) -> list[tuple[str, str, str]] | None:
             time.sleep(2 ** attempt)
         try:
             results = web_search(provider, query)
+        except (ValueError, http.client.HTTPException) as e:  # a non-JSON answer, a body cut off: like a network error
+
+            continue
         except LLMError as e:
             status = e.params.get("status")
             if e.code == "research.llm_unreachable" or status in (408, 429) or (isinstance(status, int) and status >= 500):
@@ -239,11 +281,13 @@ def _with_page(result: tuple[str, str, str]) -> tuple[str, str, str]:
     return final.split("#")[0], page_title, page if len(page) > len(text) else text
 
 
-def _cached(query: str, provider: str) -> list[tuple[str, str, str]] | None:
+def _cached(query: str, provider: str, fresh: bool = False) -> list[tuple[str, str, str]] | None:
+    """fresh: search again even when a cached answer is there (a research run: researching again must not show the same
+    pages as the last run); the answer is cached all the same."""
     source = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}[provider]
     path = SEARCH_CACHE / (hashlib.sha1(f"{source}|{query}".encode()).hexdigest() + ".json")
     try:
-        if time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
+        if not fresh and time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
             return [tuple(r) for r in json.loads(path.read_text(encoding="utf-8"))]
     except (OSError, ValueError):
         pass
@@ -254,17 +298,18 @@ def _cached(query: str, provider: str) -> list[tuple[str, str, str]] | None:
     return results
 
 
-def search_all(queries: list[str], progress=None, done: int = 0, total: int | None = None) -> list[list[tuple[str, str, str]]]:
+def search_all(queries: list[str], progress=None, done: int = 0, total: int | None = None,
+               provider: str | None = None, fresh: bool = False) -> list[list[tuple[str, str, str]]]:
     """Run the queries, a few at a time. -> results per query: [(url, title, page text)].
     done / total place these queries in a longer search stage for the progress bar."""
     from .llm import PROVIDERS, active_provider
 
     say = progress or (lambda *_: None)
     total = total or len(queries)
-    provider = active_provider()  # one provider for the whole batch
+    provider = provider or active_provider()  # one provider for the whole batch (a research run passes its own)
     out = []
     with ThreadPoolExecutor(SEARCH_WORKERS if provider == "deepseek" else LLM_SEARCH_WORKERS) as pool:
-        for i, results in enumerate(pool.map(lambda q: _cached(q, provider), queries), 1):
+        for i, results in enumerate(pool.map(lambda q: _cached(q, provider, fresh), queries), 1):
             out.append(results)
             say("research.stage_search", done + i, total)
     if queries and all(r is None for r in out):
@@ -285,12 +330,13 @@ def _texts(batches: list[list[tuple[str, str, str]]]) -> dict[str, tuple[str, st
     return out
 
 
-def _longer(fetched: tuple[str, str], hit: tuple[str, str] | None) -> tuple[str, str]:
-    """(title, text) of a fetched page, or the search result's text where that is longer
-    (the page renders with JavaScript only, or refused the fetch)."""
+def _longer(fetched: tuple[str, str], hit: tuple[str, str] | None) -> tuple[str, str, bool]:
+    """(title, text, from_search) of a fetched page, or the search result's text where that is longer
+    (the page renders with JavaScript only, or refused the fetch). from_search: the text is the search result's, which
+    with ChatGPT / Gemini is what the AI wrote about the page, not the page itself (research leaves its numbers unscored)."""
     if hit and len(hit[1]) > len(fetched[1]):
-        return fetched[0] or hit[0], hit[1]
-    return fetched
+        return fetched[0] or hit[0], hit[1], True
+    return fetched[0], fetched[1], False
 
 
 def _site_rank(url: str) -> int:
@@ -373,19 +419,25 @@ def _site(host: str) -> str:
     return ".".join(labels[-keep:])
 
 
+# a portal's page about one company under its name: /companies/mitsuiwa/, /companies/%e3%83%9f.../
+PORTAL_SLUG = re.compile(r"/companies/[^/?#]+", re.I)
+
+
 def find_official(company: str, results: list[tuple[int, str, str]]) -> str | None:
-    """The company's own host: the one that most often appears with the company name in the result title.
+    """The company's own host: the one with the most different pages that carry the company name in the result title,
+    then the most results, then the best rank. Pages, not results: a portal's one page about the company comes back
+    for query after query (キャリアの鉄人 /companies/mitsuiwa/ 7 times against 3 pages of the real site).
     results: [(rank, url, title)]"""
-    votes: dict[str, list[int]] = {}
+    votes: dict[str, list[tuple[int, str]]] = {}
     for rank, url, title in results:
         host = _host(url)
         if (not host or NOT_OFFICIAL.search(host) or BLOCKED.search(url) or PORTAL_PAGE.search(url)
-                or not mentions(company, title)):
+                or PORTAL_SLUG.search(url) or not mentions(company, title)):
             continue
-        votes.setdefault(_site(host), []).append(rank)
+        votes.setdefault(_site(host), []).append((rank, url.split("#")[0].rstrip("/")))
     if not votes:
         return None
-    return min(votes, key=lambda h: (-len(votes[h]), min(votes[h])))
+    return min(votes, key=lambda h: (-len({u for _, u in votes[h]}), -len(votes[h]), min(r for r, _ in votes[h])))
 
 
 def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]], progress=None) -> list[dict]:
@@ -393,7 +445,12 @@ def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]]
     pages, following only company / business / recruit / welfare links. hits: search-result texts by url,
     used where they are longer than what the fetch got."""
     say = progress or (lambda *_: None)
-    queue = list(dict.fromkeys([*seeds, f"https://www.{site}/", f"https://{site}/"]))
+    # the top page goes first (its links lead to the recruit pages); the seeds, search hits on the site, are
+    # sorted like every link found, so a product page or an old news item the search turned up does not take
+    # the place of the 募集要項 or the numbers page
+    keys = {u: _official_priority(u) for u in dict.fromkeys(seeds) if not SKIP_FILES.search(u)}
+    top = [f"https://www.{site}/", f"https://{site}/"]
+    queue = top + sorted((u for u in keys if u not in top), key=keys.get)
     seen, pages, texts = set(), [], set()
 
     def fetch(url):
@@ -403,9 +460,14 @@ def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]]
             final, body = url, ""  # unreachable: the search result's text may still stand in
         return url, final, body
 
+    first = True
     while queue and len(pages) < MAX_OFFICIAL_PAGES:
-        batch = [u for u in queue[:8] if u not in seen]
-        queue = queue[8:]
+        # first round: only the top page and the recruit top page, so the links they carry are ranked
+        # before any seed takes one of the MAX_OFFICIAL_PAGES places
+        batch = [u for u in queue if u in top or keys.get(u, (0,))[0] < 0][:8] if first else queue[:8]
+        first = False
+        queue = [u for u in queue if u not in batch]
+        batch = [u for u in batch if u not in seen]
         seen.update(batch)
         with ThreadPoolExecutor(8) as pool:
             for url, final, body in pool.map(fetch, batch):
@@ -414,20 +476,24 @@ def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]]
                 if _site(_host(final)) != site:
                     continue  # redirected off-site
                 parser = _parse(body)
-                title, text = _longer(page_text(body, parser), hits.get(url) or hits.get(final.split("#")[0]))
+                title, text, from_search = _longer(page_text(body, parser), hits.get(url) or hits.get(final.split("#")[0]))
                 if len(text) > 200 and text[:2000] not in texts:
                     texts.add(text[:2000])
-                    pages.append({"url": final, "title": title, "text": text})
+                    pages.append({"url": final, "title": title, "text": text, "from_search": from_search})
                     say("research.stage_crawl_site", len(pages), MAX_OFFICIAL_PAGES)
                 for href, anchor in parser.links:
                     link = urllib.parse.urljoin(final, href).split("#")[0]
                     if (link.startswith("http") and _site(_host(link)) == site and link not in seen
-                            and link not in queue
-                            and not re.search(r"\.(pdf|jpe?g|png|gif|zip|xlsx?|docx?)$|/en/|/english/", link, re.I)
+                            and not SKIP_FILES.search(link)
                             and not OFFICIAL_SKIP.search(link + " " + anchor)
                             and OFFICIAL_LINK.search(link + " " + anchor)):
-                        queue.append(link)
-        queue.sort(key=_official_priority)
+                        # the best anchor text decides: a seed found again as 「募集要項」 moves up
+                        key = _official_priority(link, anchor)
+                        if link not in keys or key < keys[link]:
+                            keys[link] = key
+                        if link not in queue:
+                            queue.append(link)
+        queue.sort(key=lambda u: keys.get(u, (-2, 0)))
     return pages
 
 
@@ -460,7 +526,7 @@ def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str,
         fetched = page_text(body)
     except FETCH_ERRORS:
         final, fetched = item["url"], ("", "")
-    title, text = _longer(fetched, hits.get(item["url"]))
+    title, text, from_search = _longer(fetched, hits.get(item["url"]))
     if not text:
         return None
     if not mentions(company, title, text):
@@ -470,22 +536,25 @@ def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str,
         "title": title or item["title"],
         "topics": sorted(item["topics"]),
         "official": False,
+        "from_search": from_search,
         "text": _focus(text, [company, core_name(company), *keys], PAGE_CHARS),
         "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(text)))[:3],
     }
 
 
-def gather(company: str, progress=None) -> list[dict]:
-    """Search, crawl the official site, fetch and filter.
+def gather(company: str, progress=None, provider: str | None = None, fresh: bool = False,
+           degree: str | None = None) -> list[dict]:
+    """Search, crawl the official site, fetch and filter. degree: the applicant's (settings.degree), searched for too.
     -> [{n, url, title, topics, official, text, dispatch_licenses}], official-site pages first"""
     core = core_name(company)
     say = progress or (lambda *_: None)
+    queries, keys = degree_queries(degree), focus_keys(degree)
 
-    n_queries = len(QUERIES) + len(OFFICIAL_QUERIES)
+    n_queries = len(queries) + len(OFFICIAL_QUERIES)
     say("research.stage_search", 0, n_queries)
-    results = search_all([q.format(c=company) for _, q in QUERIES], progress, total=n_queries)
+    results = search_all([q.format(c=company) for _, q in queries], progress, total=n_queries, provider=provider, fresh=fresh)
     hits = _texts(results)
-    batches = [(topic, r) for (topic, _), r in zip(QUERIES, results)]
+    batches = [(topic, r) for (topic, _), r in zip(queries, results)]
     found: dict[str, dict] = {}
     raw = [(rank, url, title) for _, results in batches for rank, (url, title, _) in enumerate(results)]
     official = find_official(company, raw)
@@ -493,9 +562,9 @@ def gather(company: str, progress=None) -> list[dict]:
     if official:
         try:
             site_results = search_all([q.format(site=official) for q in OFFICIAL_QUERIES], progress,
-                                      done=len(QUERIES), total=n_queries)
+                                      done=len(queries), total=n_queries, provider=provider, fresh=fresh)
         except SearchUnavailable as e:
-            if e.code != "research.search_unavailable":
+            if e.code not in ("research.search_unavailable", "research.llm_search_unavailable"):
                 raise
             site_results = []  # the general queries were answered: go on without these
         for url, hit in _texts(site_results).items():
@@ -531,7 +600,7 @@ def gather(company: str, progress=None) -> list[dict]:
     chosen = chosen[: MAX_PAGES + 8]  # some will be dropped as unreachable / unrelated
 
     def fetch(item):
-        return _fetch(company, item, FOCUS_KEYS, hits)
+        return _fetch(company, item, keys, hits)
 
     pages, seen = [], set()
     if official:
@@ -542,7 +611,8 @@ def gather(company: str, progress=None) -> list[dict]:
             seen.add(page["url"])
             pages.append({
                 "url": page["url"], "title": page["title"], "topics": ["官网"], "official": True,
-                "text": _focus(page["text"], [company, core, *FOCUS_KEYS], PAGE_CHARS),
+                "from_search": page["from_search"],
+                "text": _focus(page["text"], [company, core, *keys], PAGE_CHARS),
                 "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(page["text"])))[:3],
             })
     n_official = len(pages)
@@ -574,11 +644,15 @@ FOLLOWUP = {
 MAX_FOLLOWUP_PAGES = 12
 
 
-def gather_followup(company: str, topics: list[str], skip: set[str], progress=None) -> list[dict]:
+def gather_followup(company: str, topics: list[str], skip: set[str], progress=None, provider: str | None = None,
+                    fresh: bool = False, degree: str | None = None) -> list[dict]:
     """Search only for the given FOLLOWUP topics and fetch the result pages not already in skip (urls).
+    degree: the applicant's; the salary search asks for its 初任給 too.
     -> pages like gather(), without n; the caller numbers them after its own"""
     jobs = [(t, q.format(c=company)) for t in topics for q in FOLLOWUP[t][0]]
-    results = search_all([q for _, q in jobs], progress)
+    if "salary" in topics and degree in DEGREE_QUERIES:
+        jobs.append(("salary", DEGREE_QUERIES[degree][1].format(c=company)))
+    results = search_all([q for _, q in jobs], progress, provider=provider, fresh=fresh)
     hits = _texts(results)
     found: dict[str, dict] = {}
     for (topic, _), results_of in zip(jobs, results):
@@ -601,7 +675,7 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
             for t in item["topics"]:
                 per_topic[t] = per_topic.get(t, 0) + 1
     chosen = (chosen + [i for i in ranked if i not in chosen])[: MAX_FOLLOWUP_PAGES + 4]
-    keys = [k for t in topics for k in FOLLOWUP[t][1]]
+    keys = [k for t in topics for k in FOLLOWUP[t][1]] + (DEGREE_WORDS.get(degree or "", []) if "salary" in topics else [])
     pages = []
     with ThreadPoolExecutor(8) as pool:
         for page in pool.map(lambda item: _fetch(company, item, keys, hits), chosen):

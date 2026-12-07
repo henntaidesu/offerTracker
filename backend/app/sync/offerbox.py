@@ -21,7 +21,9 @@ MAX_MESSAGE_PAGES = 10  # 20 messages per page
 LOGO_MAX = 300 * 1024  # a logo thumbnail is a few KB; a bigger file is not taken
 # settings.degree -> substrings of OfferBox's salary.items[].school_type
 SCHOOL_TYPES = {"bachelor": ("大卒", "学部", "大学"), "master": ("修士",), "doctor": ("博士",)}
-SKIP_SALARY_LABELS = ("辞退", "取り消し", "取消", "期限切れ", "終了", "見送")  # don't bother with dead offers
+WAITING_LABELS = ("承認待ち", "再オファー", "保留")  # site_action.SITES['offerbox']['waiting']
+APPROVED_LABEL = "承認済み"
+SKIP_SALARY_LABELS =("辞退", "取り消し", "取消", "期限切れ", "終了", "見送")  # don't bother with dead offers
 # OfferBox mixes its own notices (【OfferBox LIVE】イベント情報 …) into the offer list; real offers link here
 OFFER_HREF = re.compile(r"/v2/(?:soffer/offerapprove|smessage/index)/\d+")
 NOTICE_MARKERS = ("OfferBox", "イベント情報")
@@ -273,6 +275,7 @@ def read_logo(page, url: str, bodies: dict[str, bytes]) -> str:
 
 def read_offers(page) -> list[dict]:
     offers: dict[str, dict] = {}
+    tabs_of: dict[str, set[str]] = {}  # external_id -> the list tabs it was seen in
     logo_bodies: dict[str, bytes] = {}
     keep_logos(page, logo_bodies)
     for tab in LIST_TABS:
@@ -291,10 +294,19 @@ def read_offers(page) -> list[dict]:
                     for k, v in item.items():
                         if v and not prev.get(k):
                             prev[k] = v
+                tabs_of.setdefault(item["external_id"], set()).add(tab)
             emit("fetching", "sync.fetching_list", {"tab": tab, "count": len(offers)})
             url = page.evaluate(NEXT_PAGE_JS)
             if not url:
                 break
+
+    # answered on OfferBox itself: the offer left the 承認待ち tab for the 承認済み one, whose cards may carry no status
+    # label (or still the old 再オファー one) — without this the offer would keep waiting for a reply here
+    for ext_id, item in offers.items():
+        tabs = tabs_of.get(ext_id, set())
+        label = item["status_label"]
+        if "approved" in tabs and "waiting" not in tabs and (not label or any(k in label for k in WAITING_LABELS)):
+            item["status_label"] = APPROVED_LABEL
 
     degree = settings().get("degree", "master")
     seen = known()

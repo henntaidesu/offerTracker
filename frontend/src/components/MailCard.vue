@@ -10,6 +10,7 @@ import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
 import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
+import ReplyDialog from './ReplyDialog.vue'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
@@ -136,6 +137,9 @@ function focusFromRoute() {
 }
 
 const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
+
+// 写邮件: a new mail to the company (not an answer to one), drafted by the AI on request, queued like a reply
+const composing = ref(false)
 </script>
 
 <template>
@@ -145,8 +149,12 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
       <span class="muted num">{{ offer.emails.length }}</span>
       <span v-if="unreadCount" class="new num">{{ unreadCount }} {{ $t('mail.card.unread') }}</span>
       <span v-if="cutCount" class="muted small">· {{ $t('mail.card.cutCount', { n: cutCount }) }}</span>
-      <button v-if="unreadCount" type="button" class="btn ghost sm read-all" @click="readAll">{{ $t('mail.card.readAll') }}</button>
+      <span class="actions">
+        <button v-if="unreadCount" type="button" class="btn ghost sm" @click="readAll">{{ $t('mail.card.readAll') }}</button>
+        <button type="button" class="btn primary sm" :title="$t('reply.compose.newMailTip')" @click="composing = true">✉ {{ $t('reply.compose.newMail') }}</button>
+      </span>
     </div>
+    <ReplyDialog v-if="composing" :offer-id="offer.id" :company="offer.company" kind="mail" @close="composing = false" />
 
     <MessageAnalysis v-if="offer.emails.length" tab="mail" :offer="offer" @goto="(id) => goto(`m${id}`)" @update:offer="(o) => emit('update:offer', o)" />
 
@@ -179,7 +187,7 @@ const label = (date) => dayLabel(date, t('mail.card.unknownDate'))
 .bar { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .small { font-size: 12px; }
 .new { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent); color: #fff; }
-.read-all { margin-left: auto; align-self: center; }
+.actions { margin-left: auto; align-self: center; display: flex; gap: 6px; }
 .hint { margin: 0 0 4px; font-size: 12px; line-height: 1.6; }
 .empty p { margin: 0 0 10px; }
 

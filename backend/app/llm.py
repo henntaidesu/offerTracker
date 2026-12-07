@@ -7,6 +7,7 @@ into a Trace call dict (reasoning, content, finish_reason, usage) the same way t
 Tokens are kept in the settings table (ai_chatgpt / ai_gemini, outside DEFAULT_SETTINGS) and refreshed when they expire.
 """
 import base64
+import http.client
 import hashlib
 import json
 import re
@@ -27,6 +28,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .database import connect, get_db, get_settings
+from .i18n import get_lang
 
 PROVIDERS = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}
 TIMEOUT = 300
@@ -393,7 +395,7 @@ def _chatgpt_auth() -> dict:
             if e.code in (400, 401):
                 raise LLMError("research.llm_login_expired", provider="ChatGPT") from e
             raise _http_error("chatgpt", e) from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
             raise LLMError("research.llm_unreachable", provider="ChatGPT", reason=str(getattr(e, "reason", e))) from e
         cfg = _chatgpt_tokens(tok, cfg)
         _store("chatgpt", cfg)
@@ -468,7 +470,7 @@ def _chatgpt_chat(messages: list[dict], model: str, temperature: float, call: di
                                    detail=str(ev.get("message", ""))[:300])
     except urllib.error.HTTPError as e:
         raise _http_error("chatgpt", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise LLMError("research.llm_unreachable", provider="ChatGPT", reason=str(getattr(e, "reason", e))) from e
 
 
@@ -605,7 +607,7 @@ def _gemini_auth(need_project: bool = True) -> dict:
             if e.code in (400, 401):
                 raise LLMError("research.llm_login_expired", provider="Gemini") from e
             raise _http_error("gemini", e) from e
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
             raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
         cfg.update(access_token=tok["access_token"], expires_at=time.time() + int(tok.get("expires_in", 3600)) - 120)
         if tok.get("refresh_token"):
@@ -644,7 +646,7 @@ def _gemini_chat(messages: list[dict], model: str, temperature: float, call: dic
                                      "total_tokens": usage.get("totalTokenCount")}
     except urllib.error.HTTPError as e:
         raise _http_error("gemini", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
 
 
@@ -703,7 +705,7 @@ def _chatgpt_search(query: str) -> list[tuple[str, str, str]]:
         if e.code in (400, 404, 405, 422):
             return _chatgpt_tool_search(query, cfg, model)
         raise _http_error("chatgpt", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise LLMError("research.llm_unreachable", provider="ChatGPT", reason=str(getattr(e, "reason", e))) from e
     out: dict[str, tuple[str, str]] = {}
     for r in data.get("results") or []:
@@ -759,7 +761,7 @@ def _chatgpt_tool_search(query: str, cfg: dict, model: str) -> list[tuple[str, s
                                    detail=str(ev.get("message", ""))[:300])
     except urllib.error.HTTPError as e:
         raise _http_error("chatgpt", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise LLMError("research.llm_unreachable", provider="ChatGPT", reason=str(getattr(e, "reason", e))) from e
     cited: dict[str, tuple[str, str]] = {}
     for text, annotations in texts:
@@ -810,7 +812,7 @@ def _gemini_search(query: str) -> list[tuple[str, str, str]]:
                      timeout=TIMEOUT)
     except urllib.error.HTTPError as e:
         raise _http_error("gemini", e) from e
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
         raise LLMError("research.llm_unreachable", provider="Gemini", reason=str(getattr(e, "reason", e))) from e
     cand = ((data.get("response") or data).get("candidates") or [{}])[0]
     meta = cand.get("groundingMetadata") or {}
@@ -906,16 +908,17 @@ TEST_QUERY = "トヨタ自動車 新卒 初任給"
 
 
 @router.post("/test")
-def ai_test(db: sqlite3.Connection = Depends(get_db)):
+def ai_test(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
     """Settings page: one chat call and one web search with the chosen AI and model, run side by side.
     -> {provider, model, chat: {ok, seconds, reply | error}, search: {ok, seconds, count, sample | error}}"""
     from .research import ResearchError, _chat  # research imports this module
     from .webresearch import SearchUnavailable, _search
 
     provider, model = active_provider(db), current_model(db)
+    reply_in = {"zh": "用一句中文", "en": "用一句英文（English）", "ja": "用一句日语（日本語）"}[lang]
 
     def chat():
-        messages = [{"role": "system", "content": '只输出 JSON：{"reply": "用一句中文说明你已正常工作，并写出你的模型名"}'},
+        messages = [{"role": "system", "content": f'只输出 JSON：{{"reply": "{reply_in}说明你已正常工作，并写出你的模型名"}}'},
                     {"role": "user", "content": "连接测试"}]
         out = _chat(messages, model, temperature=0)
         return {"reply": str(out.get("reply") or json.dumps(out, ensure_ascii=False))[:300]}

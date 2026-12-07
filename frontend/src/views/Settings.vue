@@ -12,6 +12,17 @@ import { LOCALES, setLocale } from '../i18n'
 
 const { t, te, locale } = useI18n()
 
+// The language also decides what the AI writes (analyses, research, parsed 日程), so a click alone does not switch it:
+// the question is asked in the current language, which the user can read.
+async function changeLocale(l) {
+  if (l.code === locale.value) return
+  const ok = await confirmDialog(t('settings.languageConfirm', { name: l.label }), {
+    title: t('settings.languageConfirmTitle'),
+    okText: t('settings.languageConfirmOk'),
+  })
+  if (ok) setLocale(l.code)
+}
+
 const DEGREES = [
   { key: 'bachelor', msg: 'settings.degreeBachelor' },
   { key: 'master', msg: 'settings.degreeMaster' },
@@ -226,6 +237,8 @@ async function saveKey() {
 
 // ---- AI provider: DeepSeek (API key), ChatGPT (subscription login), Gemini (Google login or API key) ----
 const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }, { key: 'gemini', label: 'Gemini' }]
+// local speech models that transcribe videos (backend media.WHISPER_MODELS): name -> MB downloaded once
+const WHISPER_MODELS = { tiny: 75, base: 145, small: 484, medium: 1530, 'large-v3-turbo': 1620 }
 const currentModel = computed(() => settings.value?.[`${settings.value.ai_provider}_model`] ?? '')
 const geminiProject = ref('')
 const savingProject = ref(false)
@@ -369,7 +382,7 @@ async function testGmail() {
             <div class="label">{{ $t('settings.languageTitle') }}</div>
             <div class="seg">
               <button v-for="l in LOCALES" :key="l.code" type="button" :class="{ on: locale === l.code }"
-                :aria-pressed="locale === l.code" @click="setLocale(l.code)">{{ l.label }}</button>
+                :aria-pressed="locale === l.code" @click="changeLocale(l)">{{ l.label }}</button>
             </div>
           </div>
 
@@ -557,6 +570,15 @@ async function testGmail() {
                   <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
                 </div>
                 <p v-if="modelsError" class="note err">{{ modelsError }}</p>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">{{ $t('settings.whisperLabel') }}</div>
+              <div class="ctl">
+                <select class="input" :value="settings.whisper_model" @change="save({ whisper_model: $event.target.value })">
+                  <option v-for="(mb, m) in WHISPER_MODELS" :key="m" :value="m">{{ m }}（{{ $t('settings.whisperSize', { mb }) }}）</option>
+                </select>
+                <p class="note">{{ $t('settings.whisperHelp') }}</p>
               </div>
             </div>
 

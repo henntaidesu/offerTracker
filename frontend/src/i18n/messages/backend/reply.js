@@ -2,6 +2,7 @@
 // Shown as t('backend.reply.<key>', params).
 export default {
   zh: {
+    empty_instruction: '请写下要怎么修改',
     message_unsupported: '这家公司不是从 OfferBox / TechOffer 同步来的，没有可以发消息的聊天页',
     needs_login: '定时发送消息前，请先在设置里填写 {site} 的账号和密码（到点时在后台运行，没法手动登录）',
     bad_address: '请填写有效的收件人邮件地址',
@@ -17,6 +18,7 @@ export default {
     unconfirmed: '无法确认 {site} 是否收下了这条消息，它可能已经发出。请先到站点确认，再决定是否重发',
   },
   en: {
+    empty_instruction: 'Say how the draft should be changed',
     message_unsupported: 'This company was not synced from OfferBox / TechOffer, so there is no chat to send a message to',
     needs_login: 'To send a message at a set time, enter the {site} account and password in Settings first (it runs in the background, nobody can log in by hand)',
     bad_address: 'Enter a valid recipient address',
@@ -32,6 +34,7 @@ export default {
     unconfirmed: 'Could not confirm that {site} took the message; it may have gone out. Check the site before deciding to send it again',
   },
   ja: {
+    empty_instruction: 'どう修正するかを入力してください',
     message_unsupported: 'この企業は OfferBox / TechOffer から同期されたものではないため、メッセージを送るチャットがありません',
     needs_login: '日時を指定してメッセージを送るには、先に設定で {site} のアカウントとパスワードを入力してください（時刻になるとバックグラウンドで実行され、手動ログインができません）',
     bad_address: '有効な宛先メールアドレスを入力してください',

@@ -1,6 +1,18 @@
 // Company research panel (components/ResearchCard.vue). Backend status text lives in messages/backend/research.js.
 export default {
   zh: {
+    check: {
+      title: '数字核查',
+      allOk: '计分用到的 {n} 个数字都已在来源原文中找到。',
+      some: '{bad} / {n} 个数字没能在来源原文中核实，已不显示、不参与计分：',
+      item: '{label} {value}（{reason}）',
+      reviewOnly: '只出自员工口碑的金额，不计入薪资分（各人说法不一，也常有条件限制）：',
+      reviewItem: '{label} {value}',
+      postingSalary: '本职位募集要项写的月薪：{amount}',
+      postingGap: '，网上查到的 {web} 与之相差 {diff}，请以公司给的条件为准',
+      postingSame: '，与网上查到的一致',
+      postingOnly: '，网上没有查到可核实的月薪',
+    },
     title: '公司背调',
     button: {
       start: '开始背调',
@@ -137,6 +149,7 @@ export default {
       thinkingFull: '查看完整 AI 交流记录',
     },
     source: {
+      aiText: '仅搜索摘要',
       official: '官网',
       facts: '{n} 条',
     },
@@ -147,11 +160,23 @@ export default {
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: '以上内容由 {provider} 根据联网检索到的网页整理，带编号的信息可点击查看原网页；口碑类数字仅供参考，重要条件请在面谈时向公司确认。',
+      sources: '以上内容由 {provider} 根据联网检索到的网页整理，带编号的信息可点击查看原网页；计分用到的数字已自动与来源原文核对，但仍可能有理解错误或资料过时；口碑类数字仅供参考，薪资、休假等重要条件请以公司正式提供的资料为准，并在面谈时确认。',
       legacy: '这份报告没有联网检索（旧版本），内容来自 DeepSeek 的训练数据，可能过时或不准确 — 点击「重新背调」联网更新。',
     },
   },
   en: {
+    check: {
+      title: 'Number check',
+      allOk: 'All {n} numbers used in the scores were found in the source text.',
+      some: '{bad} of {n} numbers could not be found in their source text, so they are not shown or scored:',
+      item: '{label} {value} ({reason})',
+      reviewOnly: 'Amounts found only in employee reviews, left out of the pay score (reviewers differ and conditions often apply):',
+      reviewItem: '{label} {value}',
+      postingSalary: "Monthly pay in this position's posting: {amount}",
+      postingGap: '; the {web} found on the web differs by {diff}. Go by what the company tells you.',
+      postingSame: ', the same as found on the web',
+      postingOnly: '; no verifiable monthly pay was found on the web',
+    },
     title: 'Company research',
     button: {
       start: 'Start research',
@@ -288,6 +313,7 @@ export default {
       thinkingFull: 'View the full AI log',
     },
     source: {
+      aiText: 'search summary only',
       official: 'Official',
       facts: '{n} facts',
     },
@@ -298,11 +324,23 @@ export default {
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: 'The content above was compiled by {provider} from web pages found by search. Numbered items link to the original pages. Review figures are for reference only; confirm key conditions with the company in the interview.',
+      sources: "The content above was compiled by {provider} from web pages found by search. Numbered items link to the original pages. The numbers used in the scores were checked against the source text automatically, but may still be misread or outdated. Review figures are for reference only; go by the company's official documents for pay, leave and other key conditions, and confirm them in the interview.",
       legacy: 'This report was made without web search (an older version). Its content comes from DeepSeek training data and may be outdated or inaccurate. Click "Re-run research" to update it from the web.',
     },
   },
   ja: {
+    check: {
+      title: '数字の照合',
+      allOk: '採点に使った {n} 個の数字は、すべて出典の原文で確認できました。',
+      some: '{n} 個のうち {bad} 個の数字は出典の原文で確認できなかったため、表示・採点から外しています：',
+      item: '{label} {value}（{reason}）',
+      reviewOnly: '社員の口コミにしか出てこない金額は、給与の採点に含めていません（人によって言うことが違い、条件付きのことも多いため）：',
+      reviewItem: '{label} {value}',
+      postingSalary: 'この職種の募集要項の月給：{amount}',
+      postingGap: '。Web で見つかった {web} とは {diff} 差があります。企業から提示された条件を優先してください',
+      postingSame: '。Web で見つかった金額と一致',
+      postingOnly: '。Web では確認できる月給が見つかりませんでした',
+    },
     title: '企業調査',
     button: {
       start: '調査を開始',
@@ -439,6 +477,7 @@ export default {
       thinkingFull: 'AI とのやり取りをすべて見る',
     },
     source: {
+      aiText: '検索要約のみ',
       official: '公式',
       facts: '{n} 件',
     },
@@ -449,7 +488,7 @@ export default {
       modelTag: 'AI',
     },
     disclaimer: {
-      sources: '上記の内容は、検索で見つかった Web ページをもとに {provider} が整理したものです。番号付きの情報は元のページで確認できます。口コミの数字は参考程度とし、重要な条件は面談で企業にご確認ください。',
+      sources: '上記の内容は、検索で見つかった Web ページをもとに {provider} が整理したものです。番号付きの情報は元のページで確認できます。採点に使った数字は出典の原文と自動で照合していますが、読み違いや情報の古さが残る可能性があります。口コミの数字は参考程度とし、給与・休暇などの重要な条件は企業の正式な資料を優先し、面談でご確認ください。',
       legacy: 'このレポートは Web 検索を行わない旧バージョンで作成されたもので、内容は DeepSeek の学習データに基づき、古い・不正確な可能性があります。「再調査」を押すと Web から更新されます。',
     },
   },
