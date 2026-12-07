@@ -214,7 +214,6 @@ const moneyCards = computed(() => {
   // the starting pay may not be public anywhere: the cards still show bonus / housing, salary ones read 未知
   const known = p.monthly_total != null || p.base_salary != null
   const unknown = t('researchCard.unknown')
-  const bonusTimes = p.bonus_times ? t('researchCard.money.bonusTimes', { n: p.bonus_times }) : ''
   const cards = [
     {
       label: t('researchCard.money.total'),
@@ -236,21 +235,16 @@ const moneyCards = computed(() => {
     },
     {
       label: t('researchCard.money.bonus'),
-      value: a
-        ? t('researchCard.money.bonusMonths', { n: a.bonus_months_used })
-        : p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : unknown,
-      sub: a?.bonus_assumed
-        ? t('researchCard.money.bonusAssumed', { times: bonusTimes })
-        : p.base_salary != null
-          ? t('researchCard.money.bonusEstimate', { times: bonusTimes, amount: man(p.base_salary * (p.bonus_months ?? 0)) })
-          : p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }) : '',
-      tone: a?.bonus_assumed || (!a && p.bonus_months == null) ? 'muted' : '',
+      // only the months a new-grad source writes: no assumed months, no amount worked out from them
+      value: p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : unknown,
+      sub: p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }) : '',
+      tone: p.bonus_months == null ? 'muted' : '',
     },
     {
       label: t('researchCard.money.annual'),
-      value: a ? man(a.estimated_annual) : unknown,
+      value: a?.estimated_annual != null ? man(a.estimated_annual) : unknown,
       sub: t('researchCard.money.annualSub'),
-      tone: a ? '' : 'muted',
+      tone: a?.estimated_annual != null ? '' : 'muted',
     },
     {
       label: t('researchCard.money.housing'),

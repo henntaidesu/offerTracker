@@ -21,6 +21,7 @@ SOURCE = "gmail"  # the login lives in the settings table as login_gmail_email /
 # settings key: JSON {validity, uid, at} = where the last completed fetch got to (the inbox's UIDVALIDITY, its highest UID,
 # when it finished). Without it the first fetch has not been done; a stopped or failed fetch does not move it.
 CURSOR = "mail_cursor"
+LAST_ERROR = "mail_last_error"  # why the last fetch failed ({code, params, at}); removed once a fetch goes through
 LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sender_name, e.sender_addr,"
              " e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
 FROM = "FROM emails e LEFT JOIN offers o ON o.id = e.offer_id"
@@ -144,6 +145,21 @@ def apply_exclusions(db: sqlite3.Connection) -> dict:
     return {"flagged": len(flag), "unflagged": len(unflag)}
 
 
+def read_last_error(db: sqlite3.Connection) -> dict | None:
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (LAST_ERROR,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def record_error(code: str, params: dict) -> None:
+    """Keeps why a fetch failed, so a scheduled run that failed with nobody watching still shows on the settings page."""
+    db = connect()
+    try:
+        save_settings(db, {LAST_ERROR: {"code": code, "params": params, "at": now_iso()}})
+        db.commit()
+    finally:
+        db.close()
+
+
 def read_cursor(db: sqlite3.Connection) -> dict | None:
     row = db.execute("SELECT value FROM settings WHERE key = ?", (CURSOR,)).fetchone()
     return json.loads(row["value"]) if row else None
@@ -179,6 +195,13 @@ class MailFetch:
     def _set(self, **kw) -> None:
         with self._lock:
             self._state.update(kw)
+
+    def _fail(self, code: str, params: dict) -> None:
+        self._set(state="error", code=code, params=params, finished_at=now_iso())
+        try:
+            record_error(code, params)
+        except sqlite3.Error:
+            pass
 
     def _run(self, mode: str) -> None:
         db = connect()
@@ -228,13 +251,14 @@ class MailFetch:
                 self._set(state="cancelled", code="mail.cancelled", params=result, result=result, finished_at=now_iso())
             else:
                 save_settings(db, {CURSOR: {"validity": validity, "uid": top, "at": now_iso()}})
+                db.execute("DELETE FROM settings WHERE key = ?", (LAST_ERROR,))
                 db.commit()
                 self._set(state="done", code="mail.done" if added else "mail.done_none", params=result, result=result,
                           finished_at=now_iso())
         except MailError as e:
-            self._set(state="error", code=e.code, params=e.params, finished_at=now_iso())
+            self._fail(e.code, e.params)
         except Exception as e:  # noqa: BLE001  a dropped connection, a timeout, a refused command: the page has to learn the run is over
-            self._set(state="error", code="mail.failed", params={"error": str(e)}, finished_at=now_iso())
+            self._fail("mail.failed", {"error": str(e)})
         finally:
             db.close()
             if imap is not None:
@@ -252,7 +276,8 @@ mail_fetch = MailFetch()
 def fetch_info(db: sqlite3.Connection) -> dict:
     """The run's state plus what the page needs to pick its buttons: has the first fetch been done, and when did the last end."""
     cursor = read_cursor(db)
-    return {**mail_fetch.snapshot(), "first_done": cursor is not None, "last_fetched_at": cursor["at"] if cursor else None}
+    return {**mail_fetch.snapshot(), "first_done": cursor is not None, "last_fetched_at": cursor["at"] if cursor else None,
+            "last_error": read_last_error(db)}
 
 
 @router.get("/fetch")
@@ -289,6 +314,8 @@ def test_login(db: sqlite3.Connection = Depends(get_db)):
         imap.logout()
     except Exception:  # noqa: BLE001
         pass
+    db.execute("DELETE FROM settings WHERE key = ?", (LAST_ERROR,))  # the login works again: the old failure no longer says anything
+    db.commit()
     return {"ok": True}
 
 

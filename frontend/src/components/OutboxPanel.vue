@@ -50,6 +50,30 @@ async function remove(item) {
   refreshOutbox(props.offerId)
 }
 
+const expanded = ref(new Set()) // replies shown in full instead of their first lines
+function toggle(item) {
+  const next = new Set(expanded.value)
+  if (!next.delete(item.id)) next.add(item.id)
+  expanded.value = next
+}
+
+const long = (item) => !!item.body && (item.body.split('\n').length > 3 || item.body.length > 200)
+
+const retrying = ref(new Set())
+async function retry(item) {
+  retrying.value = new Set(retrying.value).add(item.id)
+  try {
+    await api.retryOutbox(item.id)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    const next = new Set(retrying.value)
+    next.delete(item.id)
+    retrying.value = next
+  }
+  refreshOutbox(props.offerId)
+}
+
 // whoever refreshed the list, a reply that changed from waiting to sent / failed is reported once
 watch(items, (now, before) => {
   const was = new Map((before ?? []).map((i) => [i.id, i.status]))
@@ -85,13 +109,17 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
         <div class="row">
           <span class="state">{{ state(i) }}</span>
           <span class="to muted">{{ i.kind === 'mail' ? $t('reply.panel.toMail', { to: i.to_addr }) : $t('reply.panel.toMessage') }}</span>
-          <button v-if="i.status === 'draft'" type="button" class="btn sm" @click="editing = i">{{ $t('reply.panel.edit') }}</button>
+          <button v-if="i.status === 'draft' || i.status === 'failed'" type="button" class="btn sm" @click="editing = i">{{ i.status === 'failed' ? $t('reply.panel.editFailed') : $t('reply.panel.edit') }}</button>
+          <button v-if="i.status === 'failed'" type="button" class="btn sm" :disabled="retrying.has(i.id)" @click="retry(i)">{{ $t('reply.panel.retry') }}</button>
           <button v-if="i.status !== 'sending'" type="button" class="btn ghost sm" @click="remove(i)">
             {{ i.status === 'pending' ? $t('reply.panel.cancel') : i.status === 'draft' ? $t('reply.panel.deleteDraft') : $t('reply.panel.clear') }}
           </button>
         </div>
         <div v-if="i.subject" class="subject">{{ i.subject }}</div>
-        <div class="body">{{ i.body }}</div>
+        <div class="body" :class="{ full: expanded.has(i.id) }">{{ i.body }}</div>
+        <button v-if="long(i)" type="button" class="more" @click="toggle(i)">
+          {{ expanded.has(i.id) ? $t('reply.panel.collapse') : $t('reply.panel.expand') }}
+        </button>
         <div v-if="i.status === 'failed'" class="err">{{ errorText(i) }}</div>
       </li>
     </ul>
@@ -121,5 +149,8 @@ li:first-child { border-top: 0; }
   margin-top: 4px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
+.body.full { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.more { margin-top: 2px; padding: 0; border: 0; background: none; font-size: 12px; color: var(--accent); cursor: pointer; }
+.more:hover { text-decoration: underline; }
 .err { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--danger); overflow-wrap: anywhere; }
 </style>

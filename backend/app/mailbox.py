@@ -64,7 +64,12 @@ def send_mail(address: str, password: str, to: str, subject: str, body: str, in_
     msg.set_content(body)
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=TIMEOUT, context=ssl.create_default_context()) as smtp:
-            smtp.login(address, password.replace(" ", ""))
+            try:
+                smtp.login(address, password.replace(" ", ""))
+            except smtplib.SMTPServerDisconnected as e:
+                # Gmail answers a wrong password with 535 and then drops the connection, so smtplib's retry with the next
+                # AUTH method ends in a disconnect that hides the real cause
+                raise MailError("errors.mail_login_failed") from e
             smtp.send_message(msg)
     except smtplib.SMTPAuthenticationError as e:
         raise MailError("errors.mail_login_failed") from e

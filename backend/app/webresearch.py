@@ -79,7 +79,7 @@ OFFICIAL_QUERIES = [
 PREFERRED_SITES = [
     "job.mynavi.jp", "job.rikunabi.com", "shokuba.mhlw.go.jp", "onecareer.jp", "openwork.jp",
     "syukatsu-kaigi.jp", "jobtalk.jp", "career-tasu.jp", "en-hyouban.com", "unistyle.jp", "offerbox.jp",
-    "doda.jp", "en-japan.com", "type.jp", "green-japan.com", "wantedly.com", "kaisha-hyouban.com",
+    "paiza.jp", "careermap.jp", "doda.jp", "en-japan.com", "type.jp", "green-japan.com", "wantedly.com", "kaisha-hyouban.com",
 ]
 # job aggregators and search noise: their pages list many companies, not this one
 BLOCKED = re.compile(
@@ -324,7 +324,7 @@ def _texts(batches: list[list[tuple[str, str, str]]]) -> dict[str, tuple[str, st
     out: dict[str, tuple[str, str]] = {}
     for results in batches:
         for url, title, text in results:
-            url = url.split("#")[0]
+            url = _canon(url)
             if len(text) > len(out.get(url, ("", ""))[1]):
                 out[url] = (title, text)
     return out
@@ -337,6 +337,46 @@ def _longer(fetched: tuple[str, str], hit: tuple[str, str] | None) -> tuple[str,
     if hit and len(hit[1]) > len(fetched[1]):
         return fetched[0] or hit[0], hit[1], True
     return fetched[0], fetched[1], False
+
+
+# at most this many pages of one site: a portal with a page per job opening (doda: 50 of 160 ChatGPT results for one
+# company, all mid-career) would otherwise fill every place and push out the few new-grad pages
+MAX_PER_SITE = 6
+# query parameters that only say where a link was clicked: the same page under them is one page
+TRACKING_PARAM = re.compile(r"^(?:utm_\w*|recommendid|arearoute|fr|from|ref|referr?er|src|trk|gclid|fbclid|yclid|_ga)$", re.I)
+
+
+def _canon(url: str) -> str:
+    """The url without its fragment and tracking parameters (doda's ?recommendID=ranking_oc__..., ?utm_...)."""
+    url = url.split("#")[0]
+    parts = urllib.parse.urlsplit(url)
+    if not parts.query:
+        return url
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if not TRACKING_PARAM.match(k)]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def _choose(found: dict[str, dict], limit: int) -> list[dict]:
+    """Search results to fetch: by hits and site, every topic keeping a few pages (housing in particular),
+    no site more than MAX_PER_SITE unless there is nothing else to fill the places with."""
+    ranked = sorted(found.values(), key=lambda i: (-i["hits"], _site_rank(i["url"]), i["best"]))
+    chosen, per_topic, per_site = [], {}, {}
+
+    def take(item):
+        chosen.append(item)
+        site = _site(_host(item["url"]))
+        per_site[site] = per_site.get(site, 0) + 1
+        for t in item["topics"]:
+            per_topic[t] = per_topic.get(t, 0) + 1
+
+    for item in ranked:
+        if per_site.get(_site(_host(item["url"])), 0) < MAX_PER_SITE and any(per_topic.get(t, 0) < 3 for t in item["topics"]):
+            take(item)
+    for item in ranked:
+        if item not in chosen and per_site.get(_site(_host(item["url"])), 0) < MAX_PER_SITE:
+            take(item)
+    chosen += [i for i in ranked if i not in chosen]
+    return chosen[:limit]
 
 
 def _site_rank(url: str) -> int:
@@ -573,7 +613,7 @@ def gather(company: str, progress=None, provider: str | None = None, fresh: bool
         official_hits = [url.split("#")[0] for r in site_results for url, _, _ in r if _site(_host(url)) == official]
     for topic, results in batches:
         for rank, (url, title, _) in enumerate(results):
-            url = url.split("#")[0]
+            url = _canon(url)
             if not url.startswith("http") or BLOCKED.search(url):
                 continue
             if official and _site(_host(url)) == official:
@@ -588,16 +628,7 @@ def gather(company: str, progress=None, provider: str | None = None, fresh: bool
             for extra in _expand(url):
                 found.setdefault(extra, {"url": extra, "title": title, "topics": {"待遇"}, "hits": 2, "best": 0})
 
-    # make sure every topic (housing in particular) keeps some pages
-    ranked = sorted(found.values(), key=lambda i: (-i["hits"], _site_rank(i["url"]), i["best"]))
-    chosen, per_topic = [], {}
-    for item in ranked:
-        if any(per_topic.get(t, 0) < 3 for t in item["topics"]):
-            chosen.append(item)
-            for t in item["topics"]:
-                per_topic[t] = per_topic.get(t, 0) + 1
-    chosen += [i for i in ranked if i not in chosen]
-    chosen = chosen[: MAX_PAGES + 8]  # some will be dropped as unreachable / unrelated
+    chosen = _choose(found, MAX_PAGES + 8)  # some will be dropped as unreachable / unrelated
 
     def fetch(item):
         return _fetch(company, item, keys, hits)
@@ -657,7 +688,7 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
     found: dict[str, dict] = {}
     for (topic, _), results_of in zip(jobs, results):
         for rank, (url, title, _) in enumerate(results_of):
-            url = url.split("#")[0]
+            url = _canon(url)
             if not url.startswith("http") or BLOCKED.search(url) or url in skip:
                 continue
             if not mentions(company, title) and _site_rank(url) == len(PREFERRED_SITES) and rank > 4:
@@ -666,15 +697,7 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
             item["topics"].add(topic)
             item["hits"] += 1
             item["best"] = min(item["best"], rank)
-    # every missing topic keeps a couple of pages, the rest go by hits and site
-    ranked = sorted(found.values(), key=lambda i: (-i["hits"], _site_rank(i["url"]), i["best"]))
-    chosen, per_topic = [], {}
-    for item in ranked:
-        if any(per_topic.get(t, 0) < 3 for t in item["topics"]):
-            chosen.append(item)
-            for t in item["topics"]:
-                per_topic[t] = per_topic.get(t, 0) + 1
-    chosen = (chosen + [i for i in ranked if i not in chosen])[: MAX_FOLLOWUP_PAGES + 4]
+    chosen = _choose(found, MAX_FOLLOWUP_PAGES + 4)
     keys = [k for t in topics for k in FOLLOWUP[t][1]] + (DEGREE_WORDS.get(degree or "", []) if "salary" in topics else [])
     pages = []
     with ThreadPoolExecutor(8) as pool:

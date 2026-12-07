@@ -157,6 +157,7 @@ async function saveLogin(site) {
 // scheduled syncs: one select per site ("off" or every N minutes); the backend starts the sync by itself (even with this page closed)
 const INTERVALS = [30, 60, 120, 180, 360, 720, 1440]
 const tasks = ref([])
+const mailLastError = ref(null) // why the last mail fetch failed (a scheduled one included); null once one goes through
 const mailFirstDone = ref(true) // scheduled mail fetches only read new mail, so the first full fetch has to be done by hand
 
 function taskOf(source) {
@@ -197,7 +198,9 @@ function clock(iso) {
 async function loadTasks() {
   try {
     tasks.value = await api.syncTasks()
-    mailFirstDone.value = (await api.mailFetchStatus()).first_done
+    const fetch = await api.mailFetchStatus()
+    mailFirstDone.value = fetch.first_done
+    mailLastError.value = fetch.last_error
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -358,6 +361,7 @@ async function testGmail() {
   try {
     await api.testMail()
     toast(t('settings.gmailTestOk'))
+    mailLastError.value = null
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -501,6 +505,9 @@ async function testGmail() {
                 </div>
                 <p v-if="taskOf('gmail') && !gmailReady" class="note">{{ $t('settings.taskMailNoLogin') }}</p>
                 <p v-else-if="taskOf('gmail') && !mailFirstDone" class="note">{{ $t('settings.taskMailFirst') }}</p>
+                <p v-if="mailLastError" class="note err">
+                  {{ $t('settings.mailLastError', { time: clock(mailLastError.at), error: backendText(mailLastError.code, mailLastError.params) }) }}
+                </p>
               </div>
             </div>
           </div>
@@ -666,6 +673,7 @@ async function testGmail() {
 .inline .input { flex: 1 1 180px; min-width: 0; }
 
 .note { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+.note.err { color: var(--danger); }
 
 /* a site's row holds its login and, below it, its scheduled syncs */
 .row.site { align-items: start; }

@@ -426,7 +426,8 @@ def create_outbox(offer_id: int, payload: OutboxIn, db: sqlite3.Connection = Dep
          send_at.isoformat(timespec="seconds") if later else now_iso(), now_iso()),
     ).lastrowid
     if payload.draft_id is not None:
-        db.execute("DELETE FROM outbox WHERE id = ? AND offer_id = ? AND status = 'draft'", (payload.draft_id, offer_id))
+        # the draft, or the failed reply that was opened again and changed, is replaced by the one queued now
+        db.execute("DELETE FROM outbox WHERE id = ? AND offer_id = ? AND status IN ('draft', 'failed')", (payload.draft_id, offer_id))
     db.commit()
     if not later:
         threading.Thread(target=dispatch_due, daemon=True).start()
@@ -453,9 +454,11 @@ def save_draft(offer_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = D
 
 @router.put("/outbox/drafts/{outbox_id}")
 def update_draft(outbox_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
-    """Saves a draft again as it stands now (its time is the time of this save). Returns it."""
+    """Saves a draft again as it stands now (its time is the time of this save). Returns it. A failed reply that was opened
+    to be changed becomes a draft this way."""
     to_addr, subject, body, meta = draft_values(payload)
-    if not db.execute("UPDATE outbox SET to_addr = ?, subject = ?, body = ?, draft = ?, send_at = ? WHERE id = ? AND status = 'draft'",
+    if not db.execute("UPDATE outbox SET to_addr = ?, subject = ?, body = ?, draft = ?, send_at = ?, status = 'draft', error = NULL"
+                      " WHERE id = ? AND status IN ('draft', 'failed')",
                       (to_addr, subject, body, meta, now_iso(), outbox_id)).rowcount:
         raise HTTPException(404, detail={"code": "reply.not_found"})
     db.commit()
@@ -471,6 +474,23 @@ def delete_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
         raise HTTPException(404, detail={"code": "reply.not_found"})
     db.commit()
     return Response(status_code=204)
+
+
+@router.post("/outbox/{outbox_id}/retry")
+def retry_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """重新发送: puts a failed reply back in the queue to go out at once, as it was written. Returns it."""
+    row = db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "reply.not_found"})
+    if row["status"] != "failed":
+        raise HTTPException(409, detail={"code": "reply.not_failed"})
+    if row["kind"] == "mail":
+        require_login(db)
+    db.execute("UPDATE outbox SET status = 'pending', error = NULL, send_at = ? WHERE id = ? AND status = 'failed'",
+               (now_iso(), outbox_id))
+    db.commit()
+    threading.Thread(target=dispatch_due, daemon=True).start()
+    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
 
 
 # ---------- sending ----------

@@ -163,6 +163,7 @@ export const api = {
   createOutbox: (offerId, data) => request('POST', `/offers/${offerId}/outbox`, data), // a confirmed reply: sent at once or at send_at
   saveDraft: (offerId, data) => request('POST', `/offers/${offerId}/outbox/drafts`, data), // 保存草稿: kept, never sent by itself
   updateDraft: (id, data) => request('PUT', `/outbox/drafts/${id}`, data),
+  retryOutbox: (id) => request('POST', `/outbox/${id}/retry`), // a failed reply goes back in the queue, to go out at once
   deleteOutbox: (id) => request('DELETE', `/outbox/${id}`), // cancels a waiting reply / clears a finished one
   getSiteAction: (offerId) => request('GET', `/offers/${offerId}/site-action`), // 承認 / 辞退 on the offer's site: reasons + last action
   createSiteAction: (offerId, data) => request('POST', `/offers/${offerId}/site-action`, data), // queued, done by Chrome in the background

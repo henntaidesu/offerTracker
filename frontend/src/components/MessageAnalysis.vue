@@ -7,6 +7,7 @@ import ReplyDialog from './ReplyDialog.vue'
 import { api } from '../api'
 import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
+import { outbox, refreshOutbox } from '../outbox'
 import { SCHEDULE_MAP, formatDate, formatDateTime, localNow, scheduleTime } from '../constants'
 import { toast } from '../toast'
 
@@ -64,6 +65,19 @@ const overdue = (a) => !a.confirmed_at && !!a.due && (a.due.length <= 10 ? a.due
 // a to-do that is done by writing to the company (主动联系, or one a video asked for) gets an AI mail of its own
 const canMail = (a) => !canReply(a) && (a.kind === 'contact' || (a.source === 'media' && a.kind === 'reply'))
 const mailing = ref(null) // the to-do the AI mail dialog is open for
+// a draft saved for a to-do (its 关联待办), or for the mail / message a reply to-do answers: opened again, not written anew
+const draftOf = (a) =>
+  (outbox[props.offer.id] ?? []).find((i) => i.status === 'draft' && i.draft?.action_id === a.id) ??
+  (canReply(a) ? (outbox[props.offer.id] ?? []).find((i) => i.status === 'draft' && i.kind === a.source && i.ref_id === a.ref_id) : undefined)
+const editing = ref(null) // the saved draft opened to go on writing
+function closeDraft() {
+  editing.value = null
+  refreshOutbox(props.offer.id)
+}
+function closeMail() {
+  mailing.value = null
+  refreshOutbox(props.offer.id) // a draft saved in the dialog shows on its to-do
+}
 const isOpen = (a) => !a.confirmed_at || !!open[a.id]
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
@@ -117,14 +131,21 @@ onMounted(async () => {
 
 watch(
   () => props.offer.id,
-  (id) => loadAnalysis(id),
+  (id) => {
+    loadAnalysis(id)
+    refreshOutbox(id)
+  },
   { immediate: true },
 )
 </script>
 
 <template>
   <section class="analysis">
-    <ReplyDialog v-if="mailing" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="mailing = null" />
+    <ReplyDialog v-if="mailing" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="closeMail" />
+    <ReplyDialog
+      v-if="editing" :offer-id="offer.id" :company="offer.company" :kind="editing.kind" :ref-id="editing.ref_id" :saved="editing"
+      @close="closeDraft"
+    />
     <header>
       <h3>{{ $t('analyze.title') }}</h3>
       <span v-if="own" class="muted hint">{{ $t('analyze.busyHint') }}</span>
@@ -172,7 +193,10 @@ watch(
               <button v-if="itemOf(a)" type="button" class="link" @click="view(a)">{{ $t(a.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
               <a v-if="a.url" :href="a.url" target="_blank" rel="noopener noreferrer" class="link">{{ $t('analyze.openLink') }}</a>
               <RouterLink v-if="a.source === 'media'" :to="`/offers/${offer.id}/images`" class="link">{{ $t('analyze.viewVideo') }}</RouterLink>
-              <ReplyButton v-if="canReply(a)" :offer-id="offer.id" :company="offer.company" :kind="a.source" :ref-id="a.ref_id" />
+              <button v-if="draftOf(a)" type="button" class="btn primary sm" :title="formatDateTime(draftOf(a).send_at)" @click="editing = draftOf(a)">
+                ✎ {{ $t('analyze.editDraft') }}
+              </button>
+              <ReplyButton v-else-if="canReply(a)" :offer-id="offer.id" :company="offer.company" :kind="a.source" :ref-id="a.ref_id" />
               <button v-else-if="canMail(a)" type="button" class="btn primary sm" @click="mailing = a.id">✦ {{ $t('analyze.writeMail') }}</button>
               <span class="spacer" />
               <button

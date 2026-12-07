@@ -101,7 +101,7 @@ PAY_FIELDS = {
     "fixed_overtime_pay": "固定残業代",
     "fixed_overtime_hours": "固定残業代对应小时数",
     "bonus_times": "赏与每年次数",
-    "bonus_months": "赏与每年合计月数（以基本给计；只写有依据的数字）",
+    "bonus_months": "赏与每年合计月数（以基本给计；只写官网或新卒招聘原文写明的实际月数，中途招聘、口碑、推算一律写 null）",
 }
 # housing support: filled only from the web pages found by search, each item must cite them
 HOUSING_FIELDS = [
@@ -110,8 +110,8 @@ HOUSING_FIELDS = [
     ("relocation", "转勤 / 调动", "勤务地范围、转勤频率、新人配属方式"),
 ]
 HOUSING_NUMBERS = {
-    "allowance_amount": "新人单身可领取的住宅手当每月金额（日元数字或 null）",
-    "company_housing_rent": "社宅/寮每月自付额（日元数字或 null）",
+    "allowance_amount": "新人单身可领取的住宅手当每月金额（日元数字或 null；只写官网或新卒招聘原文写明的金额）",
+    "company_housing_rent": "社宅/寮每月自付额（日元数字或 null；只写官网或新卒招聘原文写明的金额）",
 }
 DISPATCH_TYPES = ["自社业务", "受托开发", "SES（客先常驻）", "人才派遣", "混合", "未知"]  # stored values, kept in Chinese
 DISPATCH_CODES = dict(zip(DISPATCH_TYPES, [
@@ -258,10 +258,9 @@ FOLLOWUP_TOPICS = {
         '"text": "各种手当一句话汇总，带 [n]"}',
     ),
     "bonus": (
-        "赏与：每年几次、每年合计几个月分（以基本给计）。依据优先级：1. 官网、新卒招聘页明写的「年2回 計○ヶ月分」"
-        "「昨年度実績 ○ヶ月」→ method 写 stated；2. 中途招聘、有价证券报告书、口碑里员工写明的月数（说法不一取中间值并写范围）"
-        "→ review；3. 同一来源、同一人的年收与月薪（或赏与金额）推算：（年收 − 月薪 × 12）÷ 月薪，在 text 写出算式并注明「推算」"
-        "→ estimated，不要拿老员工的年收配新卒的月薪；4. 都没有 → bonus_months 写 null，method 写 none。",
+        "赏与：每年几次、每年合计几个月分（以基本给计）。bonus_months 只能是官网、新卒招聘页原文写明的实际月数"
+        "（「年2回 計○ヶ月分」「昨年度実績 ○ヶ月」）→ method 写 stated；中途招聘、口碑里的月数只能写进 text 作参考，"
+        "bonus_months 写 null、method 写 review；不要用年收和月薪推算月数；都没有 → bonus_months 写 null，method 写 none。",
         '"bonus": {"bonus_times": 每年次数（数字或 null）, "bonus_months": 每年合计月数（数字或 null）, '
         '"method": "stated / review / estimated / none", "text": "赏与一句话说明，带 [n]，如「年 2 回（6 月、12 月），昨年度实绩合计 4.2 个月分 [3]」"}',
     ),
@@ -482,8 +481,10 @@ def apply_salary(report: dict, degree: str) -> dict:
     """Replace the model's salary score with one computed against the new-graduate starting-pay statistic.
     The pay numbers are the ones the model found in the web material (never the synced postings).
 
-    Compared amount = (base + fixed allowances + housing allowance) × 12 + base × bonus months.
-    Fixed overtime pay is left out, as the statistic (所定内給与) excludes it.
+    Compared amount = (base + fixed allowances) × 12 + base × bonus months, against the statistic × (12 + typical
+    bonus months). Fixed overtime pay is left out, as the statistic (所定内給与) excludes it. Housing support is not added
+    (it mostly holds only for some: distance, single, rent), nor is a bonus assumed: with the bonus unknown only the
+    monthly pay is compared.
     """
     raw = report.get("pay") if isinstance(report.get("pay"), dict) else {}
     pay = {k: _num(raw.get(k)) for k in PAY_FIELDS}
@@ -511,10 +512,9 @@ def apply_salary(report: dict, degree: str) -> dict:
     bench_label, bench = GRAD_BENCHMARKS.get(degree, GRAD_BENCHMARKS["master"])
     regular = base + (pay["allowances"] or 0)
     bonus_known = pay["bonus_months"] is not None
-    bonus = pay["bonus_months"] if bonus_known else TYPICAL_BONUS_MONTHS
-    housing = (report.get("housing") or {}).get("allowance_amount") or 0
-    package = (regular + housing) * 12 + base * bonus
-    bench_package = bench * (12 + TYPICAL_BONUS_MONTHS)
+    bonus = pay["bonus_months"] if bonus_known else None
+    package = regular * 12 + base * (bonus or 0)
+    bench_package = bench * (12 + (TYPICAL_BONUS_MONTHS if bonus_known else 0))
     ratio = package / bench_package
     score = max(0, min(10, round(SALARY_BASELINE + (ratio - 1) * SALARY_SCORE_SLOPE, 1)))
     report["salary_analysis"] = {
@@ -525,20 +525,18 @@ def apply_salary(report: dict, degree: str) -> dict:
         "regular": regular,
         "regular_ratio": regular / bench,
         "bonus_months_used": bonus,
-        "bonus_assumed": not bonus_known,
+        "bonus_assumed": False,  # never: an unknown bonus is left out on both sides
         "package": package,
         "benchmark_package": bench_package,
         "package_ratio": ratio,
-        "estimated_annual": (pay["monthly_total"] or regular) * 12 + base * bonus,
+        "estimated_annual": (pay["monthly_total"] or regular) * 12 + base * bonus if bonus_known else None,
     }
     reason_parts = [
         {"code": "research.salary_regular", "params": {
             "regular_yen": f"{regular:,.0f}", "benchmark_yen": f"{bench:,.0f}", "diff": f"{regular / bench - 1:+.0%}"}},
-        {"code": "research.salary_bonus_unknown" if not bonus_known else "research.salary_bonus",
-         "params": {"bonus": f"{bonus:g}"}},
+        {"code": "research.salary_bonus", "params": {"bonus": f"{bonus:g}"}} if bonus_known
+        else {"code": "research.salary_bonus_unknown", "params": {}},
     ]
-    if housing:
-        reason_parts.append({"code": "research.salary_housing", "params": {"housing_yen": f"{housing:,.0f}"}})
     reason_parts.append({"code": "research.salary_ratio", "params": {"ratio": f"{ratio:.0%}"}})
     report.setdefault("scores", {})
     if not isinstance(report["scores"], dict):
@@ -961,7 +959,7 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
             fill_text("allowances", got["text"])
     got = part("bonus")
     months = _num(got.get("bonus_months"))
-    if got.get("method") in BONUS_METHODS and months is not None and 0 < months <= 12 and _found(got.get("text"), cited_ok):
+    if got.get("method") == "stated" and months is not None and 0 < months <= 12 and _found(got.get("text"), cited_ok):
         pay["bonus_months"] = months
         pay["bonus_times"] = pay.get("bonus_times") or _num(got.get("bonus_times"))
         employment["bonus"] = got["text"]
@@ -1130,6 +1128,10 @@ def _stands_in(value: float, amounts: list[float]) -> bool:
     return any(abs(a - value) <= tol for a in amounts)
 
 
+BONUS_MONTHS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:ヶ|か|カ|ヵ|ケ|箇|个|個)\s*月")
+BONUS_WORD = re.compile(r"賞与|ボーナス|赏与|奖金|bonus", re.I)
+
+
 class _Sources:
     """The texts the numbers are checked against: each fetched page by its number (not the pages whose text is only a
     search AI's account of them, nor pages without facts) and the first-hand material (postings, messages, mails)."""
@@ -1140,6 +1142,9 @@ class _Sources:
         # employee-review pages (OpenWork, 就活会議 …, or judged a review page when extracted)
         self.reviews = {p["n"] for p in pages
                         if p.get("page_type") == "review" or _review_site(p.get("url") or "") in REVIEW_SITES.values()}
+        # where a pay / housing number counts as the company's actual new-grad terms: its own site and new-grad
+        # recruit pages (not mid-career postings, reviews, databases), and the offer's own material
+        self.actual = {p["n"] for p in pages if p.get("official") or p.get("page_type") == "recruit"} | {"first_hand"}
         self.first_hand = first_hand
         self._cache: dict = {}
 
@@ -1164,6 +1169,22 @@ class _Sources:
 
     def found_beyond_reviews(self, value: float, keys: list) -> bool:
         return self.found(value, [k for k in keys if k not in self.reviews])
+
+    def found_actual(self, value: float, keys: list) -> bool:
+        return self.found(value, [k for k in keys if k in self.actual])
+
+    def text(self, key) -> str:
+        return self.first_hand if key == "first_hand" else self.pages[key]["text"] if key in self.pages else ""
+
+    def bonus_in_actual(self, months: float, keys: list) -> bool:
+        """The months written as a bonus («賞与 年2回 計4.5ヶ月», «ボーナス実績 4か月分») in the company's own or a new-grad
+        source: a bare 4 elsewhere on the page (昇給年4回) does not count."""
+        return any(abs(float(m.group(1)) - months) <= 0.05 and BONUS_WORD.search(text[max(0, m.start() - 60):m.start()])
+                   for k in keys if k in self.actual for text in [self.text(k)] for m in BONUS_MONTHS_RE.finditer(text))
+
+    def cites_any(self, *texts) -> bool:
+        """The texts cite a page, checkable or not (a search AI's account, a page without facts)."""
+        return any(CITE.search(str(t or "")) for t in texts)
 
 
 def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
@@ -1190,10 +1211,19 @@ def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
         value = _num(pay.get(key))
         if value is None:
             continue
-        if key == "bonus_months" and report.get("bonus_method") == "estimated":
-            continue
         checked += 1
-        keys = src.cited(*(employment.get(t) for t in PAY_TEXTS[key])) or every_page
+        texts = [employment.get(t) for t in PAY_TEXTS[key]]
+        if key == "bonus_months" and report.get("bonus_method") not in (None, "stated"):
+            pay[key] = None  # a review's months or the model's arithmetic: not the company's actual bonus
+            drop(f"pay.{key}", f"research.check_{key}", value, "not_new_grad")
+            continue
+        # every page only where the texts cite nothing: a cited page that cannot be checked (a search AI's account)
+        # must not let the number pass on some other page that happens to hold it
+        keys = src.cited(*texts) or ([] if src.cites_any(*texts) else every_page)
+        if not keys and src.cites_any(*texts):
+            pay[key] = None
+            drop(f"pay.{key}", f"research.check_{key}", value, "ai_text")
+            continue
         if key == "allowances":
             fixed = [a["amount"] for a in report.get("allowance_items") or [] if a.get("fixed") and a.get("amount")]
             if fixed and abs(sum(fixed) - value) <= max(value * 0.01, 1):
@@ -1202,6 +1232,9 @@ def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
         if not src.found(value, keys):
             pay[key] = None
             drop(f"pay.{key}", f"research.check_{key}", value, "not_found")
+        elif key == "bonus_months" and not src.bonus_in_actual(value, keys):
+            pay[key] = None  # mid-career postings, reviews: not the new-grad bonus
+            drop(f"pay.{key}", f"research.check_{key}", value, "not_new_grad")
         elif key == "allowances" and not src.found_beyond_reviews(value, keys):
             pay[key] = None
             review_only.append({"field": "pay.allowances", "code": "research.check_allowances", "value": value, "params": {}})
@@ -1233,10 +1266,9 @@ def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
         if not src.found(value, cited):
             housing[number] = None
             drop(f"housing.{number}", f"research.check_{number}", value, "not_found")
-        elif number == "allowance_amount" and not src.found_beyond_reviews(value, cited):
-            housing[number] = None  # the text keeps what the reviews say
-            review_only.append({"field": "housing.allowance_amount", "code": "research.check_allowance_amount_housing",
-                                "value": value, "params": {}})
+        elif not src.found_actual(value, cited):
+            housing[number] = None  # only mid-career postings / reviews give it; the text keeps what they say
+            drop(f"housing.{number}", f"research.check_{number}", value, "not_new_grad")
 
     metrics, sources = report.get("metrics") or {}, report.get("metric_sources") or {}
     for key in METRICS:
