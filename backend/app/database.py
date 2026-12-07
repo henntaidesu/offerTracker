@@ -202,7 +202,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     in_reply_to TEXT    NOT NULL DEFAULT '',       -- mail only: Message-ID of the mail that is answered
     body        TEXT    NOT NULL,
     send_at     TEXT    NOT NULL,                  -- local time, YYYY-MM-DDTHH:MM:SS: due from then on (also after a restart)
-    status      TEXT    NOT NULL DEFAULT 'pending', -- pending | sending | sent | failed
+    status      TEXT    NOT NULL DEFAULT 'pending', -- draft | pending | sending | sent | failed
     error       TEXT,                              -- JSON {code, params} of a failure
     sent_at     TEXT,
     created_at  TEXT    NOT NULL
@@ -509,6 +509,9 @@ def init_db() -> None:
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
+        if "draft" not in {r["name"] for r in conn.execute("PRAGMA table_info(outbox)")}:
+            # a saved draft (status 'draft'): JSON {instruction, action_id} the dialog was writing it from
+            conn.execute("ALTER TABLE outbox ADD COLUMN draft TEXT")
         if "excluded" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:

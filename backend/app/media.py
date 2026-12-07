@@ -8,7 +8,10 @@ since it takes every CPU core: the others wait as queued. The transcript is kept
 only repeats the AI call; full=true transcribes again too. A run can be stopped while it waits or transcribes.
 
 Saved per file (media_analyses): transcript [{start, end, text}] (seconds), language, duration, whisper_model,
-result {kind, summary, points: [{title, detail, time, at}], tips, questions} (at = time in seconds or None), model, error, created_at.
+result {kind, summary, points: [{title, detail, time, at}], tips, questions, actions} (at = time in seconds or None), model, error, created_at.
+actions: what the video says the user has to do themself, e.g. 「選考を希望する方は別途メールでご連絡ください」 ({title, detail, kind,
+priority, due, time, at, contact}); they are also put among the company's to-dos (analyze.add_media_actions), where the mail that
+does it can be drafted by AI.
 """
 import json
 import os
@@ -18,6 +21,7 @@ import traceback
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from .analyze import add_media_actions
 from .database import DATA_DIR, IMAGES_DIR, connect, get_db, get_settings, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
@@ -48,10 +52,15 @@ PROMPT = """你在帮求职者整理日本公司「{company}」相关的一段�
   "summary": "整体讲了什么，3～6 句",
   "points": [{{"title": "要点（简短）", "detail": "具体内容，保留原文的数字、日期、制度名", "time": "这段内容开始的时间 分:秒"}}],
   "tips": ["对求职者值得注意的地方：要准备的事、要确认的条件、风险或亮点"],
-  "questions": ["面试或面谈时可以问这家公司的问题（逆質問），针对视频里没讲清楚的地方"]
+  "questions": ["面试或面谈时可以问这家公司的问题（逆質問），针对视频里没讲清楚的地方"],
+  "actions": [{{"title": "要做的事（20 字内）", "detail": "具体怎么做、截止、要写什么或带什么，引用原话的关键句", "kind": "contact", "priority": "high", "due": null, "time": "说这件事的时间 分:秒", "contact": "视频里给出的联系邮箱，没有就空字符串"}}]
 }}
 规则：
 - points 按出现的先后，最多 {max_points} 条；tips、questions 各最多 {max_tips} 条，没有就给空数组。
+- actions 只列视频里明确要求求职者本人主动去做的事，最多 {max_tips} 条，没有就给空数组。特别注意「選考を希望する場合は別途メール／マイページでご連絡ください」「エントリーはこちらから」「○日までに提出」这类：不主动联系就不会进入下一步的，必须列出，kind 写 contact，priority 写 high，detail 写清楚要联系谁、用什么方式、说什么（如希望参加选考），以及视频里提到的后续环节（如首先是适性检查）。
+  kind：contact（主动发邮件 / 联系对方）、submit（提交材料、ES、エントリー）、test（适性检查、Web テスト）、attend（出席）、prepare（准备）、other。
+  priority：high（不做就会错过选考，或 3 天内截止）、medium、low。due：视频里说了具体截止日期时写 YYYY-MM-DD，否则 null，不要猜。
+  只是建议、或者说明会结束后的一般性感想不要列（写进 tips）。
 - 只写文字稿里有的内容，不要编造；听不清、不确定的地方不要猜。
 - time 必须取自文字稿里的时间。
 - 除 JSON 键名外的文字：{note_lang}；公司名、制度名等专有名词保留日文原文。"""
@@ -200,7 +209,22 @@ def summarize(company: str, name: str, transcript: list[dict], language: str, du
                            "time": time, "at": _seconds(time)})
     return {"kind": str(out.get("kind") or "").strip(), "summary": str(out.get("summary") or "").strip(),
             "points": points[:MAX_POINTS], "tips": _texts(out.get("tips"), MAX_TIPS),
-            "questions": _texts(out.get("questions"), MAX_TIPS)}, model
+            "questions": _texts(out.get("questions"), MAX_TIPS), "actions": _actions(out.get("actions"))}, model
+
+
+def _actions(value) -> list[dict]:
+    """What the video asks the user to do, cleaned up (dates and kinds are checked again by analyze.media_action)."""
+    out = []
+    for a in value if isinstance(value, list) else []:
+        if isinstance(a, dict) and str(a.get("title") or "").strip():
+            time = str(a.get("time") or "").strip()
+            due = str(a.get("due") or "").strip()
+            contact = str(a.get("contact") or "").strip()
+            out.append({"title": str(a["title"]).strip()[:120], "detail": str(a.get("detail") or "").strip()[:800],
+                        "kind": str(a.get("kind") or "other"), "priority": str(a.get("priority") or "medium"),
+                        "due": due if due and due.lower() != "null" else None, "time": time, "at": _seconds(time),
+                        "contact": contact if "@" in contact else ""})
+    return out[:MAX_TIPS]
 
 
 def _save(db: sqlite3.Connection, image_id: int, **fields) -> None:
@@ -227,6 +251,10 @@ def _run(image_id: int, job: dict, lang: str, full: bool) -> None:
         _stage(job, "analyze")
         result, model = summarize(company, image["name"], transcript, language, duration, lang)
         _save(db, image_id, result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
+        try:  # what the video asks the user to do goes among the company's to-dos (AI 分析 of the 消息 / 邮件 tabs)
+            add_media_actions(image["offer_id"], image_id, result["actions"], lang)
+        except Exception:  # noqa: BLE001  the analysis itself is saved; the to-dos are added again by the next run
+            traceback.print_exc()
     except Cancelled:
         pass  # a transcript finished before stays
     except (MediaError, ResearchError) as e:

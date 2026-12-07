@@ -50,6 +50,30 @@ async function request(method, url, body, { keepalive = false } = {}) {
   return res.status === 204 ? null : res.json()
 }
 
+// a file upload through XHR, since fetch cannot tell how far the upload is: onProgress(loaded, total) while it is sent
+function uploadFile(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api' + url)
+    xhr.setRequestHeader('Accept-Language', currentLocale())
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : file.size)
+    xhr.onload = () => {
+      let data = null
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data)
+      const res = { status: xhr.status, statusText: xhr.statusText }
+      const err = new Error(data ? errorMessage(res, data) : `${xhr.status} ${xhr.statusText}`)
+      err.status = xhr.status
+      reject(err)
+    }
+    xhr.onerror = () => reject(new Error(t('offerDetail.images.networkError')))
+    xhr.send(file)
+  })
+}
+
 function query(params = {}) {
   const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))
   const qs = new URLSearchParams(clean).toString()
@@ -73,11 +97,12 @@ export const api = {
   analyzeAllCancel: () => request('DELETE', '/analyze/all'),
   confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
   unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back
+  scheduleAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/schedule`), // a to-do with a date goes into the company's 日程: returns the analysis
   addAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`), // a 日程 the AI found goes into the company's 日程: returns the analysis
   ignoreAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/ignore`),
   restoreAnalysisSchedule: (offerId, sid) => request('DELETE', `/offers/${offerId}/analysis/schedules/${sid}/ignore`), // takes the ignoring back
-  uploadImage: (offerId, file, groupId) =>
-    request('POST', `/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file),
+  uploadImage: (offerId, file, groupId, onProgress) =>
+    uploadFile(`/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file, onProgress),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),
   deleteImage: (id) => request('DELETE', `/images/${id}`),
   imageUrl: (id) => `/api/images/${id}`,
@@ -136,6 +161,8 @@ export const api = {
   replyDraft: (offerId, data) => request('POST', `/offers/${offerId}/reply/draft`, data), // AI answer to a mail / message, nothing is sent
   listOutbox: (offerId) => request('GET', `/offers/${offerId}/outbox`),
   createOutbox: (offerId, data) => request('POST', `/offers/${offerId}/outbox`, data), // a confirmed reply: sent at once or at send_at
+  saveDraft: (offerId, data) => request('POST', `/offers/${offerId}/outbox/drafts`, data), // 保存草稿: kept, never sent by itself
+  updateDraft: (id, data) => request('PUT', `/outbox/drafts/${id}`, data),
   deleteOutbox: (id) => request('DELETE', `/outbox/${id}`), // cancels a waiting reply / clears a finished one
   getSiteAction: (offerId) => request('GET', `/offers/${offerId}/site-action`), // 承認 / 辞退 on the offer's site: reasons + last action
   createSiteAction: (offerId, data) => request('POST', `/offers/${offerId}/site-action`, data), // queued, done by Chrome in the background

@@ -8,7 +8,6 @@ import { buildTimeline } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
 import MailMessage from './MailMessage.vue'
-import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyDialog from './ReplyDialog.vue'
 
@@ -156,9 +155,7 @@ const composing = ref(false)
     </div>
     <ReplyDialog v-if="composing" :offer-id="offer.id" :company="offer.company" kind="mail" @close="composing = false" />
 
-    <MessageAnalysis v-if="offer.emails.length" tab="mail" :offer="offer" @goto="(id) => goto(`m${id}`)" @update:offer="(o) => emit('update:offer', o)" />
-
-    <OutboxPanel :offer-id="offer.id" kind="mail" @sent="onReplySent" />
+    <OutboxPanel :offer-id="offer.id" :company="offer.company" kind="mail" @sent="onReplySent" />
 
     <div v-if="!offer.emails.length" class="card empty">
       <p>{{ $t('mail.card.empty') }}</p>

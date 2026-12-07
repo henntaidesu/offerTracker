@@ -21,9 +21,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from .database import DATA_DIR, add_coded_event, connect, get_db, now_iso
 from .mail import require_login
 from .mailbox import MailError, send_mail
-from .analyze import get_analysis
+from .analyze import find_action, get_analysis
 from .research import ResearchError, _chat, model_name
-from .schemas import OutboxIn, ReplyDraftIn
+from .schemas import OutboxDraftIn, OutboxIn, ReplyDraftIn
 from .sync import JOBS
 from .sync.base import BACKEND_DIR, EXIT_GRACE, RUNNING, claim_profile, get_login, release_profile, stop_tree
 
@@ -71,7 +71,8 @@ MAIL_FORM = ("这是邮件：开头写宛名（用对方来信署名里的公司
 MESSAGE_FORM = "这是招聘平台的站内消息：不要主题、不要长署名；开头一句简短问候（如「お世話になっております。{name}です。」），然后是正文，末尾「よろしくお願いいたします。」即可。"
 COMPOSE_PROMPT = """你是求职者的代笔助手。求职者要主动给公司「{company}」发一封新的{what}（不是回复某一封来信），请写出可以直接发出的正文{subject_rule}。
 规则：
-- 按「求职者的指示」写；没有指示时，根据往来和 AI 分析判断此刻最该联系对方的事（如确认进度、提交材料、询问日程、致谢），只写这一件事。
+- 有「这封要办的待办」时，围绕这件事写（如视频 / 说明会里对方说「希望参加选考请另行邮件联系」，就写表达参加选考意愿、询问后续选考步骤的邮件，可提及在哪个说明会 / 视频里得知）；「求职者的指示」另有要求时一并体现。
+- 按「求职者的指示」写；既没有指示也没有待办时，根据往来和 AI 分析判断此刻最该联系对方的事（如确认进度、提交材料、询问日程、致谢），只写这一件事。
 - 语言与此前往来一致；往来是日语或没有往来时，写自然、礼貌的日语就活商务文体（です・ます体、敬語）。
 - {form}
 - 简洁，不要长篇客套。「求职者」一行里登记的姓名、学校、学部・学科、联系方式是真实信息，直接使用。
@@ -243,7 +244,23 @@ def company_address(db: sqlite3.Connection, offer, mine: set[str]) -> str:
     return ""
 
 
-def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, instruction: str) -> dict:
+def action_lines(db: sqlite3.Connection, offer_id: int, action: dict | None) -> list[str]:
+    """The to-do the mail / message is about (关联待办); one from a 视频分析 brings what that video said."""
+    if not action:
+        return []
+    lines = [f"这封要办的待办：{action['title']}" + (f"（截止 {action['due']}）" if action["due"] else "")
+             + (f"：{action['detail']}" if action["detail"] else "")]
+    if action["source"] == "media":
+        row = db.execute("SELECT i.name, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id WHERE a.image_id = ?",
+                         (action["ref_id"],)).fetchone()
+        if row and row["result"]:
+            res = json.loads(row["result"])
+            lines.append(f"这件待办出自视频「{row['name'] or '-'}」" + (f"（{res['kind']}）" if res.get("kind") else "") + f"：{res.get('summary', '')}")
+            lines += [f"- {p.get('title', '')}：{p.get('detail', '')}" for p in (res.get("points") or [])[:8]]
+    return lines
+
+
+def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, instruction: str, action: dict | None = None) -> dict:
     """Everything a draft or a revision is written from: who writes, what is on file, the conversation."""
     if kind == "mail":
         mine = require_login(db)["email"].lower()
@@ -265,6 +282,7 @@ def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, 
             f"- {r['start_at'][:10] if r['all_day'] else r['start_at'][:16].replace('T', ' ')} {r['title']}" + (f"（{r['location']}）" if r["location"] else "")
             for r in upcoming))
     facts += analysis_lines(db, offer["id"])
+    facts += action_lines(db, offer["id"], action)
     if instruction:
         facts.append(f"求职者的指示（回复里要体现）：{instruction}")
     parts = ["\n".join(facts)]
@@ -309,7 +327,10 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
     kind, instruction, current = payload.kind, payload.instruction.strip(), payload.current  # as is: selection is found in it
     if current.strip() and not instruction:
         raise HTTPException(422, detail={"code": "reply.empty_instruction"})
-    ctx = reply_context(db, offer, kind, payload.ref_id, "" if current.strip() else instruction)
+    action = find_action(db, offer["id"], payload.action_id) if payload.action_id else None
+    if payload.action_id and action is None:
+        raise HTTPException(404, detail={"code": "analyze.action_not_found"})
+    ctx = reply_context(db, offer, kind, payload.ref_id, "" if current.strip() else instruction, action)
     me, mine, target = ctx["me"], ctx["mine"], ctx["target"]
     subject = ""
     if current.strip():
@@ -338,7 +359,8 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
             raise HTTPException(502, detail={"code": "reply.empty_draft"})
     missing = [item for item in SIGN_ITEMS if not me[item]]  # the page points the user to the エントリーシート for these
     if kind == "mail":
-        return {"kind": kind, "to": target["sender_addr"] if target else company_address(db, offer, {mine, me["email"]}), "from": mine,
+        to = target["sender_addr"] if target else (action or {}).get("contact") or company_address(db, offer, {mine, me["email"]})
+        return {"kind": kind, "to": to, "from": mine,
                 "subject": reply_subject(target["subject"]) if target else subject, "body": body, "profile_missing": missing}
     return {"kind": kind, "to": "", "from": "", "subject": "", "body": body, "site": JOBS[offer["external_source"]].label,
             "profile_missing": missing}
@@ -364,6 +386,7 @@ def reply_draft(offer_id: int, payload: ReplyDraftIn, db: sqlite3.Connection = D
 def outbox_dict(row) -> dict:
     out = dict(row)
     out["error"] = json.loads(out["error"]) if out["error"] else None
+    out["draft"] = json.loads(out["draft"]) if out.get("draft") else None
     return out
 
 
@@ -402,9 +425,40 @@ def create_outbox(offer_id: int, payload: OutboxIn, db: sqlite3.Connection = Dep
         (offer_id, payload.kind, payload.ref_id, to_addr, subject, in_reply_to, body,
          send_at.isoformat(timespec="seconds") if later else now_iso(), now_iso()),
     ).lastrowid
+    if payload.draft_id is not None:
+        db.execute("DELETE FROM outbox WHERE id = ? AND offer_id = ? AND status = 'draft'", (payload.draft_id, offer_id))
     db.commit()
     if not later:
         threading.Thread(target=dispatch_due, daemon=True).start()
+    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
+
+
+def draft_values(payload: OutboxDraftIn) -> tuple:
+    meta = json.dumps({"instruction": payload.instruction, "action_id": payload.action_id}, ensure_ascii=False)
+    return payload.to_addr.strip(), payload.subject.strip(), payload.body, meta
+
+
+@router.post("/offers/{offer_id}/outbox/drafts", status_code=201)
+def save_draft(offer_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
+    """保存草稿: keeps a mail / message the user is writing (status 'draft', never sent by itself). Returns it."""
+    get_offer_row(db, offer_id)
+    to_addr, subject, body, meta = draft_values(payload)
+    outbox_id = db.execute(
+        "INSERT INTO outbox (offer_id, kind, ref_id, to_addr, subject, body, send_at, status, draft, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+        (offer_id, payload.kind, payload.ref_id, to_addr, subject, body, now_iso(), meta, now_iso())).lastrowid
+    db.commit()
+    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
+
+
+@router.put("/outbox/drafts/{outbox_id}")
+def update_draft(outbox_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
+    """Saves a draft again as it stands now (its time is the time of this save). Returns it."""
+    to_addr, subject, body, meta = draft_values(payload)
+    if not db.execute("UPDATE outbox SET to_addr = ?, subject = ?, body = ?, draft = ?, send_at = ? WHERE id = ? AND status = 'draft'",
+                      (to_addr, subject, body, meta, now_iso(), outbox_id)).rowcount:
+        raise HTTPException(404, detail={"code": "reply.not_found"})
+    db.commit()
     return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
 
 

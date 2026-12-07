@@ -284,6 +284,7 @@ class ReplyDraftIn(BaseModel):
     instruction: str = Field("", max_length=2000)
     current: str = Field("", max_length=20000)  # the draft as it stands on the page: given = revise it as instruction says
     selection: str = Field("", max_length=10000)  # a part of current: only it is rewritten
+    action_id: str | None = Field(None, max_length=40)  # a to-do of the company's AI 分析 the mail / message is about (关联待办)
 
 
 class OutboxIn(BaseModel):
@@ -294,6 +295,18 @@ class OutboxIn(BaseModel):
     subject: str = Field("", max_length=998)  # mail only
     body: str = Field(min_length=1, max_length=20000)
     send_at: datetime | None = None
+    draft_id: int | None = None  # the saved draft this one was written from: it is removed once this is queued
+
+
+class OutboxDraftIn(BaseModel):
+    """A mail / message saved as a draft (保存草稿): nothing is checked or sent; it is opened again to go on writing."""
+    kind: Literal["mail", "message"]
+    ref_id: int | None = None
+    to_addr: str = Field("", max_length=320)
+    subject: str = Field("", max_length=998)
+    body: str = Field("", max_length=20000)
+    instruction: str = Field("", max_length=2000)
+    action_id: str | None = Field(None, max_length=40)
 
 
 class SchedulePatch(BaseModel):

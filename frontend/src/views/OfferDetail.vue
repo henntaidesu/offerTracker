@@ -11,6 +11,8 @@ import DatePicker from '../components/DatePicker.vue'
 import ImagesCard from '../components/ImagesCard.vue'
 import MailCard from '../components/MailCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
+import MessageAnalysis from '../components/MessageAnalysis.vue'
+import { analyses, loadAnalysis } from '../analysis'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
 import SchedulesCard from '../components/SchedulesCard.vue'
@@ -56,11 +58,18 @@ async function load() {
   }
 }
 watch(() => props.id, load, { immediate: true })
+watch(() => props.id, (id) => loadAnalysis(Number(id)), { immediate: true }) // the AI 分析 tab shows how much is still open
+// AI 分析: to-dos not confirmed yet and 日程 not decided on
+const analysisPending = computed(() => {
+  const a = analyses[Number(props.id)]
+  return a ? a.actions.filter((x) => !x.confirmed_at).length + (a.schedules ?? []).filter((s) => !s.state && !s.duplicate).length : 0
+})
 
 const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },
   { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
+  { key: 'analysis', label: t('offerDetail.tabs.analysis'), unread: analysisPending.value, unreadTip: t('offerDetail.analysisPendingTip') },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0,
     unread: offer.value.messages?.filter((m) => m.unread).length ?? 0, unreadTip: t('offerCards.messages.unreadTip') },
   { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0,
@@ -336,6 +345,8 @@ async function removeEvent(e) {
     <ImagesCard v-else-if="tab === 'images'" v-model:offer="offer" />
 
     <MailCard v-else-if="tab === 'mail'" v-model:offer="offer" />
+
+    <MessageAnalysis v-else-if="tab === 'analysis'" tab="analysis" :offer="offer" @update:offer="(o) => (offer = o)" />
 
     <template v-else-if="tab === 'messages'">
       <MessagesCard v-if="offer.messages?.length" v-model:offer="offer" />

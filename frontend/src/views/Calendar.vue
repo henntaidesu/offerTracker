@@ -1,12 +1,13 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import { intlLocale } from '../i18n'
 import ScheduleForm from '../components/ScheduleForm.vue'
-import { SCHEDULE_MAP, daysUntil, isoDate, remindLabel, scheduleTime } from '../constants'
+import ScheduleEntryCard from '../components/ScheduleEntryCard.vue'
+import { SCHEDULE_MAP, daysUntil, isoDate } from '../constants'
 import { enableNotifications, refreshReminders, reminders } from '../reminders'
 
 const route = useRoute()
@@ -86,16 +87,32 @@ function deadlineTo(d) {
   return d.kind === 'es' ? `/entry-sheets?version=${d.version_id}` : `/offers/${d.offer_id}`
 }
 
-// side list: the next 14 days, grouped by date
+// side list: the next 7 days from tomorrow on, grouped by date (today's are already in the day card above)
+const UPCOMING_DAYS = 7
+const upcoming = computed(() => reminders.upcoming.filter((s) => {
+  const n = daysUntil(s.start_at)
+  return n >= 1 && n <= UPCOMING_DAYS
+}))
 const upcomingGroups = computed(() => {
   const groups = []
-  for (const s of reminders.upcoming) {
+  for (const s of upcoming.value) {
     const date = s.start_at.slice(0, 10)
     if (groups.at(-1)?.date !== date) groups.push({ date, items: [] })
     groups.at(-1).items.push(s)
   }
   return groups
 })
+// a schedule is over once its end has passed (no end: its start; all day: the end of its last day); ticks every minute
+const now = ref(Date.now())
+const tick = setInterval(() => { now.value = Date.now() }, 60000)
+onUnmounted(() => clearInterval(tick))
+function endMs(s) {
+  if (s.all_day) return new Date((s.end_at || s.start_at).slice(0, 10) + 'T00:00:00').getTime() + 86400000
+  return new Date(s.end_at || s.start_at).getTime()
+}
+const isPast = (s) => endMs(s) <= now.value
+const deadlinePast = (d) => d.date < today
+
 function relDay(iso) {
   const n = daysUntil(iso)
   return n === 0 ? t('schedule.today') : n === 1 ? t('schedule.tomorrow') : t('schedule.inDays', { n })
@@ -174,25 +191,8 @@ async function askNotify() {
             <div v-if="!byDay[selected]?.length" class="muted small">{{ $t('schedule.dayEmpty') }}</div>
             <ul v-else class="day-list">
               <li v-for="e in byDay[selected]" :key="e.key">
-                <div
-                  v-if="e.schedule" class="entry" :class="{ done: e.schedule.done }"
-                  :style="{ '--c': SCHEDULE_MAP[e.schedule.type].color }"
-                >
-                  <div class="row1">
-                    <span class="num tm">{{ scheduleTime(e.schedule) }}</span>
-                    <span class="badge">{{ SCHEDULE_MAP[e.schedule.type].label }}</span>
-                    <button class="btn ghost sm edit" :title="$t('common.edit')" @click="editing = e.schedule">✎</button>
-                  </div>
-                  <div class="ttl">{{ e.schedule.title }}</div>
-                  <RouterLink :to="`/offers/${e.schedule.offer_id}/schedule`" class="co">{{ e.schedule.company }}{{ e.schedule.position ? ` · ${e.schedule.position}` : '' }}</RouterLink>
-                  <div class="meta">
-                    <span v-if="e.schedule.location">📍 {{ e.schedule.location }}</span>
-                    <a v-if="e.schedule.url" :href="e.schedule.url" target="_blank" rel="noopener" class="link">🔗 {{ $t('schedule.join') }}</a>
-                    <span class="muted">{{ $t('schedule.remindBadge', { when: remindLabel(e.schedule.remind_minutes) }) }}</span>
-                  </div>
-                  <div v-if="e.schedule.note" class="note">{{ e.schedule.note }}</div>
-                </div>
-                <RouterLink v-else :to="deadlineTo(e.deadline)" class="entry dl" style="--c: var(--danger)">
+                <ScheduleEntryCard v-if="e.schedule" :schedule="e.schedule" :past="isPast(e.schedule)" @edit="editing = $event" />
+                <RouterLink v-else :to="deadlineTo(e.deadline)" class="entry dl" :class="{ past: deadlinePast(e.deadline) }" style="--c: var(--danger)">
                   <div class="row1"><span class="badge">⚑ {{ deadlineLabel(e.deadline) }}</span></div>
                   <div class="ttl">{{ e.deadline.company ?? e.deadline.name }}</div>
                   <div v-if="e.deadline.kind === 'es'" class="muted small">{{ e.deadline.name }}</div>
@@ -203,21 +203,22 @@ async function askNotify() {
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>{{ $t('schedule.nextDays') }}</h2><span class="muted num">{{ reminders.upcoming.length }}</span></div>
+          <div class="card-head"><h2>{{ $t('schedule.nextDays') }}</h2><span class="muted num">{{ upcoming.length }}</span></div>
           <div class="card-body">
             <div v-if="!upcomingGroups.length" class="muted small">{{ $t('schedule.noUpcoming') }}</div>
-            <div v-for="g in upcomingGroups" :key="g.date" class="group">
-              <button class="gdate" @click="selected = g.date; router.replace({ query: { ...route.query, m: g.date.slice(0, 7) } })">
-                <span>{{ dayTitle(g.date) }}</span><span class="rel" :class="{ now: daysUntil(g.date) === 0 }">{{ relDay(g.date) }}</span>
-              </button>
-              <RouterLink
-                v-for="s in g.items" :key="s.id" :to="`/offers/${s.offer_id}/schedule`" class="up"
-                :style="{ '--c': SCHEDULE_MAP[s.type].color }"
-              >
-                <span class="num tm">{{ scheduleTime(s) }}</span>
-                <span class="up-t">{{ s.company }} · {{ s.title }}</span>
-              </RouterLink>
-            </div>
+            <!-- a timeline: a ring per day, a dot per schedule; what is over is greyed -->
+            <ol v-else class="tl">
+              <template v-for="g in upcomingGroups" :key="g.date">
+                <li class="tl-day">
+                  <button class="gdate" @click="selected = g.date; router.replace({ query: { ...route.query, m: g.date.slice(0, 7) } })">
+                    <span>{{ dayTitle(g.date) }}</span><span class="rel" :class="{ now: daysUntil(g.date) === 0 }">{{ relDay(g.date) }}</span>
+                  </button>
+                </li>
+                <li v-for="s in g.items" :key="s.id" class="tl-item" :class="{ past: isPast(s) }" :style="{ '--c': SCHEDULE_MAP[s.type].color }">
+                  <ScheduleEntryCard :schedule="s" :past="isPast(s)" @edit="editing = $event" />
+                </li>
+              </template>
+            </ol>
           </div>
         </div>
       </div>
@@ -269,33 +270,35 @@ async function askNotify() {
   display: block; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2);
   border: 1px solid var(--border); border-left: 3px solid var(--c);
 }
-.entry.done { opacity: .6; }
-.entry.done .ttl { text-decoration: line-through; }
+.entry.past { opacity: .55; filter: grayscale(1); }
 a.entry:hover { border-color: var(--border-strong); }
 .row1 { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .row1 .tm { color: var(--text-2); }
-.edit { margin-left: auto; height: 22px; padding: 0 6px; }
 .ttl { margin-top: 3px; font-weight: 500; }
-.co { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--accent); }
-.co:hover { text-decoration: underline; }
-.meta { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--text-2); }
-.link { color: var(--accent); }
-.note { margin-top: 4px; font-size: 12px; color: var(--text-2); white-space: pre-wrap; }
 
-.group + .group { margin-top: 12px; }
+/* 接下来 14 天: the rail runs through every day; a ring marks each day, a dot (the schedule's colour) each card */
+.tl { list-style: none; margin: 0; padding: 0 0 0 22px; position: relative; }
+.tl::before { content: ''; position: absolute; left: 6px; top: 8px; bottom: 8px; width: 2px; background: var(--border-strong); border-radius: 1px; }
+.tl-day { position: relative; margin: 14px 0 8px; }
+.tl-day:first-child { margin-top: 0; }
+.tl-day::before {
+  content: ''; position: absolute; left: -21px; top: 2px; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--surface); border: 2px solid var(--accent); z-index: 1;
+}
+.tl-item { position: relative; margin-bottom: 8px; }
+.tl-item::before {
+  content: ''; position: absolute; left: -19px; top: 12px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--c); z-index: 1;
+}
+.tl-item.past::before { background: var(--muted); }
 .gdate {
-  width: 100%; display: flex; justify-content: space-between; padding: 0 0 4px; margin-bottom: 4px;
+  width: 100%; display: flex; justify-content: space-between; padding: 0 0 4px;
   border: 0; border-bottom: 1px solid var(--border); background: none; cursor: pointer;
   color: var(--text-2); font: 600 12px var(--font);
 }
 .gdate:hover { color: var(--text); }
 .rel { font-weight: 500; color: var(--muted); }
 .rel.now { color: var(--warn); }
-.up { display: flex; gap: 8px; align-items: baseline; padding: 4px 6px; border-radius: 4px; font-size: 13px; }
-.up:hover { background: var(--surface-2); }
-.up::before { content: ''; flex-shrink: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--c); transform: translateY(-1px); }
-.up .tm { flex-shrink: 0; color: var(--text-2); font-size: 12px; }
-.up-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }

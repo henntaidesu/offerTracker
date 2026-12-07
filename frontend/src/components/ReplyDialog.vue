@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import DatePicker from './DatePicker.vue'
 import Modal from './Modal.vue'
 import { api } from '../api'
+import { analyses, confirmAction, loadAnalysis } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { isoDate, localNow } from '../constants'
 import { refreshOutbox } from '../outbox'
@@ -12,23 +13,32 @@ import { toast } from '../toast'
 // An AI reply in two steps. First the user says what they want to answer (optional: without points the AI works out the
 // answer from the conversation, both channels and the company's AI 分析). Then the draft can be edited by hand, fine-tuned by
 // the AI as the user asks (the whole of it, or only the part selected in it; each change can be undone), or written again from
-// changed points. Nothing goes out until the user confirms, at once or at a time they pick
+// changed points. Nothing goes out until the user confirms, at once or at a time they pick. 保存草稿 keeps it (the 回复发送 list
+// opens it again with saved), and queuing it removes that draft
 const props = defineProps({
   offerId: { type: Number, required: true },
   company: { type: String, default: '' },
   kind: { type: String, required: true }, // 'mail' | 'message'
   refId: { type: Number, default: null }, // the mail / message that is answered; null = a new mail / message to the company
+  actionId: { type: String, default: null }, // a to-do of the AI 分析 this one does (关联待办): AI writes it around that to-do
+  saved: { type: Object, default: null }, // a saved draft (outbox row, status 'draft') opened to go on writing
 })
 const emit = defineEmits(['close'])
 const { t } = useI18n()
 
-const draft = ref(null) // what POST /reply/draft returned; null while the first step is showing
-const instruction = ref('') // what the user wants to reply
-const used = ref('') // the points the current draft was written from
-const form = reactive({ to: '', subject: '', body: '' })
+const linked = ref(props.saved?.draft?.action_id ?? props.actionId ?? '') // the to-do linked; confirmed once the mail / message is queued
+// the open to-dos of the company a new mail / message can be about
+const todos = computed(() => (analyses[props.offerId]?.actions ?? []).filter((a) => !a.confirmed_at || a.id === linked.value))
+// what POST /reply/draft returned; null while the first step is showing (a saved draft opens on the second)
+const draft = ref(props.saved ? { from: '', site: '', profile_missing: [] } : null)
+const instruction = ref(props.saved?.draft?.instruction ?? '') // what the user wants to reply
+const used = ref(instruction.value) // the points the current draft was written from
+const form = reactive({ to: props.saved?.to_addr ?? '', subject: props.saved?.subject ?? '', body: props.saved?.body ?? '' })
+const draftId = ref(props.saved?.id ?? null) // the saved draft this is (保存草稿 updates it)
+const saving = ref(false)
 const regenerating = ref(false)
 const submitting = ref(false)
-const written = ref('') // the draft as the AI wrote it, to tell whether there is work to lose
+const written = ref(form.body) // the draft as the AI wrote it (or as last saved), to tell whether there is work to lose
 const asking = ref(null)
 const bodyEl = ref(null)
 const tweak = ref('') // what the user wants changed in the draft
@@ -57,14 +67,19 @@ const profileMissing = computed(() =>
   (draft.value?.profile_missing ?? []).filter((k) => props.kind === 'mail' || k === 'name').map((k) => PROFILE_LABELS[k]).join('、'),
 )
 
-onMounted(() => asking.value?.focus())
+onMounted(() => {
+  asking.value?.focus()
+  if (!(props.offerId in analyses)) loadAnalysis(props.offerId)
+})
 
 // the first call opens the draft; later ones write the body again from the points as they stand now
 async function generate() {
   if (busy.value) return
   regenerating.value = true
   try {
-    const next = await api.replyDraft(props.offerId, { kind: props.kind, ref_id: props.refId, instruction: instruction.value.trim() })
+    const next = await api.replyDraft(props.offerId, {
+      kind: props.kind, ref_id: props.refId, instruction: instruction.value.trim(), action_id: linked.value || null,
+    })
     if (!draft.value) Object.assign(form, { to: next.to, subject: next.subject })
     else if (form.body !== next.body) history.value.push(form.body)
     draft.value = next
@@ -93,7 +108,7 @@ async function fineTune(preset) {
   tweaking.value = true
   try {
     const next = await api.replyDraft(props.offerId, {
-      kind: props.kind, ref_id: props.refId, instruction: ask, current: form.body, selection: part,
+      kind: props.kind, ref_id: props.refId, instruction: ask, current: form.body, selection: part, action_id: linked.value || null,
     })
     if (next.body !== form.body) {
       history.value.push(form.body)
@@ -115,6 +130,27 @@ function undo() {
   selection.value = ''
 }
 
+// 保存草稿: kept as it stands (the points and the linked to-do too); the dialog stays open
+async function saveDraft() {
+  saving.value = true
+  const data = {
+    kind: props.kind, ref_id: props.refId, to_addr: form.to, subject: form.subject, body: form.body,
+    instruction: instruction.value, action_id: linked.value || null,
+  }
+  try {
+    const row = draftId.value ? await api.updateDraft(draftId.value, data) : await api.saveDraft(props.offerId, data)
+    draftId.value = row.id
+    written.value = form.body
+    used.value = instruction.value
+    toast(t('reply.draftSaved'))
+    await refreshOutbox(props.offerId)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
 async function submit() {
   submitting.value = true
   try {
@@ -125,8 +161,10 @@ async function submit() {
       subject: form.subject.trim(),
       body: form.body,
       send_at: mode.value === 'later' ? sendAt.value : null,
+      draft_id: draftId.value,
     })
     toast(mode.value === 'later' ? t('reply.queuedLater', { time: `${when.date} ${when.time}` }) : t('reply.queuedNow'))
+    if (linked.value) await confirmAction(props.offerId, linked.value)
     await refreshOutbox(props.offerId)
     emit('close')
   } catch (e) {
@@ -150,9 +188,15 @@ async function close() {
   <Modal :title="tx('title', { company })" width="700px" @close="close">
     <!-- step 1: what the user wants to reply -->
     <div v-if="!draft" class="form">
-      <p class="muted ask-tip">{{ tx('askTip') }}</p>
+      <label v-if="todos.length || linked" class="field">
+        <span>{{ $t('reply.linkAction') }}</span>
+        <select v-model="linked" class="select">
+          <option value="">{{ $t('reply.noAction') }}</option>
+          <option v-for="a in todos" :key="a.id" :value="a.id">{{ a.title }}{{ a.due ? `（${a.due.replace('T', ' ')}）` : '' }}</option>
+        </select>
+      </label>
       <label class="field">
-        <span>{{ tx('ask') }} <small class="muted">{{ $t('reply.optional') }}</small></span>
+        <span>{{ tx('ask') }}</span>
         <textarea
           ref="asking" v-model="instruction" class="textarea" rows="6" :placeholder="tx('instructionHint')"
           @keydown.ctrl.enter.prevent="generate" @keydown.meta.enter.prevent="generate"
@@ -234,17 +278,20 @@ async function close() {
       </div>
 
       <p class="muted route">
-        <template v-if="kind === 'mail'">{{ $t('reply.fromMail', { from: draft.from }) }}</template>
-        <template v-else>{{ $t('reply.viaSite', { site: draft.site, company }) }}</template>
+        <template v-if="kind === 'mail'">{{ draft.from ? $t('reply.fromMail', { from: draft.from }) : '' }}</template>
+        <template v-else-if="draft.site">{{ $t('reply.viaSite', { site: draft.site, company }) }}</template>
       </p>
     </div>
 
     <template #footer>
       <button type="button" class="btn ghost" @click="close">{{ $t('common.cancel') }}</button>
       <button v-if="!draft" type="button" class="btn primary" :disabled="regenerating" @click="generate">
-        {{ regenerating ? $t('reply.drafting') : hasPoints ? tx('generate') : tx('generateAuto') }}
+        {{ regenerating ? $t('reply.drafting') : hasPoints || linked ? tx('generate') : tx('generateAuto') }}
       </button>
-      <button v-else type="button" class="btn primary" :disabled="!ready || submitting || busy" @click="submit">
+      <button v-if="draft" type="button" class="btn" :disabled="saving || submitting || busy" @click="saveDraft">
+        {{ saving ? $t('reply.savingDraft') : $t('reply.saveDraft') }}
+      </button>
+      <button v-if="draft" type="button" class="btn primary" :disabled="!ready || submitting || busy" @click="submit">
         {{ submitting ? $t('reply.submitting') : mode === 'later' ? $t('reply.confirmLater') : $t('reply.confirmNow') }}
       </button>
     </template>
@@ -257,7 +304,6 @@ async function close() {
 .warn .goto { margin-left: 6px; color: var(--accent); }
 .warn .goto:hover { text-decoration: underline; }
 .route { margin: 0; font-size: 12px; }
-.ask-tip { margin: 0; font-size: 13px; line-height: 1.6; }
 .regen { display: flex; align-items: flex-end; gap: 8px; }
 .regen .textarea { flex: 1; min-width: 0; }
 .body-head { display: flex; align-items: center; justify-content: space-between; }

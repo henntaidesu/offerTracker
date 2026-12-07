@@ -5,10 +5,13 @@ import { api, codeMessage } from '../api'
 import { toast } from '../toast'
 import { formatFullTime } from '../constants'
 import Modal from './Modal.vue'
+import ReplyDialog from './ReplyDialog.vue'
+import { analyses, loadAnalysis } from '../analysis'
 
 // a video or audio file of the 图片 tab: the player, and its 视频分析 (local transcript + what the AI makes of it)
 const props = defineProps({
   media: { type: Object, required: true },
+  offer: { type: Object, default: null }, // the company: what the video asks the user to do goes among its to-dos
   groups: { type: Array, default: () => [] },
   autostart: Boolean, // start the analysis right away when the file has none yet
 })
@@ -26,6 +29,10 @@ const starting = ref(false)
 const job = computed(() => analysis.value?.job)
 const result = computed(() => analysis.value?.result)
 const transcript = computed(() => analysis.value?.transcript ?? [])
+const actions = computed(() => result.value?.actions ?? [])
+const mailing = ref(null) // the to-do the AI mail dialog is open for
+// the to-do of the AI 分析 a point of the video became (the same title, from this file)
+const todoOf = (x) => props.offer && analyses[props.offer.id]?.actions.find((a) => a.source === 'media' && a.ref_id === props.media.id && a.title === x.title)
 const isAudio = computed(() => props.media.mime.startsWith('audio/'))
 
 let timer = null
@@ -34,7 +41,10 @@ async function load() {
   try {
     const was = analysis.value
     analysis.value = await api.getMediaAnalysis(props.media.id)
-    if (was?.job && !analysis.value.job && analysis.value.result) emit('analyzed', props.media.id)
+    if (was?.job && !analysis.value.job && analysis.value.result) {
+      emit('analyzed', props.media.id)
+      if (props.offer) loadAnalysis(props.offer.id) // its to-dos were just added
+    }
   } catch (e) {
     toast(e.message, 'err')
     return
@@ -43,6 +53,7 @@ async function load() {
 }
 
 onMounted(async () => {
+  if (props.offer && !(props.offer.id in analyses)) loadAnalysis(props.offer.id)
   load().then(() => {
     if (props.autostart && analysis.value && !job.value && !result.value) analyze()
   })
@@ -173,6 +184,21 @@ async function copyTranscript() {
                 <span v-if="result.kind" class="badge">{{ result.kind }}</span>
                 <p>{{ result.summary }}</p>
               </div>
+              <section v-if="actions.length" class="todo">
+                <h4>{{ $t('offerDetail.media.actions') }}</h4>
+                <ul class="points">
+                  <li v-for="(x, i) in actions" :key="i">
+                    <button v-if="x.at != null" class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(x.at)">{{ x.time }}</button>
+                    <div class="todo-body">
+                      <div><b>{{ x.title }}</b><span v-if="x.due" class="num muted"> · {{ x.due }}</span><span v-if="x.detail"> — {{ x.detail }}</span></div>
+                      <div v-if="todoOf(x)" class="todo-ops">
+                        <span class="muted small">✓ {{ $t('offerDetail.media.actionsAdded') }}</span>
+                        <button v-if="x.kind === 'contact' && !todoOf(x).confirmed_at" class="btn primary sm" @click="mailing = todoOf(x).id">✦ {{ $t('offerDetail.media.writeMail') }}</button>
+                      </div>
+                    </div>
+                  </li>
+                </ul>
+              </section>
               <section v-if="result.points.length">
                 <h4>{{ $t('offerDetail.media.points') }}</h4>
                 <ul class="points">
@@ -210,6 +236,7 @@ async function copyTranscript() {
         </template>
       </div>
     </div>
+    <ReplyDialog v-if="mailing && offer" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="mailing = null" />
   </Modal>
 </template>
 
@@ -254,6 +281,9 @@ section h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-2); font-weight
 .list li { padding-left: 14px; position: relative; }
 .list li::before { content: '·'; position: absolute; left: 4px; color: var(--muted); }
 .meta { margin: 0; font-size: 12px; }
+.todo { padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.todo-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.todo-ops { display: flex; align-items: center; gap: 8px; }
 
 .time {
   flex: none; border: 0; background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 0 6px;

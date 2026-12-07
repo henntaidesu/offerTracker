@@ -1,21 +1,24 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { formatDateTime, localNow } from '../constants'
 import { te } from '../i18n'
 import { outbox, refreshOutbox } from '../outbox'
 import { toast } from '../toast'
+import ReplyDialog from './ReplyDialog.vue'
 
-// The replies of this offer (mails or messages) that wait for their time, are being sent or just were: a waiting one can be
+// The replies of this offer (mails or messages) saved as drafts (opened again to go on writing), that wait for their time, are being sent or just were: a waiting one can be
 // cancelled, a finished one cleared. It keeps looking while something is waiting, and tells when a reply went out or failed.
 const props = defineProps({
   offerId: { type: Number, required: true },
   kind: { type: String, required: true }, // 'mail' | 'message'
+  company: { type: String, default: '' },
 })
 const emit = defineEmits(['sent'])
 const { t } = useI18n()
 
+const editing = ref(null) // the saved draft opened to go on writing
 const DAY = 24 * 3600 * 1000
 const items = computed(() => (outbox[props.offerId] ?? []).filter((i) => i.kind === props.kind))
 // a reply that went out stays on the list for a day
@@ -31,6 +34,7 @@ function errorText(item) {
 const dueNow = (item) => item.send_at.slice(0, 16) <= localNow()
 
 function state(item) {
+  if (item.status === 'draft') return t('reply.panel.draft', { time: formatDateTime(item.send_at) })
   if (item.status === 'pending') return dueNow(item) ? t('reply.panel.due') : t('reply.panel.waiting', { time: formatDateTime(item.send_at) })
   if (item.status === 'sending') return t('reply.panel.sending')
   if (item.status === 'sent') return t('reply.panel.sent', { time: formatDateTime(item.sent_at) })
@@ -81,8 +85,9 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
         <div class="row">
           <span class="state">{{ state(i) }}</span>
           <span class="to muted">{{ i.kind === 'mail' ? $t('reply.panel.toMail', { to: i.to_addr }) : $t('reply.panel.toMessage') }}</span>
+          <button v-if="i.status === 'draft'" type="button" class="btn sm" @click="editing = i">{{ $t('reply.panel.edit') }}</button>
           <button v-if="i.status !== 'sending'" type="button" class="btn ghost sm" @click="remove(i)">
-            {{ i.status === 'pending' ? $t('reply.panel.cancel') : $t('reply.panel.clear') }}
+            {{ i.status === 'pending' ? $t('reply.panel.cancel') : i.status === 'draft' ? $t('reply.panel.deleteDraft') : $t('reply.panel.clear') }}
           </button>
         </div>
         <div v-if="i.subject" class="subject">{{ i.subject }}</div>
@@ -90,6 +95,10 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
         <div v-if="i.status === 'failed'" class="err">{{ errorText(i) }}</div>
       </li>
     </ul>
+    <ReplyDialog
+      v-if="editing" :offer-id="offerId" :company="company" :kind="editing.kind" :ref-id="editing.ref_id" :saved="editing"
+      @close="editing = null"
+    />
   </section>
 </template>
 
@@ -104,6 +113,7 @@ li:first-child { border-top: 0; }
 .state { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent-soft); color: var(--accent); }
 .sending .state { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .sent .state { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.draft .state { background: var(--surface-3); color: var(--text-2); }
 .failed .state { background: var(--danger-soft); color: var(--danger); }
 .to { flex: 1; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subject { margin-top: 4px; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }

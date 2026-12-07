@@ -42,6 +42,17 @@ export async function confirmAction(offerId, actionId, undo = false) {
   }
 }
 
+/** A to-do with a date goes into the company's 日程 (a deadline, or the test / interview itself): true when it was saved. */
+export async function scheduleAction(offerId, actionId) {
+  try {
+    analyses[offerId] = await api.scheduleAction(offerId, actionId)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
 /** What to do with a 日程 the AI found: op 'add' (into the company's 日程), 'ignore', or 'restore' (takes ignoring back): true when it was saved. */
 export async function decideSchedule(offerId, scheduleId, op) {
   const call = { add: api.addAnalysisSchedule, ignore: api.ignoreAnalysisSchedule, restore: api.restoreAnalysisSchedule }[op]

@@ -3,8 +3,9 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import ReplyButton from './ReplyButton.vue'
+import ReplyDialog from './ReplyDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { SCHEDULE_MAP, formatDate, formatDateTime, localNow, scheduleTime } from '../constants'
 import { toast } from '../toast'
@@ -17,7 +18,7 @@ import { toast } from '../toast'
 // (interviews, 说明会, deadlines ... that are still ahead) are cards of their own: 加入日程 puts one into the company's 日程, 忽略 sets it aside
 const props = defineProps({
   offer: { type: Object, required: true },
-  tab: { type: String, required: true }, // the tab it is shown in: 'messages' | 'mail'
+  tab: { type: String, required: true }, // the tab it is shown in: 'analysis' (its own page of the company) | 'messages' | 'mail'
 })
 const emit = defineEmits(['goto', 'update:offer'])
 const { t } = useI18n()
@@ -60,6 +61,9 @@ const canReply = (a) => {
 }
 // worked out when shown: a deadline that was ahead when the analysis was made may be behind by now
 const overdue = (a) => !a.confirmed_at && !!a.due && (a.due.length <= 10 ? a.due < localNow().slice(0, 10) : a.due < localNow())
+// a to-do that is done by writing to the company (主动联系, or one a video asked for) gets an AI mail of its own
+const canMail = (a) => !canReply(a) && (a.kind === 'contact' || (a.source === 'media' && a.kind === 'reply'))
+const mailing = ref(null) // the to-do the AI mail dialog is open for
 const isOpen = (a) => !a.confirmed_at || !!open[a.id]
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
@@ -72,6 +76,13 @@ async function setConfirmed(a, undo) {
   confirming[a.id] = true
   if (await confirmAction(props.offer.id, a.id, undo)) delete open[a.id] // confirmed: folded; taken back: open anyway
   delete confirming[a.id]
+}
+
+// a to-do with a date put on the company's 日程
+async function toCalendar(a) {
+  deciding[a.id] = true
+  if (await scheduleAction(props.offer.id, a.id)) await refreshSchedules()
+  delete deciding[a.id]
 }
 
 // a 日程 the AI found: added to the company's 日程, ignored, or taken back from ignored
@@ -113,6 +124,7 @@ watch(
 
 <template>
   <section class="analysis">
+    <ReplyDialog v-if="mailing" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="mailing = null" />
     <header>
       <h3>{{ $t('analyze.title') }}</h3>
       <span v-if="own" class="muted hint">{{ $t('analyze.busyHint') }}</span>
@@ -144,6 +156,11 @@ watch(
             <span v-if="a.due" class="due num" :class="{ over: overdue(a) }">
               {{ formatDateTime(a.due) }}<template v-if="overdue(a)"> · {{ $t('analyze.overdue') }}</template>
             </span>
+            <template v-if="a.on_calendar === 'added'">
+              <span class="done-tag">✓ {{ $t('analyze.scheduleAdded') }}</span>
+              <RouterLink :to="`/offers/${offer.id}/schedule`" class="link">{{ $t('analyze.viewSchedule') }}</RouterLink>
+            </template>
+            <span v-else-if="a.on_calendar === 'exists'" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
             <template v-if="a.confirmed_at">
               <span class="done-tag" :title="formatDateTime(a.confirmed_at)">✓ {{ $t('analyze.confirmed') }}</span>
               <button type="button" class="link" @click="open[a.id] = !open[a.id]">{{ open[a.id] ? $t('analyze.fold') : $t('analyze.unfold') }}</button>
@@ -154,8 +171,14 @@ watch(
             <div class="ops">
               <button v-if="itemOf(a)" type="button" class="link" @click="view(a)">{{ $t(a.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
               <a v-if="a.url" :href="a.url" target="_blank" rel="noopener noreferrer" class="link">{{ $t('analyze.openLink') }}</a>
+              <RouterLink v-if="a.source === 'media'" :to="`/offers/${offer.id}/images`" class="link">{{ $t('analyze.viewVideo') }}</RouterLink>
               <ReplyButton v-if="canReply(a)" :offer-id="offer.id" :company="offer.company" :kind="a.source" :ref-id="a.ref_id" />
+              <button v-else-if="canMail(a)" type="button" class="btn primary sm" @click="mailing = a.id">✦ {{ $t('analyze.writeMail') }}</button>
               <span class="spacer" />
+              <button
+                v-if="a.due && !a.on_calendar" type="button" class="btn sm" :disabled="deciding[a.id]" :title="$t('analyze.addScheduleTip')"
+                @click="toCalendar(a)"
+              >📅 {{ $t('analyze.addSchedule') }}</button>
               <button v-if="a.confirmed_at" type="button" class="link" :disabled="confirming[a.id]" @click="setConfirmed(a, true)">{{ $t('analyze.unconfirm') }}</button>
               <button v-else type="button" class="btn sm" :disabled="confirming[a.id]" :title="$t('analyze.confirmTip')" @click="setConfirmed(a, false)">
                 {{ $t('analyze.confirm') }}

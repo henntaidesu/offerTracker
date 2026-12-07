@@ -7,7 +7,6 @@ import { linkParts } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
-import MessageAnalysis from './MessageAnalysis.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -127,9 +126,7 @@ async function readAll() {
     </div>
     <ReplyDialog v-if="composing" :offer-id="offer.id" :company="offer.company" kind="message" @close="composing = false" />
 
-    <MessageAnalysis tab="messages" :offer="offer" @goto="reveal" @update:offer="(o) => emit('update:offer', o)" />
-
-    <OutboxPanel :offer-id="offer.id" kind="message" @sent="refreshEvents" />
+    <OutboxPanel :offer-id="offer.id" :company="offer.company" kind="message" @sent="refreshEvents" />
 
     <ol class="tl">
       <template v-for="d in days" :key="d.date">

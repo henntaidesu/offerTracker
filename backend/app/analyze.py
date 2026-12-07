@@ -15,6 +15,8 @@ Saved result: {summary, actions: [{id, title, detail, kind, priority, due, sourc
 type, title, start_at, end_at, all_day, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
 analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
 ignores it; one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
+A 视频分析 (media.py) adds to-dos too: source "media", ref_id the file (offer_images), contact = an address the video gives
+to write to; reading the messages and mails again keeps them, and a later incremental run may mark them done (resolved).
 Older analyses lack some keys (message_id instead of source / ref_id, no ids, latest_message_id / latest_mail_id instead of analyzed,
 one confirmed_at for the whole analysis in its row): see get_analysis.
 """
@@ -45,7 +47,7 @@ CALENDAR_AFTER = 35
 MAX_ACTIONS = 12
 MAX_WAITING = 5
 PRIORITIES = ("high", "medium", "low")
-KINDS = ("reply", "submit", "test", "attend", "prepare", "other")
+KINDS = ("reply", "contact", "submit", "test", "attend", "prepare", "other")
 OUTBOX_STATE = {"pending": "待发送（预定 {send_at}）", "sending": "发送中", "sent": "已发送（{sent_at}）"}
 SOURCES = ("message", "mail")
 ITEM_IDS = {  # the ids of what an analysis can read, per source (? = offer id)
@@ -77,7 +79,7 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - 日历：{calendar}
 - due：这件事的截止或发生的时间，YYYY-MM-DD；有具体时刻时写成 YYYY-MM-DDTHH:MM；没有明确时间写 null。
 - priority：high（已过期，或 3 天内到期 / 到时，或拖下去会错过机会）、medium（一周内）、low（其余，包括没有期限的）。
-- kind：reply（回复 / 选择日程 / 报名）、submit（提交材料、ES）、test（适性检查、Web テスト、动画视聴的受検）、attend（出席面试、说明会、面谈）、prepare（准备）、other。
+- kind：reply（回复 / 选择日程 / 报名）、contact（求职者要主动发邮件 / 联系对方，如对方说「希望进入选考请另行邮件联系」）、submit（提交材料、ES）、test（适性检查、Web テスト、动画视聴的受検）、attend（出席面试、说明会、面谈）、prepare（准备）、other。
 - source、ref_id：这件事来自哪一条，source 填 "message" 或 "mail"，ref_id 填它标题里 # 后面的数字；说不准两个都填 null。
 - url：这件事要打开的链接，只写正文里 〈URL1 域名〉 这样的标记的编号（如 "URL2"），不要自己拼链接；没有对应链接就空字符串。
 - title 简短（20 字内），说明要做什么；detail 一两句话：具体做什么、截止 / 时间、要带或要交的东西，必要时引用原文的关键句，不要写链接。
@@ -323,7 +325,10 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
         candidates = [c for c in candidates if not any(same_schedule(k, c) for k in kept_schedules)]
         analyzed = {s: sorted(seen[s] | ids[s]) for s in SOURCES}
     else:
-        kept, kept_schedules = [], []
+        # the to-dos a 视频分析 added (source "media") come from no message or mail: reading those again does not drop them
+        kept = [a for a in (old["actions"] if old else []) if a["source"] == "media"]
+        found = [a for a in found if not any(same_action(k, a) for k in kept)]
+        kept_schedules = []
         carry_confirmed(old, found)
         for c in candidates:  # read again: what the user decided on a 日程 listed again stays decided
             before = next((o for o in (old["schedules"] if old else []) if o["state"] and same_schedule(o, c)), None)
@@ -375,11 +380,41 @@ def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
     if "analyzed" not in out:  # saved before what was read was kept: it is what the ids up to the newest then were
         out["analyzed"] = {s: [r[0] for r in db.execute(f"{ITEM_IDS[s]} AND id <= ?", (offer_id, latest[s]))] for s in SOURCES}
     # a 日程 that is over is not shown; duplicate = the calendar has it already (worked out now: the user may have added it by hand)
-    have = [dict(r) for r in db.execute("SELECT start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
+    have = [dict(r) for r in db.execute("SELECT id, start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
     now = datetime.now()
     out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have)}
                         for c in out.get("schedules", []) if not is_past(c, now)]
+    # a to-do with a date can be put on the calendar: on_calendar = "added" (by its button, the 日程 is still there),
+    # "exists" (the calendar has it already) or None
+    ids = {h["id"] for h in have}
+    for a in out["actions"]:
+        sched = action_schedule(a)
+        a["on_calendar"] = (None if sched is None else "added" if a.get("schedule_id") in ids
+                            else "exists" if any(same_schedule(h, sched) or (not sched["all_day"] and h["start_at"] == sched["start_at"])
+                                                 for h in have) else None)
     return out
+
+
+# the 日程 type a to-do with a date becomes
+ACTION_SCHEDULE_TYPES = {"test": "test", "attend": "interview"}
+
+
+def action_schedule(a: dict) -> dict | None:
+    """The 日程 a to-do with a due date makes (a deadline, or the test / interview itself), as schedules stores it; None without a date."""
+    due = a.get("due")
+    if not due:
+        return None
+    all_day = len(due) <= 10
+    kind = ACTION_SCHEDULE_TYPES.get(a["kind"], "deadline")
+    if kind == "interview" and any(w in a["title"] for w in ("説明会", "说明会", "セミナー", "briefing")):
+        kind = "briefing"
+    return {"type": kind, "title": a["title"],
+            "start_at": f"{due[:10]}T00:00:00" if all_day else f"{due[:16]}:00", "end_at": None, "all_day": all_day,
+            "location": "", "url": a.get("url") or "", "note": a.get("detail") or ""}
+
+
+def stored_action(a: dict) -> dict:
+    return {k: v for k, v in a.items() if k != "on_calendar"}
 
 
 def stored_schedule(c: dict) -> dict:
@@ -388,7 +423,8 @@ def stored_schedule(c: dict) -> dict:
 
 def stored(analysis: dict) -> dict:
     """An analysis as it is saved: without what get_analysis works out when it reads (created_at, the duplicate flags)."""
-    return {**{k: v for k, v in analysis.items() if k != "created_at"}, "schedules": [stored_schedule(c) for c in analysis["schedules"]]}
+    return {**{k: v for k, v in analysis.items() if k != "created_at"}, "schedules": [stored_schedule(c) for c in analysis["schedules"]],
+            "actions": [stored_action(a) for a in analysis["actions"]]}
 
 
 def check_offer(db: sqlite3.Connection, offer_id: int) -> sqlite3.Row:
@@ -428,14 +464,15 @@ def save_analysis(db: sqlite3.Connection, offer_id: int, content: dict) -> None:
     """Saves a new analysis. What the user did on the saved one while the AI was answering (已确认, a 日程 added or ignored)
     is taken over by id, so it is not undone by the analysis that started before it."""
     if current := get_analysis(db, offer_id):
-        confirmed = {a["id"]: a["confirmed_at"] for a in current["actions"]}
+        confirmed = {a["id"]: (a["confirmed_at"], a.get("schedule_id")) for a in current["actions"]}
         decided = {c["id"]: (c["state"], c["schedule_id"]) for c in current["schedules"]}
         for a in content["actions"]:
             if a["id"] in confirmed:
-                a["confirmed_at"] = confirmed[a["id"]]
+                a["confirmed_at"], a["schedule_id"] = confirmed[a["id"]]
         for c in content["schedules"]:
             if c["id"] in decided:
                 c["state"], c["schedule_id"] = decided[c["id"]]
+    content["actions"] = [stored_action(a) for a in content["actions"]]
     db.execute("INSERT OR REPLACE INTO message_analyses (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
                (offer_id, json.dumps(content, ensure_ascii=False), now_iso()))
     db.commit()
@@ -505,6 +542,26 @@ def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op:
     return get_analysis(db, offer_id)
 
 
+@router.post("/offers/{offer_id}/analysis/actions/{action_id}/schedule")
+def schedule_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """Puts a to-do that has a date on the 日程 tab (a deadline, or the test / interview at that time); schedule_id = the new
+    日程. Returns the analysis."""
+    analysis = get_analysis(db, offer_id)
+    if analysis is None:
+        raise HTTPException(404, detail={"code": "analyze.not_found"})
+    action = next((a for a in analysis["actions"] if a["id"] == action_id), None)
+    if action is None:
+        raise HTTPException(404, detail={"code": "analyze.action_not_found"})
+    sched = action_schedule(action)
+    if sched is None:
+        raise HTTPException(400, detail={"code": "analyze.action_no_due"})
+    if action["on_calendar"] is None:
+        sched["note"] = sched["note"][:5000]
+        action["schedule_id"] = insert_schedule(db, offer_id, ScheduleIn(**{k: sched[k] for k in SCHEDULE_KEYS}))
+    write_analysis(db, offer_id, analysis)  # commits, the new 日程 with it
+    return get_analysis(db, offer_id)
+
+
 @router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/add")
 def add_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Puts a 日程 the analysis found on the 日程 tab (state "added", schedule_id = the new 日程). Returns the analysis."""
@@ -521,6 +578,76 @@ def ignore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = De
 def restore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Takes the ignoring of a 日程 back. Returns the analysis."""
     return decide_schedule(db, offer_id, schedule_id, "restore")
+
+
+# ---------- to-dos from a 视频分析 ----------
+
+def empty_analysis(lang: str) -> dict:
+    """An analysis that has read nothing yet: what a 视频分析 adds its to-dos to when the company has none."""
+    return {"summary": "", "actions": [], "schedules": [], "waiting": [], "analyzed": {s: [] for s in SOURCES}, "lang": lang}
+
+
+def media_action(item: dict, image_id: int) -> dict | None:
+    """One to-do of a 视频分析 (media.summarize), as a to-do of the company (source "media", ref_id = the file)."""
+    title = str(item.get("title") or "").strip()[:120]
+    if not title:
+        return None
+    due = read_when(item.get("due")) if item.get("due") else None
+    date_only = due is not None and len(str(item["due"]).strip()) <= 10
+    return {
+        "id": secrets.token_hex(4),
+        "title": title,
+        "detail": str(item.get("detail") or "").strip()[:800],
+        "kind": item.get("kind") if item.get("kind") in KINDS else "other",
+        "priority": item.get("priority") if item.get("priority") in PRIORITIES else "medium",
+        "due": None if due is None else due.date().isoformat() if date_only else due.isoformat(timespec="minutes"),
+        "source": "media",
+        "ref_id": image_id,
+        "url": "",
+        "contact": str(item.get("contact") or "").strip()[:320],
+        "confirmed_at": None,
+    }
+
+
+def add_media_actions(offer_id: int, image_id: int, items: list[dict], lang: str, wait: float = 120) -> int:
+    """Puts what a video says the user has to do (e.g. 「选考を希望する場合は別途メールで連絡」) among the company's to-dos.
+    The open ones an earlier run of the same file added are replaced; one the user confirmed stays and is not added again.
+    Waits for an analysis of the company that is under way (it would overwrite the to-dos). Returns how many were added."""
+    import time
+
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with claimed(offer_id):
+                db = connect()
+                try:
+                    current = get_analysis(db, offer_id)
+                    analysis = current or empty_analysis(lang)
+                    mine = [a for a in analysis["actions"] if a["source"] == "media" and a["ref_id"] == image_id]
+                    confirmed = [a for a in mine if a["confirmed_at"]]
+                    new = [a for a in (media_action(i, image_id) for i in items if isinstance(i, dict)) if a]
+                    new = [a for a in new if not any(same_action(c, a) for c in confirmed)]
+                    analysis["actions"] = [a for a in analysis["actions"] if a not in mine or a["confirmed_at"]] + new
+                    if current is None:
+                        if not new:
+                            return 0
+                        db.execute("INSERT OR REPLACE INTO message_analyses (offer_id, result, created_at, confirmed_at) VALUES (?, ?, ?, NULL)",
+                                   (offer_id, json.dumps(analysis, ensure_ascii=False), now_iso()))
+                        db.commit()
+                    else:
+                        write_analysis(db, offer_id, analysis)
+                    return len(new)
+                finally:
+                    db.close()
+        except HTTPException as e:
+            if e.detail.get("code") != "analyze.running" or time.monotonic() > deadline:
+                raise
+            time.sleep(1)
+
+
+def find_action(db: sqlite3.Connection, offer_id: int, action_id: str) -> dict | None:
+    analysis = get_analysis(db, offer_id)
+    return next((a for a in analysis["actions"] if a["id"] == action_id), None) if analysis else None
 
 
 # ---------- the analysis of every company ----------

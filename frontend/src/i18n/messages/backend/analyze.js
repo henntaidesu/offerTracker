@@ -10,6 +10,7 @@ export default {
     failed: '分析失败：{error}',
     schedule_not_found: '这个日程已经不在分析里了（分析可能刚刚重新生成），请刷新页面',
     action_not_found: '这项待办已经不在分析里了（分析可能刚刚重新生成），请刷新页面',
+    action_no_due: '这项待办没有日期，无法加入日程',
   },
   en: {
     no_items: 'This company has no messages or mail to analyze yet',
@@ -20,6 +21,7 @@ export default {
     failed: 'Analysis failed: {error}',
     schedule_not_found: 'This schedule is no longer in the analysis (it may have just been regenerated). Please reload the page',
     action_not_found: 'This to-do is no longer in the analysis (it may have just been regenerated). Please reload the page',
+    action_no_due: 'This to-do has no date, so it cannot go on the calendar',
   },
   ja: {
     no_items: 'この企業には分析できるメッセージやメールがまだありません',
@@ -30,5 +32,6 @@ export default {
     failed: '分析に失敗しました：{error}',
     schedule_not_found: 'この日程は分析に含まれていません（再分析された可能性があります）。ページを再読み込みしてください',
     action_not_found: 'このやることは分析に含まれていません（再分析された可能性があります）。ページを再読み込みしてください',
+    action_no_due: 'このやることには日付がないため、日程に追加できません',
   },
 }

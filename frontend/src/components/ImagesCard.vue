@@ -31,6 +31,22 @@ const target = ref(null)
 
 const fileInput = ref(null)
 const uploading = ref(false)
+// the upload under way: which file of how many, and bytes sent of this file / of all of them
+const progress = ref(null) // {group, index, count, name, loaded, size, doneBytes, totalBytes}
+const pct = computed(() => {
+  const p = progress.value
+  return p ? Math.min(100, Math.round(((p.doneBytes + p.loaded) / Math.max(1, p.totalBytes)) * 100)) : 0
+})
+const filePct = computed(() => {
+  const p = progress.value
+  return p ? Math.min(100, Math.round((p.loaded / Math.max(1, p.size)) * 100)) : 0
+})
+function fmtSize(n) {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`
+  return `${(n / 1024 ** 3).toFixed(2)} GB`
+}
 const dragOver = ref(undefined) // section id under a drag (null = 未分组), undefined = none
 const viewing = ref(null) // image shown full size, or video / audio in the MediaViewer
 const analyzing = ref(false) // opened from the thumbnail's AI 分析 button: the viewer starts the analysis itself
@@ -41,16 +57,24 @@ async function upload(files, groupId) {
   uploading.value = true
   target.value = groupId
   let done = 0
+  const totalBytes = images.reduce((n, f) => n + f.size, 0)
+  let doneBytes = 0
   try {
     for (const f of images) {
-      emit('update:offer', await api.uploadImage(props.offer.id, f, groupId))
+      progress.value = { group: groupId, index: done + 1, count: images.length, name: f.name, loaded: 0, size: f.size, doneBytes, totalBytes }
+      const offer = await api.uploadImage(props.offer.id, f, groupId, (loaded) => {
+        if (progress.value) progress.value.loaded = loaded
+      })
+      emit('update:offer', offer)
       done++
+      doneBytes += f.size
     }
     toast(t('offerDetail.images.uploaded', { n: done }))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
     uploading.value = false
+    progress.value = null
   }
 }
 
@@ -180,7 +204,7 @@ function markAnalyzed(id) {
         </form>
         <button v-else class="btn ghost sm" @click="openNew">+ {{ $t('offerDetail.images.newGroup') }}</button>
         <button class="btn sm" :disabled="uploading" @click="pick(target)">
-          {{ uploading ? $t('offerDetail.images.uploading') : '+ ' + $t('offerDetail.images.add') }}
+          {{ uploading ? `${$t('offerDetail.images.uploading')} ${pct}%` : '+ ' + $t('offerDetail.images.add') }}
         </button>
         <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,video/*,audio/*,.mkv,.m4a" multiple hidden @change="onPick" />
       </div>
@@ -204,6 +228,18 @@ function markAnalyzed(id) {
               <button class="btn ghost sm" :title="$t('offerDetail.images.deleteGroup')" @click.stop="removeGroup(s)">✕</button>
             </template>
           </div>
+        </div>
+        <!-- the upload going into this group: overall bar, and the file being sent -->
+        <div v-if="progress && progress.group === s.id" class="progress" @click.stop>
+          <div class="p-row">
+            <span>{{ $t('offerDetail.images.progress', { i: progress.index, n: progress.count }) }}</span>
+            <span class="p-name" :title="progress.name">{{ progress.name }}</span>
+            <span class="num muted">
+              {{ progress.loaded >= progress.size ? $t('offerDetail.images.processing') : `${fmtSize(progress.loaded)} / ${fmtSize(progress.size)} · ${filePct}%` }}
+            </span>
+            <span class="num p-pct">{{ pct }}%</span>
+          </div>
+          <div class="bar" :class="{ busy: progress.loaded >= progress.size }"><span :style="{ width: pct + '%' }" /></div>
         </div>
         <div v-if="s.images.length" class="grid">
           <div
@@ -230,7 +266,7 @@ function markAnalyzed(id) {
     </div>
 
     <MediaViewer
-      v-if="viewing && isMedia(viewing)" :media="viewing" :groups="offer.image_groups" :autostart="analyzing"
+      v-if="viewing && isMedia(viewing)" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
       @close="viewing = null; analyzing = false" @move="move(viewing.id, $event)" @analyzed="markAnalyzed"
     />
     <div v-else-if="viewing" class="viewer" @click="viewing = null">
@@ -308,4 +344,13 @@ function markAnalyzed(id) {
 .open:hover { text-decoration: underline; }
 .move { display: flex; align-items: center; gap: 6px; color: #fff; font-size: 13px; }
 .move .select { height: 28px; font-size: 13px; }
+.progress { margin: 4px 0 10px; }
+.p-row { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+.p-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.p-pct { font-weight: 600; color: var(--accent); }
+.bar { height: 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.bar > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .2s ease; }
+/* bytes all sent, the server still storing it: the bar breathes */
+.bar.busy > span { animation: breathe 1.2s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .5; } }
 </style>

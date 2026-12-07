@@ -4,9 +4,18 @@ import { onMounted, onUnmounted } from 'vue'
 defineProps({ title: String, width: { type: String, default: '640px' } })
 const emit = defineEmits(['close'])
 
-const onKey = (e) => e.key === 'Escape' && emit('close')
-onMounted(() => window.addEventListener('keydown', onKey))
-onUnmounted(() => window.removeEventListener('keydown', onKey))
+// dialogs open on top of each other (an AI mail from the video viewer): Esc closes only the top one
+const stack = (window.__modalStack ??= [])
+const me = {}
+const onKey = (e) => e.key === 'Escape' && stack.at(-1) === me && emit('close')
+onMounted(() => {
+  stack.push(me)
+  window.addEventListener('keydown', onKey)
+})
+onUnmounted(() => {
+  stack.splice(stack.indexOf(me), 1)
+  window.removeEventListener('keydown', onKey)
+})
 </script>
 
 <template>

@@ -25,6 +25,10 @@ NULLABLE_FIELDS = {"end_at", "remind_minutes"}  # sent as null = clear
 # timeline event type a 日程 is recorded as
 EVENT_TYPE = {"interview": "interview", "casual": "casual", "briefing": "casual", "test": "test"}
 # the timeline entry of a 日程 (its title_params carry the schedule id)
+# offers that are over without a job (被拒绝 / 已拒绝 / 已结束): their 日程 leave the calendar and the reminders,
+# they stay on the offer's own 日程 tab
+DEAD_STATUSES = ("declined", "rejected", "closed")
+LIVE_OFFER = f"o.status NOT IN ({','.join(repr(x) for x in DEAD_STATUSES)})"
 EVENT_WHERE = "title_code = 'events.schedule_added' AND json_extract(title_params, '$.id') = ?"
 
 
@@ -77,7 +81,7 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
     lo, hi = start.isoformat(), (end + timedelta(days=1)).isoformat()
     schedules = [
         schedule_dict(r)
-        for r in db.execute(f"{SCHEDULE_SELECT} WHERE s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id", (lo, hi))
+        for r in db.execute(f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id", (lo, hi))
     ]
     active_in = f"({','.join('?' * len(ACTIVE_STATUSES))})"
     deadlines = [
@@ -103,13 +107,13 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
 
 @router.get("/schedules/upcoming")
 def upcoming_schedules(days: int = 14, db: sqlite3.Connection = Depends(get_db)):
-    """Unfinished schedules from the start of today on, for the reminders and the calendar's side list."""
+    """Unfinished schedules of live offers from the start of today on, for the reminders and the calendar's side list."""
     today = date.today()
     hi = (today + timedelta(days=max(1, min(days, 60)) + 1)).isoformat()
     return [
         schedule_dict(r)
         for r in db.execute(
-            f"{SCHEDULE_SELECT} WHERE s.done = 0 AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id",
+            f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.done = 0 AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id",
             (today.isoformat(), hi),
         )
     ]
