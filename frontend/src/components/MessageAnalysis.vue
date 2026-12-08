@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
+import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
 import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
@@ -92,19 +93,36 @@ async function setConfirmed(a, undo) {
   delete confirming[a.id]
 }
 
-// a to-do with a date put on the company's 日程
-async function toCalendar(a) {
-  deciding[a.id] = true
-  if (await scheduleAction(props.offer.id, a.id)) await refreshSchedules()
-  delete deciding[a.id]
+// 加入日程 (a to-do with a date, or a 日程 the AI found) first shows what the AI made of it, to check and correct:
+// { id, draft, add(body) } while the dialog is open
+const checking = ref(null)
+
+function toCalendar(a) {
+  checking.value = { id: a.id, draft: a.draft, add: (body) => scheduleAction(props.offer.id, a.id, body) }
 }
 
-// a 日程 the AI found: added to the company's 日程, ignored, or taken back from ignored
+// a 日程 the AI found: added to the company's 日程 (after the check), ignored, or taken back from ignored
 async function decide(sc, op) {
+  if (op === 'add') {
+    checking.value = { id: sc.id, draft: sc, add: (body) => decideSchedule(props.offer.id, sc.id, 'add', body) }
+    return
+  }
   deciding[sc.id] = true
-  const ok = await decideSchedule(props.offer.id, sc.id, op)
-  if (ok && op === 'add') await refreshSchedules()
+  await decideSchedule(props.offer.id, sc.id, op)
   delete deciding[sc.id]
+}
+
+// the dialog's 加入日程: saved as checked; false keeps the dialog open
+async function addChecked(body) {
+  const { id, add } = checking.value
+  deciding[id] = true
+  const ok = await add(body)
+  if (ok) {
+    checking.value = null
+    await refreshSchedules()
+  }
+  delete deciding[id]
+  return ok
 }
 
 // the company's 日程 and 进展 as they are now, so the 日程 tab counts the one just added
@@ -141,6 +159,7 @@ watch(
 
 <template>
   <section class="analysis">
+    <AnalysisScheduleDialog v-if="checking" :draft="checking.draft" :add="addChecked" @close="checking = null" />
     <ReplyDialog v-if="mailing" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="closeMail" />
     <ReplyDialog
       v-if="editing" :offer-id="offer.id" :company="offer.company" :kind="editing.kind" :ref-id="editing.ref_id" :saved="editing"
@@ -200,7 +219,7 @@ watch(
               <button v-else-if="canMail(a)" type="button" class="btn primary sm" @click="mailing = a.id">✦ {{ $t('analyze.writeMail') }}</button>
               <span class="spacer" />
               <button
-                v-if="a.due && !a.on_calendar" type="button" class="btn sm" :disabled="deciding[a.id]" :title="$t('analyze.addScheduleTip')"
+                v-if="a.draft" type="button" class="btn sm" :disabled="deciding[a.id]" :title="$t('analyze.addScheduleTip')"
                 @click="toCalendar(a)"
               >📅 {{ $t('analyze.addSchedule') }}</button>
               <button v-if="a.confirmed_at" type="button" class="link" :disabled="confirming[a.id]" @click="setConfirmed(a, true)">{{ $t('analyze.unconfirm') }}</button>

@@ -20,8 +20,17 @@ async function changeLocale(l) {
     title: t('settings.languageConfirmTitle'),
     okText: t('settings.languageConfirmOk'),
   })
-  if (ok) setLocale(l.code)
+  if (!ok) return
+  setLocale(l.code)
+  // the automatic analysis and research run with nobody on the page: the backend keeps the language of the last save
+  api.saveSettings({}).catch(() => {})
 }
+
+// 自动 AI 分析 / 自动背调: switches the backend looks at by itself (auto_ai.py)
+const AUTO_SWITCHES = [
+  { key: 'auto_analyze', label: 'settings.autoAnalyzeLabel' },
+  { key: 'auto_research', label: 'settings.autoResearchLabel' },
+]
 
 const DEGREES = [
   { key: 'bachelor', msg: 'settings.degreeBachelor' },
@@ -56,7 +65,6 @@ onMounted(async () => {
     return
   }
   benchmarkInput.value = settings.value.benchmark_company
-  geminiProject.value = settings.value.ai.gemini.user_project
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
   loadTasks()
@@ -238,13 +246,9 @@ async function saveKey() {
   if (settings.value.ai_provider === 'deepseek') loadModels()
 }
 
-// ---- AI provider: DeepSeek (API key), ChatGPT (subscription login), Gemini (Google login or API key) ----
-const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }, { key: 'gemini', label: 'Gemini' }]
-// local speech models that transcribe videos (backend media.WHISPER_MODELS): name -> MB downloaded once
-const WHISPER_MODELS = { tiny: 75, base: 145, small: 484, medium: 1530, 'large-v3-turbo': 1620 }
+// ---- AI provider: DeepSeek (API key), ChatGPT (subscription login) ----
+const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }]
 const currentModel = computed(() => settings.value?.[`${settings.value.ai_provider}_model`] ?? '')
-const geminiProject = ref('')
-const savingProject = ref(false)
 const waitingLogin = ref('') // provider whose login window is open
 let loginTimer
 let loginUntil = 0
@@ -259,21 +263,6 @@ async function pickProvider(provider) {
   models.value = []
   aiTestResult.value = null
   if (await save({ ai_provider: provider })) loadModels()
-}
-
-// onboarding runs again with the project; the login itself is kept
-async function saveGeminiProject() {
-  savingProject.value = true
-  try {
-    settings.value = { ...settings.value, ai: await api.aiGeminiProject(geminiProject.value.trim()) }
-    geminiProject.value = settings.value.ai.gemini.user_project
-    toast(t('settings.saved'))
-    if (settings.value.ai_provider === 'gemini') loadModels()
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    savingProject.value = false
-  }
 }
 
 async function aiLogin(provider) {
@@ -302,7 +291,7 @@ function waitForLogin() {
       settings.value = { ...settings.value, ai }
       if (ai[provider].error) {
         waitingLogin.value = ''
-        return toast(backendText(ai[provider].error.code, { provider: provider === 'gemini' ? 'Gemini' : 'ChatGPT', ...ai[provider].error.params }), 'err')
+        return toast(backendText(ai[provider].error.code, { provider: 'ChatGPT', ...ai[provider].error.params }), 'err')
       }
       if (ai[provider].connected) {
         waitingLogin.value = ''
@@ -579,13 +568,12 @@ async function testGmail() {
                 <p v-if="modelsError" class="note err">{{ modelsError }}</p>
               </div>
             </div>
-            <div class="row">
-              <div class="label">{{ $t('settings.whisperLabel') }}</div>
-              <div class="ctl">
-                <select class="input" :value="settings.whisper_model" @change="save({ whisper_model: $event.target.value })">
-                  <option v-for="(mb, m) in WHISPER_MODELS" :key="m" :value="m">{{ m }}（{{ $t('settings.whisperSize', { mb }) }}）</option>
-                </select>
-                <p class="note">{{ $t('settings.whisperHelp') }}</p>
+            <div v-for="s in AUTO_SWITCHES" :key="s.key" class="row">
+              <div class="label">{{ $t(s.label) }}</div>
+              <div class="seg">
+                <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings[s.key] === on }"
+                  :aria-pressed="settings[s.key] === on"
+                  @click="settings[s.key] !== on && save({ [s.key]: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
               </div>
             </div>
 
@@ -615,38 +603,6 @@ async function testGmail() {
               </div>
             </div>
 
-            <div v-if="settings.ai_provider === 'gemini'" class="row site">
-              <div class="label">Gemini</div>
-              <div class="fields">
-                <span class="field-label">{{ $t('settings.aiAccount') }}</span>
-                <div class="inline">
-                  <template v-if="settings.ai.gemini.connected">
-                    <span class="account">{{ settings.ai.gemini.account }}<template v-if="settings.ai.gemini.tier"> · {{ settings.ai.gemini.tier }}</template></span>
-                    <button type="button" class="btn sm ghost" @click="aiLogout('gemini', 'Gemini')">{{ $t('settings.aiLogout') }}</button>
-                  </template>
-                  <button v-else type="button" class="btn sm primary" :disabled="!!waitingLogin" @click="aiLogin('gemini')">
-                    {{ waitingLogin === 'gemini' ? $t('settings.aiWaiting') : $t('settings.aiLoginGemini') }}
-                  </button>
-                </div>
-                <!-- only when Google gave the account no managed project (Workspace / Standard): GOOGLE_CLOUD_PROJECT in the Gemini CLI -->
-                <template v-if="settings.ai.gemini.needs_project || settings.ai.gemini.user_project">
-                  <label class="field-label" for="gemini-project">{{ $t('settings.geminiProjectLabel') }}</label>
-                  <form class="inline" @submit.prevent="saveGeminiProject">
-                    <input id="gemini-project" v-model="geminiProject" class="input" autocomplete="off" placeholder="my-project-123" />
-                    <button class="btn primary" :disabled="savingProject">{{ $t('common.save') }}</button>
-                  </form>
-                  <p v-if="settings.ai.gemini.needs_project && settings.ai.gemini.project_reason" class="note err">
-                    Google：{{ settings.ai.gemini.project_reason }}
-                  </p>
-                  <p class="note">{{ $t('settings.geminiProjectHelp') }}</p>
-                  <div class="links">
-                    <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">{{ $t('settings.geminiProjectLink') }} ↗</a>
-                    <a href="https://console.cloud.google.com/apis/library/cloudaicompanion.googleapis.com" target="_blank" rel="noopener noreferrer">{{ $t('settings.geminiApiLink') }} ↗</a>
-                  </div>
-                </template>
-                <p class="note">{{ $t('settings.geminiNote') }}</p>
-              </div>
-            </div>
           </div>
         </div>
       </template>

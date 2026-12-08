@@ -24,7 +24,9 @@ from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch)
 from .entry_sheets import ensure_all_standard
+from .analyze import analysis_dict
 from .analyze import router as analyze_router
+from .auto_ai import settings_saved
 from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
@@ -204,10 +206,14 @@ def list_offers(
     sql += f" ORDER BY {SORTS.get(sort, SORTS['received'])}"
     rows = [dict(r) for r in db.execute(sql, params)]
     bench = benchmark(db)
+    # the to-dos of the AI 分析 not confirmed yet (None = no analysis): the list's second level shows the analysis itself
+    todos = {a["offer_id"]: sum(not x["confirmed_at"] for x in analysis_dict(a)["actions"])
+             for a in db.execute("SELECT * FROM message_analyses")}
     for r in rows:
         r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
         r["upcoming_schedules"] = json.loads(r["upcoming_schedules"])
         r["research_relative"] = relative_score(r["research_score"], bench)
+        r["ai_todos"] = todos.get(r["id"])
     return rows
 
 
@@ -467,7 +473,8 @@ def read_settings(db: sqlite3.Connection = Depends(get_db)):
 
 
 @app.put("/api/settings")
-def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get_db)):
+def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
+    before = get_settings(db)
     values = payload.model_dump(exclude_none=True)
     if (key := values.pop("deepseek_api_key", None)) is not None:
         save_api_key(db, key)
@@ -476,6 +483,7 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     if "benchmark_company" in values:
         values["benchmark_company"] = values["benchmark_company"].strip()
     save_settings(db, values)
+    settings_saved(db, before, lang)
     db.commit()
     return read_settings(db)
 

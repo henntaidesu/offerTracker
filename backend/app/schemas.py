@@ -107,13 +107,14 @@ class LoginPatch(BaseModel):
 
 class SettingsPatch(BaseModel):
     degree: Degree | None = None
-    ai_provider: Literal["deepseek", "chatgpt", "gemini"] | None = None
+    ai_provider: Literal["deepseek", "chatgpt"] | None = None
     deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /api/ai/models
     chatgpt_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
-    gemini_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     deepseek_api_key: str | None = Field(None, max_length=300)  # '' clears it; echoed back as typed (the settings page shows it)
     benchmark_company: str | None = Field(None, max_length=200)  # '' clears it
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3-turbo"] | None = None  # media.WHISPER_MODELS
+    auto_analyze: bool | None = None
+    auto_research: bool | None = None
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 

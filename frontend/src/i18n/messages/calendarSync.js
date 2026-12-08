@@ -2,7 +2,6 @@
 export default {
   zh: {
     title: '日历同步',
-    intro: '日程（面试、说明会、笔试等）与日历双向同步：这里的新建、修改、删除会出现在日历中，日历中的修改和删除也会回到这里；两边都改过时以较新的修改为准。日历中新建的事件，标题含有某个 Offer 的公司名时会导入为该公司的日程，其余不会动。同步范围为 30 天前到一年后。',
     google: 'Google 日历',
     icloud: 'Apple 日历（iCloud）',
     clientId: '客户端 ID',
@@ -37,7 +36,6 @@ export default {
   },
   en: {
     title: 'Calendar sync',
-    intro: 'Schedules (interviews, briefings, tests, …) sync both ways: what you add, change or delete here shows up in the calendar, and changes and deletions in the calendar come back here; when both sides changed, the newer change wins. Events created in the calendar are imported when their title contains the company name of an offer; others are left alone. The sync covers 30 days ago to one year ahead.',
     google: 'Google Calendar',
     icloud: 'Apple Calendar (iCloud)',
     clientId: 'Client ID',
@@ -72,7 +70,6 @@ export default {
   },
   ja: {
     title: 'カレンダー同期',
-    intro: '日程（面接・説明会・テストなど）をカレンダーと双方向に同期します。ここでの追加・変更・削除はカレンダーに反映され、カレンダーでの変更・削除もここに戻ります。両方で変更された場合は新しい方が優先されます。カレンダーで作成した予定は、タイトルにオファーの会社名が含まれる場合にその会社の日程として取り込まれ、それ以外は変更しません。同期範囲は 30 日前から 1 年後までです。',
     google: 'Google カレンダー',
     icloud: 'Apple カレンダー（iCloud）',
     clientId: 'クライアント ID',

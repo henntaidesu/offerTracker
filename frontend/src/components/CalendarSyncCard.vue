@@ -176,7 +176,6 @@ function calendarOptions(provider) {
   <div class="card">
     <div class="card-head"><h2>{{ $t('calendarSync.title') }}</h2></div>
     <div class="card-body rows">
-      <p class="intro">{{ $t('calendarSync.intro') }}</p>
       <template v-if="status">
         <div v-for="p in PROVIDERS" :key="p.key" class="row site">
           <div class="label">{{ $t(p.name) }}</div>
@@ -267,9 +266,8 @@ function calendarOptions(provider) {
 .card { margin-bottom: 12px; }
 .card-head { padding-top: 12px; }
 .card-body.rows { padding: 2px 16px; }
-.intro { margin: 10px 0 4px; font-size: 12px; line-height: 1.7; color: var(--text-2); }
 .row { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 6px 16px; padding: 10px 0; align-items: start; }
-.intro + .row, .row + .row { border-top: 1px solid var(--border); }
+.row + .row { border-top: 1px solid var(--border); }
 .label { font-size: 13px; color: var(--text-2); line-height: 1.4; padding-top: 7px; }
 .fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 .field-label { font-size: 13px; color: var(--text-2); line-height: 1.3; }

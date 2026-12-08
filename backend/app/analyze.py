@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 
 from .database import connect, get_db, now_iso
 from .i18n import get_lang, output_rule
@@ -385,13 +385,14 @@ def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
     out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have)}
                         for c in out.get("schedules", []) if not is_past(c, now)]
     # a to-do with a date can be put on the calendar: on_calendar = "added" (by its button, the 日程 is still there),
-    # "exists" (the calendar has it already) or None
+    # "exists" (the calendar has it already) or None; draft = the 日程 it would make, what the user checks before adding it
     ids = {h["id"] for h in have}
     for a in out["actions"]:
         sched = action_schedule(a)
         a["on_calendar"] = (None if sched is None else "added" if a.get("schedule_id") in ids
                             else "exists" if any(same_schedule(h, sched) or (not sched["all_day"] and h["start_at"] == sched["start_at"])
                                                  for h in have) else None)
+        a["draft"] = sched if sched and a["on_calendar"] is None else None
     return out
 
 
@@ -414,7 +415,7 @@ def action_schedule(a: dict) -> dict | None:
 
 
 def stored_action(a: dict) -> dict:
-    return {k: v for k, v in a.items() if k != "on_calendar"}
+    return {k: v for k, v in a.items() if k not in ("on_calendar", "draft")}
 
 
 def stored_schedule(c: dict) -> dict:
@@ -522,9 +523,9 @@ def unconfirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Dep
     return set_confirmed(db, offer_id, action_id, None)
 
 
-def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op: str) -> dict:
-    """What the user does with a 日程 the analysis found: add it to the 日程 tab, ignore it, or take the ignoring back.
-    Returns the analysis."""
+def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op: str, edited: ScheduleIn | None = None) -> dict:
+    """What the user does with a 日程 the analysis found: add it to the 日程 tab (as the user corrected it, when edited is
+    given), ignore it, or take the ignoring back. Returns the analysis."""
     analysis = get_analysis(db, offer_id)
     if analysis is None:
         raise HTTPException(404, detail={"code": "analyze.not_found"})
@@ -532,7 +533,7 @@ def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op:
     if c is None:
         raise HTTPException(404, detail={"code": "analyze.schedule_not_found"})
     if op == "add" and c["state"] != "added":
-        c["schedule_id"] = insert_schedule(db, offer_id, ScheduleIn(**{k: c[k] for k in SCHEDULE_KEYS}))
+        c["schedule_id"] = insert_schedule(db, offer_id, edited or ScheduleIn(**{k: c[k] for k in SCHEDULE_KEYS}))
         c["state"] = "added"
     elif op == "ignore" and c["state"] is None:
         c["state"] = "ignored"
@@ -543,9 +544,10 @@ def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op:
 
 
 @router.post("/offers/{offer_id}/analysis/actions/{action_id}/schedule")
-def schedule_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
-    """Puts a to-do that has a date on the 日程 tab (a deadline, or the test / interview at that time); schedule_id = the new
-    日程. Returns the analysis."""
+def schedule_action(offer_id: int, action_id: str, edited: ScheduleIn | None = Body(None),
+                    db: sqlite3.Connection = Depends(get_db)):
+    """Puts a to-do that has a date on the 日程 tab (a deadline, or the test / interview at that time; the body = the 日程 as
+    the user checked and corrected it, its draft otherwise); schedule_id = the new 日程. Returns the analysis."""
     analysis = get_analysis(db, offer_id)
     if analysis is None:
         raise HTTPException(404, detail={"code": "analyze.not_found"})
@@ -557,15 +559,17 @@ def schedule_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depe
         raise HTTPException(400, detail={"code": "analyze.action_no_due"})
     if action["on_calendar"] is None:
         sched["note"] = sched["note"][:5000]
-        action["schedule_id"] = insert_schedule(db, offer_id, ScheduleIn(**{k: sched[k] for k in SCHEDULE_KEYS}))
+        action["schedule_id"] = insert_schedule(db, offer_id, edited or ScheduleIn(**{k: sched[k] for k in SCHEDULE_KEYS}))
     write_analysis(db, offer_id, analysis)  # commits, the new 日程 with it
     return get_analysis(db, offer_id)
 
 
 @router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/add")
-def add_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
-    """Puts a 日程 the analysis found on the 日程 tab (state "added", schedule_id = the new 日程). Returns the analysis."""
-    return decide_schedule(db, offer_id, schedule_id, "add")
+def add_schedule(offer_id: int, schedule_id: str, edited: ScheduleIn | None = Body(None),
+                 db: sqlite3.Connection = Depends(get_db)):
+    """Puts a 日程 the analysis found on the 日程 tab (state "added", schedule_id = the new 日程); the body = the 日程 as the
+    user checked and corrected it. Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "add", edited)
 
 
 @router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/ignore")

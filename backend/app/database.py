@@ -399,18 +399,22 @@ def event_dict(row) -> dict:
 
 DEFAULT_SETTINGS = {
     "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
-    "ai_provider": "deepseek",  # deepseek / chatgpt / gemini: the AI every chat call goes to (llm.py); settings page picks it
+    "ai_provider": "deepseek",  # deepseek / chatgpt: the AI every chat call goes to (llm.py); settings page picks it
     "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model of each provider; settings page picks it
     "chatgpt_model": "gpt-6.1-terra",
-    "gemini_model": "gemini-3-flash",
     "benchmark_company": "",  # the most wanted company (typed in): its research total counts as 100, the others relative to it
     "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); settings page picks it
+    "auto_analyze": False,  # 自动 AI 分析: new messages and mails are analyzed by themselves (auto_ai.py)
+    "auto_research": False,  # 自动背调: companies added from now on are researched by themselves (auto_ai.py)
 }
 
 
 def get_settings(db: sqlite3.Connection) -> dict:
     stored = {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT key, value FROM settings")}
-    return {**DEFAULT_SETTINGS, **{k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}}
+    out = {**DEFAULT_SETTINGS, **{k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}}
+    if out["ai_provider"] not in ("deepseek", "chatgpt"):  # Gemini was dropped: whoever had it picked is on DeepSeek again
+        out["ai_provider"] = DEFAULT_SETTINGS["ai_provider"]
+    return out
 
 
 def save_settings(db: sqlite3.Connection, values: dict) -> None:

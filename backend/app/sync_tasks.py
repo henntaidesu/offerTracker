@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import ValidationError
 
+from .auto_ai import run_auto
 from .calsync.engine import JOBS as CALENDAR_JOBS
 from .database import connect, get_db, now_iso
 from .mail import mail_fetch, read_cursor
@@ -84,6 +85,7 @@ def _loop() -> None:
             run_due(datetime.now())
         except Exception:  # a broken tick must not end the schedule
             traceback.print_exc()
+        run_auto()  # 自动 AI 分析 / 自动背调 of what the syncs above (or ones by hand) brought in
 
 
 def start_scheduler() -> None:

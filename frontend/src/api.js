@@ -97,8 +97,8 @@ export const api = {
   analyzeAllCancel: () => request('DELETE', '/analyze/all'),
   confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
   unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back
-  scheduleAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/schedule`), // a to-do with a date goes into the company's 日程: returns the analysis
-  addAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`), // a 日程 the AI found goes into the company's 日程: returns the analysis
+  scheduleAction: (offerId, actionId, body) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/schedule`, body), // a to-do with a date goes into the company's 日程 (body = the 日程 as checked): returns the analysis
+  addAnalysisSchedule: (offerId, sid, body) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`, body), // a 日程 the AI found goes into the company's 日程 (body = as checked): returns the analysis
   ignoreAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/ignore`),
   restoreAnalysisSchedule: (offerId, sid) => request('DELETE', `/offers/${offerId}/analysis/schedules/${sid}/ignore`), // takes the ignoring back
   uploadImage: (offerId, file, groupId, onProgress) =>
@@ -140,7 +140,6 @@ export const api = {
   aiTest: () => request('POST', '/ai/test'), // one chat call + one web search with the chosen AI and model
   aiLogin: (provider) => request('POST', `/ai/${provider}/login`), // -> {url} of the login page
   aiLogout: (provider) => request('DELETE', `/ai/${provider}`),
-  aiGeminiProject: (project) => request('PUT', '/ai/gemini/project', { project }), // only for accounts Google gives no managed project
   getResearch: (id) => request('GET', `/offers/${id}/research`),
   runResearch: (id) => request('POST', `/offers/${id}/research`),
   clearResearch: (id) => request('DELETE', `/offers/${id}/research`),
