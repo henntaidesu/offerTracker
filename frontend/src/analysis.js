@@ -9,6 +9,67 @@ import { toast } from './toast'
 export const analyses = reactive({})
 export const analyzing = reactive({})
 
+// A to-do with a deadline of its own (due) counts down to it. One without has to be handled within a time set by its
+// priority, counted from when it first came up (created_at): 紧急 1 day, 一般 2, 不急 3.
+export const HANDLE_DAYS = { high: 1, medium: 2, low: 3 }
+const HOUR = 3600000
+const DAY = 24 * HOUR
+
+// the clock the countdowns read; one timer for the whole page
+export const clock = ref(Date.now())
+setInterval(() => (clock.value = Date.now()), 60000)
+
+/** When a to-do has to be handled (ms), null when it cannot be told. */
+export function handleBy(a) {
+  // a date-only deadline lasts the whole day
+  const by = a.due
+    ? new Date(a.due.length <= 10 ? `${a.due}T23:59:59` : a.due).getTime()
+    : a.created_at ? new Date(a.created_at).getTime() + (HANDLE_DAYS[a.priority] ?? HANDLE_DAYS.medium) * DAY : NaN
+  return Number.isNaN(by) ? null : by
+}
+
+function span(ms) {
+  const d = Math.floor(ms / DAY)
+  const h = Math.floor((ms % DAY) / HOUR)
+  if (d) return h ? `${t('analyze.countdown.d', { n: d })}${t('analyze.countdown.h', { n: h })}` : t('analyze.countdown.d', { n: d })
+  if (h) return t('analyze.countdown.h', { n: h })
+  return t('analyze.countdown.m', { n: Math.max(1, Math.floor(ms / 60000)) })
+}
+
+/** How far a to-do has got from when it came up to when it has to be handled: 0..1, null when it cannot be told. */
+export function progress(a) {
+  const by = handleBy(a)
+  const from = a.created_at ? new Date(a.created_at).getTime() : NaN
+  if (by == null || Number.isNaN(from)) return null
+  if (by <= from) return 1 // a deadline that was over before the to-do came up
+  return Math.min(1, Math.max(0, (clock.value - from) / (by - from)))
+}
+
+/** The countdown of an open to-do: { text, level: 'over' | 'urgent' (under 12 hours) | 'soon' (under a day) | '' } or null. */
+export function countdown(a) {
+  const by = handleBy(a)
+  if (by == null) return null
+  const left = by - clock.value
+  if (left <= 0) return { text: t('analyze.countdown.over', { time: span(-left) }), level: 'over' }
+  return { text: t('analyze.countdown.left', { time: span(left) }), level: left < 12 * HOUR ? 'urgent' : left < DAY ? 'soon' : '' }
+}
+
+/** What the AI 分析 says about one message or mail (source 'message' | 'mail'): { text (its one-line gist), actions (the to-dos
+ * that come from it), schedules (the 日程 found in it, not the ignored ones) }; null when it says nothing about it. */
+export function aiOf(offerId, source, id) {
+  const a = analyses[offerId]
+  if (!a) return null
+  const text = a.digests?.[`${source}:${id}`] ?? ''
+  const actions = a.actions.filter((x) => x.source === source && x.ref_id === id)
+  const schedules = a.schedules.filter((x) => x.source === source && x.ref_id === id && x.state !== 'ignored')
+  return text || actions.length || schedules.length ? { text, actions, schedules } : null
+}
+
+/** Loads the analysis of a company unless it is loaded already (the 消息 / 邮件 tabs show it on their cards). */
+export function ensureAnalysis(offerId) {
+  if (!(offerId in analyses)) loadAnalysis(offerId)
+}
+
 export async function loadAnalysis(offerId) {
   try {
     const saved = await api.getAnalysis(offerId)
@@ -35,6 +96,17 @@ export async function analyzeOffer(offerId, { full = false } = {}) {
 export async function confirmAction(offerId, actionId, undo = false) {
   try {
     analyses[offerId] = await (undo ? api.unconfirmAction : api.confirmAction)(offerId, actionId)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
+/** 已确认 of one 等对方 line (or, with undo, taking it back): true when it was saved. */
+export async function confirmWaiting(offerId, text, undo = false) {
+  try {
+    analyses[offerId] = await api.confirmWaiting(offerId, text, !undo)
     return true
   } catch (e) {
     toast(e.message, 'err')

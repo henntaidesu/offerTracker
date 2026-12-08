@@ -7,6 +7,7 @@ import { toast } from '../toast'
 import { buildTimeline } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
+import { ensureAnalysis } from '../analysis'
 import MailMessage from './MailMessage.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -52,6 +53,7 @@ onMounted(async () => {
   }
 })
 watch(() => props.offer.id, load)
+watch(() => props.offer.id, ensureAnalysis, { immediate: true }) // the folded mails show what it says about them
 
 const days = computed(() => (mails.value ? buildTimeline(mails.value, mine.value) : []))
 const cutCount = computed(() => days.value.reduce((n, d) => n + d.nodes.reduce((k, x) => k + x.children.length, 0), 0))

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
@@ -7,6 +7,8 @@ import { linkParts } from '../mailThread'
 import { parseSchedules } from '../parseSchedule'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
+import { aiOf, ensureAnalysis } from '../analysis'
+import AiDigest from './AiDigest.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -55,11 +57,21 @@ async function markRead(m) {
   }
 }
 
-// the AI 分析 points at the message a to-do comes from: scroll to it and light it up for a moment
+// a message is folded to what the AI 分析 says about it (or the start of its text, when it says nothing); 展开原文 shows it all
+const expanded = reactive({}) // message id -> true while its text is shown
+watch(() => props.offer.id, ensureAnalysis, { immediate: true })
+
+function toggle(m) {
+  expanded[m.id] = !expanded[m.id]
+  if (expanded[m.id]) markRead(m)
+}
+
+// the AI 分析 points at the message a to-do comes from: open it, scroll to it and light it up for a moment
 const flashing = ref(null)
 let flashTimer = null
 
 async function reveal(id) {
+  expanded[id] = true
   flashing.value = id
   await nextTick()
   document.getElementById(`msg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -155,7 +167,10 @@ async function readAll() {
                 @click.stop="parseSchedule(m)"
               >{{ parsing === m.id ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
             </header>
-            <div class="text"><template v-for="(p, i) in linkParts(m.body)" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></div>
+            <div v-if="expanded[m.id]" class="text"><template v-for="(p, i) in linkParts(m.body)" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></div>
+            <AiDigest v-else-if="aiOf(offer.id, 'message', m.id)" :ai="aiOf(offer.id, 'message', m.id)" :offer-id="offer.id" />
+            <div v-else class="text preview">{{ m.body }}</div>
+            <button type="button" class="fold" @click.stop="toggle(m)">{{ expanded[m.id] ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}</button>
           </article>
         </li>
       </template>
@@ -212,6 +227,10 @@ async function readAll() {
 .parse { flex: none; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 .text a { color: var(--accent); }
+/* folded with nothing from the AI: the first lines of the text */
+.preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.fold { display: block; margin: 6px 0 -4px auto; padding: 2px 0; border: 0; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
+.fold:hover { color: var(--accent); }
 .text a:hover { text-decoration: underline; }
 
 @media (max-width: 760px) {

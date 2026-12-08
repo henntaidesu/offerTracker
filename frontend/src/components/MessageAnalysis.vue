@@ -6,10 +6,10 @@ import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, confirmAction, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, confirmAction, confirmWaiting, countdown, handleBy, progress, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { outbox, refreshOutbox } from '../outbox'
-import { SCHEDULE_MAP, formatDate, formatDateTime, localNow, scheduleTime } from '../constants'
+import { SCHEDULE_MAP, formatDate, formatDateTime, scheduleTime } from '../constants'
 import { toast } from '../toast'
 
 // The AI 分析 of a company, shown in both the 消息 tab and the 邮件 tab (it is one analysis): AI reads the messages and the
@@ -62,7 +62,6 @@ const canReply = (a) => {
   return a.kind === 'reply' && !!m && !(a.source === 'mail' ? mine.value.includes(m.sender_addr) : m.direction === 'out')
 }
 // worked out when shown: a deadline that was ahead when the analysis was made may be behind by now
-const overdue = (a) => !a.confirmed_at && !!a.due && (a.due.length <= 10 ? a.due < localNow().slice(0, 10) : a.due < localNow())
 // a to-do that is done by writing to the company (主动联系, or one a video asked for) gets an AI mail of its own
 const canMail = (a) => !canReply(a) && (a.kind === 'contact' || (a.source === 'media' && a.kind === 'reply'))
 const mailing = ref(null) // the to-do the AI mail dialog is open for
@@ -80,6 +79,39 @@ function closeMail() {
   refreshOutbox(props.offer.id) // a draft saved in the dialog shows on its to-do
 }
 const isOpen = (a) => !a.confirmed_at || !!open[a.id]
+// the open to-dos, most pressing first; the confirmed ones wait folded at the bottom, shown on demand
+const openActions = computed(() =>
+  (result.value?.actions ?? []).filter((a) => !a.confirmed_at).sort((a, b) => (handleBy(a) ?? Infinity) - (handleBy(b) ?? Infinity)),
+)
+const doneActions = computed(() => (result.value?.actions ?? []).filter((a) => a.confirmed_at))
+const listed = computed(() => [...openActions.value, ...doneActions.value])
+// 等对方: the open lines first, the confirmed ones after them, quieter
+const waitingConfirmed = (w) => result.value?.waiting_confirmed?.[w]
+const waitingList = computed(() => {
+  const all = result.value?.waiting ?? []
+  return [...all.filter((w) => !waitingConfirmed(w)), ...all.filter((w) => waitingConfirmed(w))]
+})
+const openWaiting = computed(() => waitingList.value.filter((w) => !waitingConfirmed(w)).length)
+const confirmingWaiting = reactive({})
+async function setWaiting(w, undo) {
+  confirmingWaiting[w] = true
+  await confirmWaiting(props.offer.id, w, undo)
+  delete confirmingWaiting[w]
+}
+// "12/12 10:00", or "12/12" for a whole day
+const shortDue = (due) => `${due.slice(5, 10).replace('-', '/')}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}`
+// the two ends of a to-do's date bar: the day it came up, and when it has to be handled (with the time unless it is a whole day)
+const pad = (n) => String(n).padStart(2, '0')
+const fromLabel = (a) => a.created_at.slice(5, 10).replace('-', '/')
+function byLabel(a) {
+  if (a.due) return shortDue(a.due)
+  const d = new Date(handleBy(a))
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+// the edge and the deadline chip follow the countdown (an open one), or plain grey (a confirmed one)
+const level = (a) => (a.confirmed_at ? '' : countdown(a)?.level ?? '')
+// a 日程 the AI found counts down like a to-do: from when it was found to its start
+const target = (sc) => ({ created_at: sc.created_at ?? result.value?.created_at, due: sc.all_day ? sc.start_at.slice(0, 10) : sc.start_at.slice(0, 16) })
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
 function view(a) {
@@ -185,16 +217,22 @@ watch(
     <p v-if="result && newer" class="stale">{{ $t('analyze.stale', { n: newer }) }}</p>
 
     <template v-if="result">
-      <p v-if="result.summary" class="summary">{{ result.summary }}</p>
+      <div v-if="result.summary" class="summary"><span class="spark">✦</span><p>{{ result.summary }}</p></div>
 
-      <ol v-if="result.actions.length" class="actions">
-        <li v-for="a in result.actions" :key="a.id" :class="[a.priority, { overdue: overdue(a), done: a.confirmed_at }]">
+      <h4 v-if="result.actions.length" class="sec">{{ $t('analyze.todos') }}<span class="n">{{ openActions.length }}</span></h4>
+      <ol v-if="listed.length" class="actions">
+        <template v-for="a in listed" :key="a.id">
+        <li v-if="a.id === doneActions[0]?.id" class="done-head">✓ {{ $t('analyze.doneGroup', { n: doneActions.length }) }}</li>
+        <li :class="[a.priority, level(a), { done: a.confirmed_at }]">
           <div class="top">
             <span class="prio">{{ $t(`analyze.priority.${a.priority}`) }}</span>
             <span class="tag kind">{{ $t(`analyze.kind.${a.kind}`) }}</span>
             <strong class="title">{{ a.title }}</strong>
-            <span v-if="a.due" class="due num" :class="{ over: overdue(a) }">
-              {{ formatDateTime(a.due) }}<template v-if="overdue(a)"> · {{ $t('analyze.overdue') }}</template>
+            <span v-if="a.due || (!a.confirmed_at && countdown(a))" class="dl num" :class="level(a)" :title="$t('analyze.countdown.tip')">
+              <template v-if="!a.confirmed_at && countdown(a)">⏱ </template>
+              <template v-if="a.due">{{ shortDue(a.due) }}</template>
+              <template v-if="a.due && !a.confirmed_at && countdown(a)"> · </template>
+              <template v-if="!a.confirmed_at && countdown(a)">{{ countdown(a).text }}</template>
             </span>
             <template v-if="a.on_calendar === 'added'">
               <span class="done-tag">✓ {{ $t('analyze.scheduleAdded') }}</span>
@@ -205,6 +243,11 @@ watch(
               <span class="done-tag" :title="formatDateTime(a.confirmed_at)">✓ {{ $t('analyze.confirmed') }}</span>
               <button type="button" class="link" @click="open[a.id] = !open[a.id]">{{ open[a.id] ? $t('analyze.fold') : $t('analyze.unfold') }}</button>
             </template>
+          </div>
+          <div v-if="!a.confirmed_at && progress(a) != null" class="timeline" :class="level(a)" :title="$t('analyze.countdown.tip')">
+            <span class="num">{{ fromLabel(a) }}</span>
+            <span class="track"><i :style="{ width: `${progress(a) * 100}%` }" /></span>
+            <span class="num">{{ byLabel(a) }}</span>
           </div>
           <template v-if="isOpen(a)">
             <p v-if="a.detail" class="detail">{{ a.detail }}</p>
@@ -229,11 +272,12 @@ watch(
             </div>
           </template>
         </li>
+        </template>
       </ol>
-      <p v-else-if="!pending" class="none">{{ $t('analyze.none') }}</p>
+      <p v-if="!openActions.length && !pending" class="none">{{ $t('analyze.none') }}</p>
 
       <div v-if="schedules.length" class="schedules">
-        <h4>{{ $t('analyze.schedules') }}</h4>
+        <h4 class="sec">{{ $t('analyze.schedules') }}<span class="n">{{ schedules.length }}</span></h4>
         <ol class="actions sched-list">
           <li v-for="sc in schedules" :key="sc.id" :class="{ folded: sc.state }" :style="{ '--c': SCHEDULE_MAP[sc.type]?.color ?? 'var(--muted)' }">
             <div class="top">
@@ -250,6 +294,12 @@ watch(
                 <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'restore')">{{ $t('analyze.restoreSchedule') }}</button>
               </template>
               <span v-else-if="sc.duplicate" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
+              <span v-if="sc.state !== 'ignored' && countdown(target(sc))" class="dl num" :class="countdown(target(sc)).level">⏱ {{ countdown(target(sc)).text }}</span>
+            </div>
+            <div v-if="sc.state !== 'ignored' && progress(target(sc)) != null" class="timeline" :class="countdown(target(sc))?.level">
+              <span class="num">{{ fromLabel(target(sc)) }}</span>
+              <span class="track"><i :style="{ width: `${progress(target(sc)) * 100}%` }" /></span>
+              <span class="num">{{ shortDue(target(sc).due) }}</span>
             </div>
             <template v-if="!sc.state">
               <p v-if="sc.quote" class="quote" :title="sc.quote">{{ $t('analyze.quote', { quote: sc.quote }) }}</p>
@@ -268,9 +318,16 @@ watch(
       </div>
 
       <div v-if="result.waiting.length" class="waiting">
-        <h4>{{ $t('analyze.waiting') }}</h4>
+        <h4 class="sec">{{ $t('analyze.waiting') }}<span class="n">{{ openWaiting }}</span></h4>
         <ul>
-          <li v-for="(w, i) in result.waiting" :key="i">{{ w }}</li>
+          <li v-for="w in waitingList" :key="w" :class="{ done: waitingConfirmed(w) }">
+            <span class="wtext">{{ w }}</span>
+            <template v-if="waitingConfirmed(w)">
+              <span class="done-tag" :title="formatDateTime(waitingConfirmed(w))">✓ {{ $t('analyze.confirmed') }}</span>
+              <button type="button" class="link" :disabled="confirmingWaiting[w]" @click="setWaiting(w, true)">{{ $t('analyze.unconfirm') }}</button>
+            </template>
+            <button v-else type="button" class="btn sm" :disabled="confirmingWaiting[w]" @click="setWaiting(w, false)">{{ $t('analyze.confirm') }}</button>
+          </li>
         </ul>
       </div>
 
@@ -291,18 +348,28 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .spacer { flex: 1; }
 
 .stale { margin: 10px 0 0; font-size: 12px; color: var(--warn); }
-.summary { margin: 10px 0 0; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
-
-/* one to-do per row; the edge shows how urgent it is */
-.actions { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.actions > li {
-  padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: var(--radius-sm); background: var(--surface-2);
+/* the summary: a callout above the lists */
+.summary {
+  display: flex; gap: 10px; margin: 10px 0 0; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 7%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.actions > li.high, .actions > li.overdue { border-left-color: var(--danger); }
-.actions > li.medium { border-left-color: var(--warn); }
-.actions > li.low { border-left-color: var(--accent); }
+.summary p { margin: 0; font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
+.spark { flex: none; color: var(--accent); line-height: 1.75; }
+/* a section title with its count */
+h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-size: 12px; letter-spacing: .02em; }
+.sec .n { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font: 600 11px/17px var(--font); text-align: center; }
+
+/* one to-do per row, most pressing first; the edge follows the countdown */
+.actions { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.actions > li {
+  padding: 9px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface-2);
+  transition: border-color .15s;
+}
+.actions > li:hover { border-color: var(--border-strong); }
+.actions > li.soon { border-left-color: var(--warn); }
+.actions > li.urgent, .actions > li.over { border-left-color: var(--danger); }
 /* a confirmed one is read: folded to its title line, quieter, no urgency colour */
-.actions > li.done { border-left-color: var(--muted); }
+.actions > li.done { border-left-color: var(--muted); background: none; }
 .actions > li.done .top > :not(.link):not(.done-tag) { opacity: .6; }
 .top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .prio { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--surface-3); color: var(--text-2); }
@@ -312,19 +379,34 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .done .prio { background: var(--surface-3); color: var(--text-2); }
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
 .title { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
-.due { margin-left: auto; flex: none; font-size: 12px; color: var(--text-2); }
-.due.over { color: var(--danger); }
+/* the deadline and the time left to handle the to-do (analysis.js countdown), in one chip at the right */
+.dl { margin-left: auto; flex: none; padding: 0 9px; border-radius: 999px; font-size: 11.5px; line-height: 20px; white-space: nowrap; background: var(--surface-3); color: var(--text-2); }
+.dl.soon { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.dl.urgent, .dl.over { background: var(--danger-soft); color: var(--danger); }
+.dl.over { font-weight: 600; }
+/* the confirmed ones come last, under a heading of their own */
+.actions > li.done-head { padding: 8px 2px 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--muted); }
+/* the date bar: from the day the to-do came up to when it has to be handled; the dot is now */
+.timeline { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-size: 11px; color: var(--muted); }
+.track { position: relative; flex: 1; height: 4px; border-radius: 999px; background: var(--surface-3); }
+.track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: var(--accent); transition: width .3s; }
+.track i::after {
+  content: ''; position: absolute; right: -4px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%;
+  background: inherit; box-shadow: 0 0 0 2px var(--surface-2);
+}
+.timeline.soon .track i { background: var(--warn); }
+.timeline.urgent .track i, .timeline.over .track i { background: var(--danger); }
 .done-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .detail { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
-.ops { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+.ops { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
 .ops .btn { flex: none; }
 .link { padding: 0; border: 0; background: none; color: var(--accent); font: 12px var(--font); cursor: pointer; }
 .link:hover { text-decoration: underline; }
 .link:disabled { opacity: .5; cursor: default; }
 
 /* the 日程 the AI found: cards like the to-dos, the edge in the colour of the kind of 日程 */
-.schedules { margin-top: 14px; }
-.sched-list { margin-top: 4px; }
+.schedules { margin-top: 0; }
+.sched-list { margin-top: 8px; }
 .sched-list > li { border-left-color: var(--c); }
 .stype { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); }
 .when { flex: none; font-size: 12px; color: var(--text-2); }
@@ -332,14 +414,22 @@ h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--text-2); }
 .dup-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .ignored { flex: none; font-size: 12px; }
 .sched-list > li.folded .stype, .sched-list > li.folded .title, .sched-list > li.folded .when, .sched-list > li.folded .where { opacity: .6; }
+/* a 日程's date bar is in its own colour until it gets close */
+.sched-list .timeline:not(.soon):not(.urgent):not(.over) .track i { background: var(--c); }
 .quote {
   margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
 
 .none { margin: 12px 0 0; font-size: 13px; color: var(--ok); }
-.waiting { margin-top: 12px; }
-.waiting ul { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
-footer { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+/* what waits for the company: quieter than the to-dos, a hollow dot each */
+.waiting ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+.waiting li { position: relative; display: flex; align-items: center; gap: 10px; padding-left: 16px; min-height: 28px; }
+.waiting li::before { content: ''; position: absolute; left: 3px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.wtext { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.waiting li .btn { flex: none; }
+.waiting li.done .wtext { opacity: .55; }
+.waiting li.done::before { background: var(--ok); box-shadow: none; }
+footer { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
 .note { flex: 1; min-width: 0; font-size: 11px; line-height: 1.6; }
 </style>

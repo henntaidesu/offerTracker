@@ -1,7 +1,9 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { formatDateTime } from '../constants'
 import { linkParts, ownSubject } from '../mailThread'
+import { aiOf } from '../analysis'
+import AiDigest from './AiDigest.vue'
 import ReplyButton from './ReplyButton.vue'
 
 // A stored mail on the timeline, with the messages cut out of its quoted conversation hanging under it: every level is
@@ -30,6 +32,18 @@ const clock = computed(() => {
   return hm && hm !== '00:00' ? hm : ''
 })
 const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slice(0, 16))
+
+// a stored mail is folded to what the AI 分析 says about it (or the start of its text, when it says nothing), its quoted
+// conversation with it; 展开原文 shows it all. A jump to it (or to a message quoted in it) opens it
+const expanded = ref(false)
+const folded = computed(() => !props.node.derived && !expanded.value)
+const ai = computed(() => (props.node.derived ? null : aiOf(props.node.mail.offer_id, 'mail', props.node.mailId)))
+const holds = (n, key) => n.key === key || (n.children ?? []).some((c) => holds(c, key))
+watch(() => props.flash, (key) => { if (key && !props.node.derived && holds(props.node, key)) expanded.value = true }, { immediate: true })
+function toggle() {
+  expanded.value = !expanded.value
+  if (expanded.value && props.node.unread) emit('read')
+}
 </script>
 
 <template>
@@ -72,7 +86,12 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
         >{{ parsing === node.key ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
       </header>
 
-      <button v-if="node.ref" type="button" class="link same" @click="emit('goto', node.ref.key)">
+      <template v-if="folded">
+        <div v-if="subject" class="subject">{{ subject }}</div>
+        <AiDigest v-if="ai" :ai="ai" :offer-id="node.mail.offer_id" />
+        <div v-else class="text preview">{{ node.text || node.raw }}</div>
+      </template>
+      <button v-else-if="node.ref" type="button" class="link same" @click="emit('goto', node.ref.key)">
         {{ $t('mail.card.same', { time: refTime }) }}
       </button>
       <template v-else>
@@ -83,19 +102,22 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
         <div v-else-if="!node.derived" class="text muted">{{ $t('mail.row.noBody') }}</div>
       </template>
 
-      <footer v-if="!node.derived && node.threadCount" class="foot">
+      <footer v-if="!folded && !node.derived && node.threadCount" class="foot">
         <span class="muted">{{ $t('mail.card.threads', { n: node.threadCount }) }}</span>
         <button type="button" class="btn ghost sm" @click="showRaw = !showRaw">
           {{ showRaw ? $t('mail.card.hideRaw') : $t('mail.card.showRaw') }}
         </button>
       </footer>
 
-      <div v-if="showRaw" class="raw">
+      <div v-if="showRaw && !folded" class="raw">
         <template v-for="(p, i) in raw" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template>
       </div>
+      <button v-if="!node.derived" type="button" class="fold" @click.stop="toggle">
+        {{ expanded ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}<template v-if="!expanded && node.children?.length"> · {{ $t('mail.card.threads', { n: node.children.length }) }}</template>
+      </button>
     </article>
 
-    <ul v-if="node.children?.length" class="thread">
+    <ul v-if="!folded && node.children?.length" class="thread">
       <MailMessage v-for="c in node.children" :key="c.key" :node="c" :flash="flash" @goto="emit('goto', $event)" />
     </ul>
   </li>
@@ -150,6 +172,11 @@ const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slic
 .kind.me { background: var(--accent-soft); color: var(--accent); }
 .when { flex: none; font-size: 12px; min-width: 40px; text-align: right; }
 .parse { flex: none; }
+
+/* folded with nothing from the AI: the first lines of the text */
+.preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.fold { display: block; margin: 6px 0 -4px auto; padding: 2px 0; border: 0; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
+.fold:hover { color: var(--accent); }
 
 .subject { margin-top: 8px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }

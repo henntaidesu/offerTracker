@@ -96,6 +96,7 @@ export const api = {
   analyzeAllStart: () => request('POST', '/analyze/all'), // analyzes what is new of every company, in the background
   analyzeAllCancel: () => request('DELETE', '/analyze/all'),
   confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
+  confirmWaiting: (offerId, text, confirmed = true) => request('POST', `/offers/${offerId}/analysis/waiting/confirm`, { text, confirmed }), // 已确认 of one 等对方 line (false takes it back): returns the analysis
   unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back
   scheduleAction: (offerId, actionId, body) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/schedule`, body), // a to-do with a date goes into the company's 日程 (body = the 日程 as checked): returns the analysis
   addAnalysisSchedule: (offerId, sid, body) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`, body), // a 日程 the AI found goes into the company's 日程 (body = as checked): returns the analysis

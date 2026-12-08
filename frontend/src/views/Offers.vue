@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
@@ -11,8 +11,7 @@ import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import CompanyLogo from '../components/CompanyLogo.vue'
 import UnreadTags from '../components/UnreadTags.vue'
-import { analyses, loadAnalysis } from '../analysis'
-import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SCHEDULE_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatDateTime, formatSalary, localNow, nextStatus, scheduleTime, scoreColor, swapStatus, workStyleLabel } from '../constants'
+import { ACTIVE_STATUSES, FINAL_STATUSES, INTERESTS, INTEREST_MAP, SCHEDULE_MAP, SOURCES, STATUSES, STATUS_MAP, daysUntil, formatDate, formatSalary, nextStatus, scheduleTime, scoreColor, swapStatus, workStyleLabel } from '../constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -255,28 +254,6 @@ function scheduleHint(sc) {
   const lines = [`${SCHEDULE_MAP[sc.type]?.label ?? sc.type} · ${formatDate(sc.start_at)} ${scheduleTime(sc)}`, sc.title, sc.location]
   return lines.filter(Boolean).join('\n')
 }
-
-// ---- second level of a row: the company's AI 分析 (summary, open to-dos, 日程 it found, what waits for the company) ----
-// read-only here; confirming a to-do or adding a 日程 is done on the company's AI 分析 tab
-const expanded = reactive({}) // offer id -> true while its second level is open
-const analyzable = computed(() => offers.value.filter((o) => o.ai_todos != null))
-const allExpanded = computed(() => analyzable.value.length > 0 && analyzable.value.every((o) => expanded[o.id]))
-
-function toggleAnalysis(o) {
-  if (expanded[o.id]) return delete expanded[o.id]
-  expanded[o.id] = true
-  loadAnalysis(o.id) // the shared store: the detail page and the global run keep it up to date
-}
-function toggleAll() {
-  const open = !allExpanded.value
-  for (const o of analyzable.value) if (!!expanded[o.id] !== open) toggleAnalysis(o)
-}
-
-const openActions = (id) => analyses[id]?.actions.filter((a) => !a.confirmed_at) ?? []
-const confirmedCount = (id) => (analyses[id]?.actions.length ?? 0) - openActions(id).length
-// the 日程 the AI found that are still to decide on (one the calendar has already needs nothing)
-const openSchedules = (id) => analyses[id]?.schedules.filter((s) => !s.state && !s.duplicate) ?? []
-const overdue = (a) => !!a.due && (a.due.length <= 10 ? a.due < localNow().slice(0, 10) : a.due < localNow())
 </script>
 
 <template>
@@ -332,10 +309,6 @@ const overdue = (a) => !!a.due && (a.due.length <= 10 ? a.due < localNow().slice
       <table class="tbl">
         <thead>
           <tr>
-            <th class="ai-col">
-              <button v-if="analyzable.length" type="button" class="ai-toggle" :class="{ open: allExpanded }"
-                :title="$t(allExpanded ? 'offers.ai.collapseAll' : 'offers.ai.expandAll')" @click="toggleAll"><span class="chev">▸</span></button>
-            </th>
             <th>{{ $t('offers.col.company') }}</th>
             <th>{{ $t('offers.col.status') }}</th>
             <th class="r">{{ $t('offers.col.salary') }}</th>
@@ -348,14 +321,7 @@ const overdue = (a) => !!a.due && (a.due.length <= 10 ? a.due < localNow().slice
           </tr>
         </thead>
         <tbody>
-          <template v-for="o in offers" :key="o.id">
-          <tr :class="{ expanded: expanded[o.id] }" @click="router.push(`/offers/${o.id}`)">
-            <td class="ai-col" @click.stop>
-              <button v-if="o.ai_todos != null" type="button" class="ai-toggle" :class="{ open: expanded[o.id] }"
-                :aria-expanded="!!expanded[o.id]" :title="$t('offers.ai.toggle')" @click="toggleAnalysis(o)">
-                <span class="chev">▸</span><span v-if="o.ai_todos" class="ai-count">{{ o.ai_todos }}</span>
-              </button>
-            </td>
+          <tr v-for="o in offers" :key="o.id" @click="router.push(`/offers/${o.id}`)">
             <td class="co">
               <div class="co-line">
                 <CompanyLogo :offer="o" :size="36" />
@@ -405,51 +371,6 @@ const overdue = (a) => !!a.due && (a.due.length <= 10 ? a.due < localNow().slice
             </td>
             <td class="progress text-2" :title="nextActionTitle(o)">{{ o.next_action || '—' }}</td>
           </tr>
-          <tr v-if="expanded[o.id]" class="sub">
-            <td colspan="10">
-              <div v-if="analyses[o.id] === undefined" class="sub-none">{{ $t('common.loading') }}</div>
-              <div v-else-if="!analyses[o.id]" class="sub-none">{{ $t('offers.ai.none') }}</div>
-              <template v-else>
-                <p v-if="analyses[o.id].summary" class="sub-summary">{{ analyses[o.id].summary }}</p>
-                <div class="sub-grid">
-                  <section>
-                    <h4>{{ $t('offers.ai.todos') }}</h4>
-                    <ul v-if="openActions(o.id).length" class="sub-list">
-                      <li v-for="a in openActions(o.id)" :key="a.id" :class="[a.priority, { over: overdue(a) }]" :title="a.detail">
-                        <span class="prio">{{ $t(`analyze.priority.${a.priority}`) }}</span>
-                        <span class="kind">{{ $t(`analyze.kind.${a.kind}`) }}</span>
-                        <span class="sub-title">{{ a.title }}</span>
-                        <span v-if="a.due" class="num sub-due">{{ formatDateTime(a.due) }}<template v-if="overdue(a)"> · {{ $t('analyze.overdue') }}</template></span>
-                      </li>
-                    </ul>
-                    <p v-else class="sub-none">{{ $t('analyze.none') }}</p>
-                    <p v-if="confirmedCount(o.id)" class="sub-none">{{ $t('offers.ai.confirmed', { n: confirmedCount(o.id) }) }}</p>
-                  </section>
-                  <section v-if="openSchedules(o.id).length">
-                    <h4>{{ $t('analyze.schedules') }}</h4>
-                    <ul class="sub-list">
-                      <li v-for="sc in openSchedules(o.id)" :key="sc.id" :title="[sc.location, sc.note].filter(Boolean).join('\n')">
-                        <span class="sched-dot" :style="{ background: SCHEDULE_MAP[sc.type]?.color }" />
-                        <span class="num sub-due">{{ formatDate(sc.start_at) }} {{ scheduleTime(sc) }}</span>
-                        <span class="sub-title">{{ sc.title }}</span>
-                      </li>
-                    </ul>
-                  </section>
-                  <section v-if="analyses[o.id].waiting?.length">
-                    <h4>{{ $t('analyze.waiting') }}</h4>
-                    <ul class="sub-list plain">
-                      <li v-for="(w, i) in analyses[o.id].waiting" :key="i"><span class="sub-title">{{ w }}</span></li>
-                    </ul>
-                  </section>
-                </div>
-                <div class="sub-foot">
-                  <span>{{ $t('offers.ai.analyzedAt', { time: formatDateTime(analyses[o.id].created_at) }) }}</span>
-                  <RouterLink :to="`/offers/${o.id}/analysis`" class="sub-link">{{ $t('offers.ai.open') }}</RouterLink>
-                </div>
-              </template>
-            </td>
-          </tr>
-          </template>
         </tbody>
       </table>
       <div v-if="!loading && !offers.length" class="empty">{{ $t('offers.empty') }}</div>
@@ -534,39 +455,6 @@ const overdue = (a) => !!a.due && (a.due.length <= 10 ? a.due < localNow().slice
 .sched-list { display: flex; flex-direction: column; gap: 3px; }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
-
-/* second level: the AI 分析 of the company, under its row */
-.ai-col { width: 44px; padding-right: 0 !important; }
-.ai-toggle {
-  display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 4px; border: 0; border-radius: 4px;
-  background: none; color: var(--muted); font-size: 11px; cursor: pointer;
-}
-.ai-toggle:hover { background: var(--surface-3); color: var(--text); }
-.chev { display: inline-block; transition: transform .15s; }
-.ai-toggle.open { color: var(--text); }
-.ai-toggle.open .chev { transform: rotate(90deg); }
-.ai-count { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 11px/16px var(--font); text-align: center; }
-.tbl tbody tr.expanded td { border-bottom-color: transparent; }
-.tbl tbody tr.sub { cursor: default; background: var(--surface-2); }
-.tbl tbody tr.sub td { height: auto; padding: 10px 16px 14px 56px; white-space: normal; vertical-align: top; }
-.sub-none { color: var(--muted); font-size: 12px; margin: 0; }
-.sub-summary { margin: 0 0 10px; line-height: 1.6; color: var(--text-2); max-width: 900px; }
-.sub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 28px; }
-.sub-grid h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.sub-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
-.sub-list li { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.sub-list.plain li::before { content: '·'; color: var(--muted); }
-.sub-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub-due { flex: none; font-size: 12px; color: var(--text-2); }
-.sub-list li.over .sub-due { color: var(--danger); }
-.prio { flex: none; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--surface-3); color: var(--text-2); }
-.high .prio { background: var(--danger-soft); color: var(--danger); }
-.medium .prio { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
-.low .prio { background: var(--accent-soft); color: var(--accent); }
-.kind { flex: none; font-size: 11px; color: var(--muted); }
-.sub-foot { display: flex; align-items: center; gap: 16px; margin-top: 10px; font-size: 12px; color: var(--muted); }
-.sub-link { color: var(--accent); }
-.sub-link:hover { text-decoration: underline; }
 
 .status-cell { display: inline-flex; align-items: center; gap: 4px; }
 .cell-select { width: auto; height: 26px; padding: 0 6px; font-size: 12px; }
