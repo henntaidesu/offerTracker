@@ -257,3 +257,79 @@ const URL_RE = /(https?:\/\/[^\s<>"'()[\]（）「」『』、。，]+)/
 export function linkParts(text) {
   return (text ?? '').split(URL_RE)
 }
+
+const ELLIPSIS = /…+|\.{3,}/
+
+// s without white space, NFKC-folded (full-width １６：００ = 16:00), with where each folded character starts and ends in s
+function fold(s) {
+  let out = ''
+  const starts = []
+  const ends = []
+  let i = 0
+  for (const c of s) {
+    for (const f of c.normalize('NFKC')) {
+      if (/\s/.test(f)) continue
+      out += f
+      for (let k = 0; k < f.length; k++) {
+        starts.push(i)
+        ends.push(i + c.length)
+      }
+    }
+    i += c.length
+  }
+  return { out, starts, ends }
+}
+
+/** Where a passage the AI quoted stands in text: [start, end), or null. White space and character width do not count (a
+ * mail is hard-wrapped); a quote shortened with … spans from its first part to its last (as schedules.py locate). */
+export function locateQuote(text, quote) {
+  const hay = fold(text)
+  let first = null
+  let last = null
+  for (const part of quote.split(ELLIPSIS)) {
+    const needle = fold(part).out
+    if (!needle) continue
+    const at = hay.out.indexOf(needle, last ?? 0)
+    if (at < 0) return null
+    first ??= at
+    last = at + needle.length
+  }
+  return first == null ? null : [hay.starts[first], hay.ends[last - 1]]
+}
+
+/** Text with the passages of marks ([{id, quote}]) marked: { parts: [{text, href (the web address it is part of), ids (the
+ * marks it is in)}], found (the ids that were found) }. Passages that overlap are marked as one, with all their ids. */
+export function markText(text, marks) {
+  text ??= ''
+  const ranges = marks.map((m) => ({ id: m.id, pos: m.quote ? locateQuote(text, m.quote) : null })).filter((r) => r.pos)
+  ranges.sort((a, b) => a.pos[0] - b.pos[0])
+  const merged = []
+  for (const r of ranges) {
+    const last = merged.at(-1)
+    if (last && r.pos[0] < last.end) {
+      last.end = Math.max(last.end, r.pos[1])
+      last.ids.push(r.id)
+    } else {
+      merged.push({ start: r.pos[0], end: r.pos[1], ids: [r.id] })
+    }
+  }
+  const links = []
+  const cuts = new Set([0, text.length])
+  let at = 0
+  linkParts(text).forEach((p, i) => {
+    if (i % 2) links.push([at, at + p.length])
+    at += p.length
+    cuts.add(at)
+  })
+  for (const m of merged) cuts.add(m.start).add(m.end)
+  const points = [...cuts].sort((a, b) => a - b)
+  const parts = []
+  for (let k = 1; k < points.length; k++) {
+    const [from, to] = [points[k - 1], points[k]]
+    if (from >= to) continue
+    const link = links.find(([s, e]) => s <= from && from < e)
+    const mark = merged.find((m) => m.start <= from && from < m.end)
+    parts.push({ text: text.slice(from, to), href: link ? text.slice(...link) : null, ids: mark?.ids ?? null })
+  }
+  return { parts, found: new Set(ranges.map((r) => r.id)) }
+}

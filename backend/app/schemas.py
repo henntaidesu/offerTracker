@@ -248,7 +248,7 @@ class EventIn(BaseModel):
     note: str = ""
 
 
-ScheduleType = Literal["briefing", "casual", "interview", "test", "internship", "deadline", "other"]
+ScheduleType = Literal["briefing", "casual", "interview", "test", "aptitude", "internship", "deadline", "other"]
 
 
 class ScheduleIn(BaseModel):

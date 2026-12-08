@@ -3,12 +3,12 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { api } from '../api'
-import { linkParts } from '../mailThread'
-import { parseSchedules } from '../parseSchedule'
+import { markText } from '../mailThread'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
-import { aiOf, ensureAnalysis } from '../analysis'
+import { aiOf, ensureAnalysis, marksOf } from '../analysis'
 import AiDigest from './AiDigest.vue'
+import MarkedText from './MarkedText.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -64,6 +64,19 @@ watch(() => props.offer.id, ensureAnalysis, { immediate: true })
 function toggle(m) {
   expanded[m.id] = !expanded[m.id]
   if (expanded[m.id]) markRead(m)
+  else if (active.value.msg === m.id) active.value = {}
+}
+
+// what the AI says about each message, and its text with the passages its to-dos and 日程 rest on marked; a click on one of
+// them in the AI box opens the message and scrolls to its passage
+const ais = computed(() => Object.fromEntries(props.offer.messages.map((m) => [m.id, aiOf(props.offer.id, 'message', m.id)])))
+const bodies = computed(() => Object.fromEntries(props.offer.messages.map((m) => [m.id, markText(m.body, marksOf(ais.value[m.id]))])))
+const active = ref({}) // { msg, id }: the passage looked for last
+async function pick(m, id) {
+  if (!expanded[m.id]) toggle(m)
+  active.value = { msg: m.id, id }
+  await nextTick()
+  document.querySelector(`#msg-${m.id} mark[data-ids~="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 
 // the AI 分析 points at the message a to-do comes from: open it, scroll to it and light it up for a moment
@@ -84,17 +97,6 @@ onMounted(() => {
   const id = Number(route.query.focus)
   if (id) reveal(id)
 })
-
-// 解析日程: the interview / 说明会 times in a message are added to the 日程 tab
-const parsing = ref(null) // id of the message being read
-
-async function parseSchedule(m) {
-  const offerId = props.offer.id
-  parsing.value = m.id
-  const patch = await parseSchedules(props.offer, { text: m.body, sentAt: m.sent_at })
-  parsing.value = null
-  if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
-}
 
 // a reply that was sent is on the 进展 timeline now (the message itself comes back with the next sync)
 async function refreshEvents() {
@@ -162,14 +164,13 @@ async function readAll() {
               </button>
               <span class="spacer" />
               <ReplyButton v-if="!mine(m)" :offer-id="offer.id" :company="offer.company" kind="message" :ref-id="m.id" />
-              <button
-                type="button" class="btn primary sm parse" :disabled="parsing === m.id" :title="$t('schedule.parse.tip')"
-                @click.stop="parseSchedule(m)"
-              >{{ parsing === m.id ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
             </header>
-            <div v-if="expanded[m.id]" class="text"><template v-for="(p, i) in linkParts(m.body)" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></div>
-            <AiDigest v-else-if="aiOf(offer.id, 'message', m.id)" :ai="aiOf(offer.id, 'message', m.id)" :offer-id="offer.id" />
-            <div v-else class="text preview">{{ m.body }}</div>
+            <AiDigest
+              v-if="ais[m.id]" :ai="ais[m.id]" :offer-id="offer.id" :marked="bodies[m.id].found"
+              :active="expanded[m.id] && active.msg === m.id ? active.id : ''" @pick="pick(m, $event)"
+            />
+            <MarkedText v-if="expanded[m.id]" class="text" :parts="bodies[m.id].parts" :active="active.msg === m.id ? active.id : ''" />
+            <div v-else-if="!ais[m.id]" class="text preview">{{ m.body }}</div>
             <button type="button" class="fold" @click.stop="toggle(m)">{{ expanded[m.id] ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}</button>
           </article>
         </li>
@@ -224,14 +225,11 @@ async function readAll() {
 .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
 .spacer { flex: 1; }
-.parse { flex: none; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
-.text a { color: var(--accent); }
 /* folded with nothing from the AI: the first lines of the text */
 .preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .fold { display: block; margin: 6px 0 -4px auto; padding: 2px 0; border: 0; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
 .fold:hover { color: var(--accent); }
-.text a:hover { text-decoration: underline; }
 
 @media (max-width: 760px) {
   .tl { padding-left: 22px; }

@@ -82,6 +82,7 @@ export const SCHEDULE_TYPES = [
   option('scheduleType', 'casual', { color: '#38bdf8' }),
   option('scheduleType', 'briefing', { color: '#a78bfa' }),
   option('scheduleType', 'test', { color: '#2dd4bf' }),
+  option('scheduleType', 'aptitude', { color: '#f472b6' }),
   option('scheduleType', 'internship', { color: '#34d399' }),
   option('scheduleType', 'deadline', { color: '#f05d6c' }),
   option('scheduleType', 'other', { color: '#8b95a7' }),

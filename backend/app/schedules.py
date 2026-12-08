@@ -23,7 +23,7 @@ SCHEDULE_SELECT = (
 TEXT_FIELDS = {"location", "url", "note"}
 NULLABLE_FIELDS = {"end_at", "remind_minutes"}  # sent as null = clear
 # timeline event type a 日程 is recorded as
-EVENT_TYPE = {"interview": "interview", "casual": "casual", "briefing": "casual", "test": "test"}
+EVENT_TYPE = {"interview": "interview", "casual": "casual", "briefing": "casual", "test": "test", "aptitude": "test"}
 # the timeline entry of a 日程 (its title_params carry the schedule id)
 # offers that are over without a job (被拒绝 / 已拒绝 / 已结束): their 日程 leave the calendar and the reminders,
 # they stay on the offer's own 日程 tab
@@ -157,7 +157,7 @@ SKIPPED_LIMIT = 6  # how many left-out passages the model may explain
 PAST_REASON = {"zh": "已经过去（{when}）", "en": "already past ({when})", "ja": "すでに過去です（{when}）"}
 SCHEDULE_FIELDS = """- start_at 写成 YYYY-MM-DDTHH:MM；只有日期、没有时刻时写成 YYYY-MM-DD，并把 all_day 设为 true（截止日没写时刻就是这种）。文中只给了开始时刻时 end_at 为 null；给了结束时刻或时长（如「60分」）时算出 end_at。
 - 一条消息里有几项就分别列出，即使截止日相同也要各列一项：例如「动画视聴」和「适性检查受検」都是 7 日以内，就是两项，各有各的 title 和 url；「一次面談」和「面谈前一天截止的材料提交」也是两项。
-- type 从这些里选一个：interview（面试 / 面接 / 选考面谈）、casual（カジュアル面談 / 座谈 / 说明性质的面谈）、briefing（说明会 / セミナー）、test（笔试 / 适性检查 / Web テスト，含它的受検期限）、internship（实习 / インターン）、deadline（动画视聴、材料提交、回复、报名等其余截止）、other。
+- type 从这些里选一个：interview（面试 / 面接 / 选考面谈）、casual（カジュアル面談 / 座谈 / 说明性质的面谈）、briefing（说明会 / セミナー）、test（笔试 / Web テスト / 编程测试，含它的受検期限）、aptitude（适性检查 / 適性検査 / SPI / 玉手箱 / 性格检查，含它的受検期限）、internship（实习 / インターン）、deadline（动画视聴、材料提交、回复、报名等其余截止）、other。
 - title 简短，沿用原文的叫法（如「一次面談」「会社説明会」），不要带公司名。截止类要写明是什么的截止，如「適性検査 受検期限」「動画視聴 期限」「ES 提出期限」。
 - 正文里的链接已换成 〈URL1 域名〉 这样的标记。url：这一项要打开的链接，只写标记的编号（如 "URL2"），不要自己拼链接；按原文上下文（如「【動画視聴URL】」「【適性検査受検URL】」）对应到各自的那一项，没有对应链接就空字符串。マイページ的登录链接不属于某一项，除非那一项本身就是登录 / 注册。note 里不要写链接。
 - location：线下写地址 / 会场，线上写会议平台名（如 Microsoft Teams）。
@@ -173,7 +173,7 @@ PARSE_PROMPT = """你是求职日程助手。下面是一条来自公司「{comp
 - reason（{note_lang}）：一句话说明这条消息里找到了什么、没找到什么，如「只列了候选日期，看不出求职者选了哪一天」。
 - skipped：文中出现了日期 / 时间 / 期限相关内容、却没有提取的，每项 {{"quote": 原文原句（逐字摘抄）, "reason": 没提取的原因（{note_lang}）}}，如：几个候选日期里看不出求职者选了哪一个、「毎週水曜日」这类只有定期安排没有具体日期、已取消、「近日中」没有确定日子。最多 {skipped_limit} 项；没有这类内容时为空数组。
 - 没有可提取的日程时 schedules 为空数组，reason 和 skipped 照常填写。
-只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "URL1", "note": "…", "quote": "【日時】12月7日（月）13:00〜14:00 Microsoft Teams"}}, {{"type": "test", "title": "適性検査 受検期限", "start_at": "2026-12-08", "end_at": null, "all_day": true, "location": "", "url": "URL2", "note": "…", "quote": "受検期限：12月8日（火）まで"}}], "reason": "找到 1 项面谈和 1 项适性检查期限", "skipped": [{{"quote": "12月10日（木）か12月11日（金）のいずれかをお選びください", "reason": "候选日期，求职者还没选定"}}]}}"""
+只输出一个 JSON 对象：{{"schedules": [{{"type": "interview", "title": "一次面談", "start_at": "2026-12-07T13:00", "end_at": null, "all_day": false, "location": "Microsoft Teams", "url": "URL1", "note": "…", "quote": "【日時】12月7日（月）13:00〜14:00 Microsoft Teams"}}, {{"type": "aptitude", "title": "適性検査 受検期限", "start_at": "2026-12-08", "end_at": null, "all_day": true, "location": "", "url": "URL2", "note": "…", "quote": "受検期限：12月8日（火）まで"}}], "reason": "找到 1 项面谈和 1 项适性检查期限", "skipped": [{{"quote": "12月10日（木）か12月11日（金）のいずれかをお選びください", "reason": "候选日期，求职者还没选定"}}]}}"""
 
 URL_RE = re.compile(r"https?://[\x21-\x7e]+")  # ASCII only, so a following 。 or 」 is not taken along
 URL_TAIL = ".,;:!?)]}>'\""

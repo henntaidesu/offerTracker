@@ -36,15 +36,6 @@ function span(ms) {
   return t('analyze.countdown.m', { n: Math.max(1, Math.floor(ms / 60000)) })
 }
 
-/** How far a to-do has got from when it came up to when it has to be handled: 0..1, null when it cannot be told. */
-export function progress(a) {
-  const by = handleBy(a)
-  const from = a.created_at ? new Date(a.created_at).getTime() : NaN
-  if (by == null || Number.isNaN(from)) return null
-  if (by <= from) return 1 // a deadline that was over before the to-do came up
-  return Math.min(1, Math.max(0, (clock.value - from) / (by - from)))
-}
-
 /** The countdown of an open to-do: { text, level: 'over' | 'urgent' (under 12 hours) | 'soon' (under a day) | '' } or null. */
 export function countdown(a) {
   const by = handleBy(a)
@@ -64,6 +55,9 @@ export function aiOf(offerId, source, id) {
   const schedules = a.schedules.filter((x) => x.source === source && x.ref_id === id && x.state !== 'ignored')
   return text || actions.length || schedules.length ? { text, actions, schedules } : null
 }
+
+/** The passages of a message / mail its to-dos and 日程 rest on (aiOf), to mark in its text. */
+export const marksOf = (ai) => (ai ? [...ai.actions, ...ai.schedules].filter((x) => x.quote).map((x) => ({ id: x.id, quote: x.quote })) : [])
 
 /** Loads the analysis of a company unless it is loaded already (the 消息 / 邮件 tabs show it on their cards). */
 export function ensureAnalysis(offerId) {

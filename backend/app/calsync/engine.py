@@ -112,7 +112,8 @@ TYPE_WORDS = [  # guessed type of an imported calendar event, from its title
     ("interview", ("面接", "面试", "interview")),
     ("briefing", ("説明会", "说明会", "宣讲", "セミナー", "seminar", "briefing")),
     ("casual", ("面談", "面谈", "カジュアル", "casual")),
-    ("test", ("テスト", "試験", "笔试", "适性", "適性", "spi", "test", "coding")),
+    ("aptitude", ("適性", "适性", "spi", "玉手箱")),
+    ("test", ("テスト", "試験", "笔试", "test", "coding")),
     ("internship", ("インターン", "实习", "intern")),
 ]
 

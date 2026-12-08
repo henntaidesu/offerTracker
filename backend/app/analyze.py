@@ -81,6 +81,7 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - priority：high（已过期，或 3 天内到期 / 到时，或拖下去会错过机会）、medium（一周内）、low（其余，包括没有期限的）。
 - kind：reply（回复 / 选择日程 / 报名）、contact（求职者要主动发邮件 / 联系对方，如对方说「希望进入选考请另行邮件联系」）、submit（提交材料、ES）、test（适性检查、Web テスト、动画视聴的受検）、attend（出席面试、说明会、面谈）、prepare（准备）、other。
 - source、ref_id：这件事来自哪一条，source 填 "message" 或 "mail"，ref_id 填它标题里 # 后面的数字；说不准两个都填 null。
+- quote：这件事在那条消息 / 邮件正文里的依据 —— 逐字摘抄原句（不改写、不翻译、不省略中间的字，链接标记照抄），20～120 字。
 - url：这件事要打开的链接，只写正文里 〈URL1 域名〉 这样的标记的编号（如 "URL2"），不要自己拼链接；没有对应链接就空字符串。
 - title 简短（20 字内），说明要做什么；detail 一两句话：具体做什么、截止 / 时间、要带或要交的东西，必要时引用原文的关键句，不要写链接。
 - schedules：求职者要出席或赶上的日历条目 —— 面试 / 面谈 / 说明会 / 笔试 / 实习的时间，以及各种截止（ES 或材料提交、回复 / 报名 / 选日程、动画视聴、适性检查受検期限、マイページ登録）。和 actions 可以同时出现（actions 写要做的事，schedules 写日历上的时间点）。只取文中写明、或能确切换算出来的日期，不要猜；让求职者从多个候选日期里选、还没选定的候选日期不要列（正文里带「✓」的是求职者已选的）；已取消的、时间已经过去的、「求职者已有的日程」里已有的都不要列。最多 {sched_limit} 项。每一项的字段：
@@ -90,7 +91,7 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - digests：给上面{digest_scope}的每一条消息 / 邮件各写一句要点（40 字内）：对方说了什么、要求求职者做什么、有什么日期；求职者自己发的写他说了什么。source、ref_id 同 actions。只是平台自动通知、没有实际内容的也要写一句（如「平台自动通知：对方查看了你的资料」）。
 - summary、title、detail、waiting、digests 的语言：{note_lang}。
 - actions 按紧急程度排序，最多 {limit} 项。没有需要求职者做的事时 actions 为空数组，summary 里说明现在只需等待。
-只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": ""}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
+只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
 
 
 def message_text(r: sqlite3.Row) -> str:
@@ -247,6 +248,7 @@ def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict 
         "source": source,
         "ref_id": ref_id,
         "url": answer_url(item.get("url"), urls)[:1000],
+        "quote": clip(item, "quote", 600, urls),  # the 消息 / 邮件 tabs mark it in the text
         "confirmed_at": None,
     }
 
@@ -431,6 +433,8 @@ def action_schedule(a: dict) -> dict | None:
     kind = ACTION_SCHEDULE_TYPES.get(a["kind"], "deadline")
     if kind == "interview" and any(w in a["title"] for w in ("説明会", "说明会", "セミナー", "briefing")):
         kind = "briefing"
+    if kind == "test" and any(w in a["title"] for w in ("適性", "适性", "SPI", "玉手箱")):
+        kind = "aptitude"
     return {"type": kind, "title": a["title"],
             "start_at": f"{due[:10]}T00:00:00" if all_day else f"{due[:16]}:00", "end_at": None, "all_day": all_day,
             "location": "", "url": a.get("url") or "", "note": a.get("detail") or ""}

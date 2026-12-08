@@ -5,7 +5,6 @@ import { useRoute } from 'vue-router'
 import { api } from '../api'
 import { toast } from '../toast'
 import { buildTimeline } from '../mailThread'
-import { parseSchedules } from '../parseSchedule'
 import { dayAgo, dayLabel } from '../timeline'
 import { ensureAnalysis } from '../analysis'
 import MailMessage from './MailMessage.vue'
@@ -100,17 +99,6 @@ async function readAll() {
   }
 }
 
-// 解析日程: the interview / 说明会 times in a mail (its own text, not what it quotes) are added to the 日程 tab
-const parsing = ref('') // key of the mail being read
-
-async function parseSchedule(node) {
-  const offerId = props.offer.id
-  parsing.value = node.key
-  const patch = await parseSchedules(props.offer, { text: node.text || node.raw, subject: node.subject, sentAt: node.at })
-  parsing.value = ''
-  if (patch && props.offer.id === offerId) emit('update:offer', { ...props.offer, ...patch })
-}
-
 // a reply that was sent is one of the company's mails now, and is on the 进展 timeline
 async function onReplySent() {
   load()
@@ -173,8 +161,8 @@ const composing = ref(false)
             <span class="ago muted">{{ dayAgo(d.date) }}</span>
           </li>
           <MailMessage
-            v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash" :parsing="parsing"
-            @goto="goto" @read="markRead(n.mailId)" @unread="markUnread(n.mailId)" @parse="parseSchedule(n)"
+            v-for="n in d.nodes" :key="n.key" :node="n" :flash="flash"
+            @goto="goto" @read="markRead(n.mailId)" @unread="markUnread(n.mailId)"
           />
         </template>
       </ol>

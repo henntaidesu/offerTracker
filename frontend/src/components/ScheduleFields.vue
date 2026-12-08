@@ -10,6 +10,14 @@ const props = defineProps({
 })
 
 const allDay = computed(() => !props.form.start_time)
+// a 截止 has a single point in time (no end) and no place
+const isDeadline = computed(() => props.form.type === 'deadline')
+
+watch(isDeadline, (v) => {
+  if (!v) return
+  props.form.end_date = props.form.start_date
+  props.form.end_time = ''
+})
 
 // moving the start date drags the end date along, so a one-day schedule stays one day
 watch(() => props.form.start_date, (v, old) => {
@@ -36,20 +44,20 @@ watch(() => props.form.start_date, (v, old) => {
     </label>
 
     <div class="field span2">
-      <span>{{ $t('schedule.label.start') }}<em>*</em><i v-if="allDay" class="tag">{{ $t('schedule.allDay') }}</i></span>
+      <span>{{ $t(isDeadline ? 'schedule.label.due' : 'schedule.label.start') }}<em>*</em><i v-if="allDay" class="tag">{{ $t('schedule.allDay') }}</i></span>
       <div class="pair">
         <DatePicker v-model="form.start_date" class="date" :clearable="false" />
         <input v-model="form.start_time" type="time" class="input" :title="$t('schedule.allDayHint')" />
       </div>
     </div>
-    <div class="field span2"><span>{{ $t('schedule.label.end') }}</span>
+    <div v-if="!isDeadline" class="field span2"><span>{{ $t('schedule.label.end') }}</span>
       <div class="pair">
         <DatePicker v-model="form.end_date" class="date" :min="form.start_date" />
         <input v-if="!allDay" v-model="form.end_time" type="time" class="input" />
       </div>
     </div>
 
-    <label class="field span2"><span>{{ $t('schedule.label.location') }}</span>
+    <label v-if="!isDeadline || form.location" class="field span2"><span>{{ $t('schedule.label.location') }}</span>
       <input v-model="form.location" class="input" />
     </label>
     <label class="field span2"><span>{{ $t('schedule.label.remind') }}</span>
@@ -58,7 +66,7 @@ watch(() => props.form.start_date, (v, old) => {
       </select>
     </label>
 
-    <label class="field span4"><span>{{ $t('schedule.label.url') }}</span>
+    <label class="field span4"><span>{{ $t(isDeadline ? 'schedule.label.link' : 'schedule.label.url') }}</span>
       <input v-model="form.url" class="input" />
     </label>
 

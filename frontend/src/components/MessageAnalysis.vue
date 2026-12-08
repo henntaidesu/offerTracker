@@ -6,7 +6,7 @@ import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, confirmAction, confirmWaiting, countdown, handleBy, progress, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, confirmAction, confirmWaiting, countdown, handleBy, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { outbox, refreshOutbox } from '../outbox'
 import { SCHEDULE_MAP, formatDate, formatDateTime, scheduleTime } from '../constants'
@@ -100,17 +100,9 @@ async function setWaiting(w, undo) {
 }
 // "12/12 10:00", or "12/12" for a whole day
 const shortDue = (due) => `${due.slice(5, 10).replace('-', '/')}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}`
-// the two ends of a to-do's date bar: the day it came up, and when it has to be handled (with the time unless it is a whole day)
-const pad = (n) => String(n).padStart(2, '0')
-const fromLabel = (a) => a.created_at.slice(5, 10).replace('-', '/')
-function byLabel(a) {
-  if (a.due) return shortDue(a.due)
-  const d = new Date(handleBy(a))
-  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
 // the edge and the deadline chip follow the countdown (an open one), or plain grey (a confirmed one)
 const level = (a) => (a.confirmed_at ? '' : countdown(a)?.level ?? '')
-// a 日程 the AI found counts down like a to-do: from when it was found to its start
+// a 日程 the AI found counts down like a to-do, to its start
 const target = (sc) => ({ created_at: sc.created_at ?? result.value?.created_at, due: sc.all_day ? sc.start_at.slice(0, 10) : sc.start_at.slice(0, 16) })
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
@@ -244,11 +236,6 @@ watch(
               <button type="button" class="link" @click="open[a.id] = !open[a.id]">{{ open[a.id] ? $t('analyze.fold') : $t('analyze.unfold') }}</button>
             </template>
           </div>
-          <div v-if="!a.confirmed_at && progress(a) != null" class="timeline" :class="level(a)" :title="$t('analyze.countdown.tip')">
-            <span class="num">{{ fromLabel(a) }}</span>
-            <span class="track"><i :style="{ width: `${progress(a) * 100}%` }" /></span>
-            <span class="num">{{ byLabel(a) }}</span>
-          </div>
           <template v-if="isOpen(a)">
             <p v-if="a.detail" class="detail">{{ a.detail }}</p>
             <div class="ops">
@@ -295,11 +282,6 @@ watch(
               </template>
               <span v-else-if="sc.duplicate" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
               <span v-if="sc.state !== 'ignored' && countdown(target(sc))" class="dl num" :class="countdown(target(sc)).level">⏱ {{ countdown(target(sc)).text }}</span>
-            </div>
-            <div v-if="sc.state !== 'ignored' && progress(target(sc)) != null" class="timeline" :class="countdown(target(sc))?.level">
-              <span class="num">{{ fromLabel(target(sc)) }}</span>
-              <span class="track"><i :style="{ width: `${progress(target(sc)) * 100}%` }" /></span>
-              <span class="num">{{ shortDue(target(sc).due) }}</span>
             </div>
             <template v-if="!sc.state">
               <p v-if="sc.quote" class="quote" :title="sc.quote">{{ $t('analyze.quote', { quote: sc.quote }) }}</p>
@@ -386,16 +368,6 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .dl.over { font-weight: 600; }
 /* the confirmed ones come last, under a heading of their own */
 .actions > li.done-head { padding: 8px 2px 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--muted); }
-/* the date bar: from the day the to-do came up to when it has to be handled; the dot is now */
-.timeline { display: flex; align-items: center; gap: 8px; margin-top: 7px; font-size: 11px; color: var(--muted); }
-.track { position: relative; flex: 1; height: 4px; border-radius: 999px; background: var(--surface-3); }
-.track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: inherit; background: var(--accent); transition: width .3s; }
-.track i::after {
-  content: ''; position: absolute; right: -4px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%;
-  background: inherit; box-shadow: 0 0 0 2px var(--surface-2);
-}
-.timeline.soon .track i { background: var(--warn); }
-.timeline.urgent .track i, .timeline.over .track i { background: var(--danger); }
 .done-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .detail { margin: 6px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
 .ops { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
@@ -414,8 +386,6 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .dup-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .ignored { flex: none; font-size: 12px; }
 .sched-list > li.folded .stype, .sched-list > li.folded .title, .sched-list > li.folded .when, .sched-list > li.folded .where { opacity: .6; }
-/* a 日程's date bar is in its own colour until it gets close */
-.sched-list .timeline:not(.soon):not(.urgent):not(.over) .track i { background: var(--c); }
 .quote {
   margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;

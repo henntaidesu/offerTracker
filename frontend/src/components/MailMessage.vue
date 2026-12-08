@@ -1,9 +1,10 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { formatDateTime } from '../constants'
-import { linkParts, ownSubject } from '../mailThread'
-import { aiOf } from '../analysis'
+import { linkParts, markText, ownSubject } from '../mailThread'
+import { aiOf, marksOf } from '../analysis'
 import AiDigest from './AiDigest.vue'
+import MarkedText from './MarkedText.vue'
 import ReplyButton from './ReplyButton.vue'
 
 // A stored mail on the timeline, with the messages cut out of its quoted conversation hanging under it: every level is
@@ -11,15 +12,13 @@ import ReplyButton from './ReplyButton.vue'
 const props = defineProps({
   node: { type: Object, required: true },
   flash: { type: String, default: '' }, // key of the card to light up (a jump from "same as ...")
-  parsing: { type: String, default: '' }, // key of the mail whose 日程 are being read
 })
-const emit = defineEmits(['goto', 'read', 'unread', 'parse'])
+const emit = defineEmits(['goto', 'read', 'unread'])
 
 const LEVEL_COLORS = ['#38bdf8', '#a78bfa', '#2dd4bf', '#f5a524', '#f472b6']
 const showRaw = ref(false)
 
 const color = computed(() => LEVEL_COLORS[(props.node.level - 1) % LEVEL_COLORS.length])
-const text = computed(() => linkParts(props.node.text))
 const raw = computed(() => (showRaw.value ? linkParts(props.node.raw) : []))
 const subject = computed(() => ownSubject(props.node))
 const initial = computed(() => [...(props.node.name || '')].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '?')
@@ -43,6 +42,19 @@ watch(() => props.flash, (key) => { if (key && !props.node.derived && holds(prop
 function toggle() {
   expanded.value = !expanded.value
   if (expanded.value && props.node.unread) emit('read')
+  if (!expanded.value) active.value = ''
+}
+
+// the passages its to-dos and 日程 rest on are marked in the opened text; a click on one of them in the AI box opens the
+// mail and scrolls to its passage
+const body = computed(() => markText(props.node.text, marksOf(ai.value)))
+const active = ref('')
+const box = ref(null)
+async function pick(id) {
+  if (!expanded.value) toggle()
+  active.value = id
+  await nextTick()
+  box.value?.querySelector(`mark[data-ids~="${id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 }
 </script>
 
@@ -61,7 +73,7 @@ function toggle() {
         {{ $t('mail.card.markUnread') }}
       </button>
     </div>
-    <article class="card box" @click="node.unread && emit('read')">
+    <article ref="box" class="card box" @click="node.unread && emit('read')">
       <header class="head">
         <span class="avatar">{{ initial }}</span>
         <div class="who">
@@ -80,15 +92,11 @@ function toggle() {
         <ReplyButton
           v-if="!node.derived && !node.mine" :offer-id="node.mail.offer_id" :company="node.mail.company" kind="mail" :ref-id="node.mailId"
         />
-        <button
-          v-if="!node.derived" type="button" class="btn primary sm parse" :disabled="parsing === node.key"
-          :title="$t('schedule.parse.tip')" @click.stop="emit('parse')"
-        >{{ parsing === node.key ? $t('schedule.parse.busy') : $t('schedule.parse.button') }}</button>
       </header>
 
       <template v-if="folded">
         <div v-if="subject" class="subject">{{ subject }}</div>
-        <AiDigest v-if="ai" :ai="ai" :offer-id="node.mail.offer_id" />
+        <AiDigest v-if="ai" :ai="ai" :offer-id="node.mail.offer_id" :marked="body.found" @pick="pick" />
         <div v-else class="text preview">{{ node.text || node.raw }}</div>
       </template>
       <button v-else-if="node.ref" type="button" class="link same" @click="emit('goto', node.ref.key)">
@@ -96,9 +104,8 @@ function toggle() {
       </button>
       <template v-else>
         <div v-if="subject" class="subject">{{ subject }}</div>
-        <div v-if="node.text" class="text">
-          <template v-for="(p, i) in text" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template>
-        </div>
+        <AiDigest v-if="ai" :ai="ai" :offer-id="node.mail.offer_id" :marked="body.found" :active="active" @pick="pick" />
+        <MarkedText v-if="node.text" class="text" :parts="body.parts" :active="active" />
         <div v-else-if="!node.derived" class="text muted">{{ $t('mail.row.noBody') }}</div>
       </template>
 
@@ -171,7 +178,6 @@ function toggle() {
 .kind { flex: none; font-size: 11px; padding: 0 7px; }
 .kind.me { background: var(--accent-soft); color: var(--accent); }
 .when { flex: none; font-size: 12px; min-width: 40px; text-align: right; }
-.parse { flex: none; }
 
 /* folded with nothing from the AI: the first lines of the text */
 .preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
