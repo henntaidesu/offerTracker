@@ -6,7 +6,7 @@ import { api } from '../api'
 import { markText } from '../mailThread'
 import { toast } from '../toast'
 import { dayAgo, dayLabel } from '../timeline'
-import { aiOf, ensureAnalysis, marksOf } from '../analysis'
+import { aiOf, analyzeAfterSend, ensureAnalysis, marksOf } from '../analysis'
 import AiDigest from './AiDigest.vue'
 import MarkedText from './MarkedText.vue'
 import OutboxPanel from './OutboxPanel.vue'
@@ -98,11 +98,13 @@ onMounted(() => {
   if (id) reveal(id)
 })
 
-// a reply that was sent is on the 进展 timeline now (the message itself comes back with the next sync)
-async function refreshEvents() {
+// a reply that was sent is in the thread and on the 进展 timeline now (the next sync swaps in the site's own copy), and
+// the AI 分析 reads it: the to-do it answers is done
+async function onReplySent() {
+  analyzeAfterSend(props.offer.id)
   try {
-    const { events } = await api.getOffer(props.offer.id)
-    emit('update:offer', { ...props.offer, events })
+    const { events, messages } = await api.getOffer(props.offer.id)
+    emit('update:offer', { ...props.offer, events, messages })
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -140,7 +142,7 @@ async function readAll() {
     </div>
     <ReplyDialog v-if="composing" :offer-id="offer.id" :company="offer.company" kind="message" @close="composing = false" />
 
-    <OutboxPanel :offer-id="offer.id" :company="offer.company" kind="message" @sent="refreshEvents" />
+    <OutboxPanel :offer-id="offer.id" :company="offer.company" kind="message" @sent="onReplySent" />
 
     <ol class="tl">
       <template v-for="d in days" :key="d.date">

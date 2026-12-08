@@ -257,6 +257,7 @@ class ScheduleIn(BaseModel):
     start_at: datetime
     end_at: datetime | None = None
     all_day: bool = False
+    due: bool = False  # 截止日程: start_at is the day of the deadline (always all_day), no end
     location: str = Field("", max_length=300)
     url: str = Field("", max_length=1000)
     note: str = Field("", max_length=5000)
@@ -317,6 +318,7 @@ class SchedulePatch(BaseModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     all_day: bool | None = None
+    due: bool | None = None
     location: str | None = Field(None, max_length=300)
     url: str | None = Field(None, max_length=1000)
     note: str | None = Field(None, max_length=5000)

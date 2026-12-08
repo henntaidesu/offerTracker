@@ -57,7 +57,7 @@ ITEM_IDS = {  # the ids of what an analysis can read, per source (? = offer id)
 MAX_KEPT = 2 * MAX_ACTIONS  # to-dos of an incremental analysis: the earlier ones that still stand plus the new ones
 MAX_SCHEDULES = 15  # 日程 the model may list in one run
 MAX_SCHEDULES_KEPT = 2 * MAX_SCHEDULES
-SCHEDULE_KEYS = ("type", "title", "start_at", "end_at", "all_day", "location", "url", "note")
+SCHEDULE_KEYS = ("type", "title", "start_at", "end_at", "all_day", "due", "location", "url", "note")
 
 INCREMENTAL_RULES = """- 这是增量分析：「之前的分析」是读完更早的往来后得出的结论，「新往来」只含这之后新增的消息和邮件，更早的往来不再提供。
 - actions 和 schedules 只列由新往来产生的新条目；之前的待办和日程（带编号）不要重复列，即使还没做。
@@ -437,6 +437,7 @@ def action_schedule(a: dict) -> dict | None:
         kind = "aptitude"
     return {"type": kind, "title": a["title"],
             "start_at": f"{due[:10]}T00:00:00" if all_day else f"{due[:16]}:00", "end_at": None, "all_day": all_day,
+            "due": a["kind"] != "attend",  # the time of the interview itself, otherwise what it has to be done by
             "location": "", "url": a.get("url") or "", "note": a.get("detail") or ""}
 
 
@@ -580,7 +581,7 @@ def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op:
     if c is None:
         raise HTTPException(404, detail={"code": "analyze.schedule_not_found"})
     if op == "add" and c["state"] != "added":
-        c["schedule_id"] = insert_schedule(db, offer_id, edited or ScheduleIn(**{k: c[k] for k in SCHEDULE_KEYS}))
+        c["schedule_id"] = insert_schedule(db, offer_id, edited or ScheduleIn(**{k: c[k] for k in SCHEDULE_KEYS if k in c}))
         c["state"] = "added"
     elif op == "ignore" and c["state"] is None:
         c["state"] = "ignored"

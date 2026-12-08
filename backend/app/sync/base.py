@@ -14,6 +14,8 @@ from ..schemas import can_move
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
 EXIT_GRACE = 8  # seconds a scraper gets to close its browser and exit once it has handed over its result
+# external_id of a message the app sent (outbox.py) until a sync finds it on the site and takes it over: "outbox-<outbox id>"
+SENT_PREFIX = "outbox-"
 
 # Chrome profiles a reply is being typed into (outbox.py): a profile serves one Chrome at a time, so a sync of that site
 # does not start meanwhile (and a reply waits while the sync runs)
@@ -258,6 +260,8 @@ class SyncJob:
         new_in, added = [], 0
         for m in it.get("messages") or []:
             direction = m.get("direction") or "in"
+            if direction == "out" and self._take_over_sent(db, offer_id, m):
+                continue
             inserted = db.execute(
                 """INSERT OR IGNORE INTO messages (offer_id, source, external_id, direction, sender, category,
                                                   body, sent_at, fetched_at, unread)
@@ -276,6 +280,19 @@ class SyncJob:
         if it.get("messages_checked"):
             db.execute("UPDATE offers SET messages_synced_at = ? WHERE id = ?", (now, offer_id))
         return added
+
+    def _take_over_sent(self, db, offer_id: int, m: dict) -> bool:
+        """A message of mine the site lists that the app sent itself (stored at once by outbox.py): that row becomes the site's
+        message (same id, so the AI 分析 that read it does not read it again). True when one was taken over."""
+        text = "".join((m.get("body") or "").split())
+        for r in db.execute("SELECT id, body FROM messages WHERE offer_id = ? AND source = ? AND external_id LIKE ? ORDER BY id",
+                            (offer_id, self.source, f"{SENT_PREFIX}%")).fetchall():
+            sent = "".join((r["body"] or "").split())
+            if sent and text and (sent == text or sent in text):  # TechOffer puts the message's title in front
+                db.execute("UPDATE OR IGNORE messages SET external_id = ?, category = ?, body = ?, sent_at = COALESCE(?, sent_at) WHERE id = ?",
+                           (str(m["external_id"]), m.get("category") or "", m.get("body") or "", m.get("sent_at"), r["id"]))
+                return True
+        return False
 
     def _upsert_one(self, db, it: dict) -> tuple[bool, int]:
         """Insert or update one offer -> (created, offer_id); sets it['_changed'] on update."""

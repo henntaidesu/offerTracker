@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 import traceback
 from datetime import date, datetime, timedelta
 from email.utils import parseaddr
@@ -21,11 +22,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from .database import DATA_DIR, add_coded_event, connect, get_db, now_iso
 from .mail import require_login
 from .mailbox import MailError, send_mail
-from .analyze import find_action, get_analysis
+from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis
 from .research import ResearchError, _chat, model_name
 from .schemas import OutboxDraftIn, OutboxIn, ReplyDraftIn
 from .sync import JOBS
-from .sync.base import BACKEND_DIR, EXIT_GRACE, RUNNING, claim_profile, get_login, release_profile, stop_tree
+from .sync.base import BACKEND_DIR, EXIT_GRACE, RUNNING, SENT_PREFIX, claim_profile, get_login, release_profile, stop_tree
 
 router = APIRouter(prefix="/api")
 
@@ -38,6 +39,7 @@ CONTEXT_ITEMS = 6  # earlier mails / messages shown to the model, the one answer
 OTHER_ITEMS = 4  # the newest items of the other channel (messages for a mail, mails for a message): one thing is often said in both
 OTHER_CHARS = 1200
 ITEM_CHARS = 3000
+ANALYZE_WAIT = 5 * 60  # seconds the AI 分析 after a send waits for one of the company that is under way
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 
@@ -564,6 +566,40 @@ def deliver_message(db: sqlite3.Connection, row) -> None:
         run_sender(db, source, str(offer["external_id"]), row["body"])
     finally:
         release_profile(source)
+    try:  # the sent message joins the company's thread at once; the next sync finds it on the site and takes this row over
+        db.execute(
+            "INSERT OR IGNORE INTO messages (offer_id, source, external_id, direction, sender, body, sent_at, fetched_at, unread)"
+            " VALUES (?, ?, ?, 'out', '我', ?, ?, ?, 0)",
+            (row["offer_id"], source, f"{SENT_PREFIX}{row['id']}", row["body"], now_iso(), now_iso()))
+    except sqlite3.Error:
+        traceback.print_exc()
+
+
+def analyze_after_send(offer_id: int) -> None:
+    """A reply that went out is read by the AI 分析 of the company at once: the to-do it answers is done now, and what it
+    says (a date the user offered, …) may make new ones. Waits for an analysis under way; one that read it already leaves
+    nothing new to read (no AI call)."""
+    from .auto_ai import LANG, stored  # auto_ai imports analyze, as this module does
+
+    deadline = time.monotonic() + ANALYZE_WAIT
+    db = connect()
+    try:
+        lang = stored(db, LANG) or "zh"
+        offer = get_offer_row(db, offer_id)
+        while True:
+            try:
+                with claimed(offer_id):
+                    if (content := analyze_offer(db, offer, lang)) is not None:
+                        save_analysis(db, offer_id, content)
+                return
+            except HTTPException as e:
+                if e.detail.get("code") != "analyze.running" or time.monotonic() > deadline:
+                    raise
+                time.sleep(2)
+    except Exception:  # noqa: BLE001  no AI set up, …: the reply is sent all the same; the 分析 button tries again
+        traceback.print_exc()
+    finally:
+        db.close()
 
 
 def deliver(outbox_id: int) -> None:
@@ -604,6 +640,8 @@ def deliver(outbox_id: int) -> None:
                 code = "events.reply_sent_message" if row["ref_id"] is not None else "events.sent_message"
                 add_coded_event(db, row["offer_id"], "message", code, now_iso(), {}, note=row["body"][:300])
         db.commit()
+        if not error and row["kind"] not in SITE_ACTIONS:
+            threading.Thread(target=analyze_after_send, args=(row["offer_id"],), daemon=True).start()
     finally:
         db.close()
 

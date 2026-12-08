@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import DatePicker from './DatePicker.vue'
-import { REMIND_OPTIONS, SCHEDULE_TYPES, isoDate, remindLabel } from '../constants'
+import { REMIND_OPTIONS, SCHEDULE_MODES, SCHEDULE_TYPES, isoDate, remindLabel } from '../constants'
 
 // The fields of a 日程 (type, title, start / end, location, reminder, link, notes); edits `form` (see scheduleForm.js) in place.
 const props = defineProps({
@@ -9,15 +9,12 @@ const props = defineProps({
   autofocus: { type: Boolean, default: false },
 })
 
-const allDay = computed(() => !props.form.start_time)
-// a 截止 has a single point in time (no end) and no place
-const isDeadline = computed(() => props.form.type === 'deadline')
+// 时间日程 has start / end times, 全天日程 only days, 截止日程 a single day (no end) and usually no place
+const timed = computed(() => props.form.mode === 'timed')
+const due = computed(() => props.form.mode === 'due')
 
-watch(isDeadline, (v) => {
-  if (!v) return
-  props.form.end_date = props.form.start_date
-  props.form.end_time = ''
-})
+// a 截止 type is usually a 截止日程
+watch(() => props.form.type, (v) => { if (v === 'deadline') props.form.mode = 'due' })
 
 // moving the start date drags the end date along, so a one-day schedule stays one day
 watch(() => props.form.start_date, (v, old) => {
@@ -39,25 +36,34 @@ watch(() => props.form.start_date, (v, old) => {
       </div>
     </div>
 
+    <div class="field span4"><span>{{ $t('schedule.label.mode') }}</span>
+      <div class="types">
+        <button
+          v-for="m in SCHEDULE_MODES" :key="m" type="button" class="type" :class="{ on: form.mode === m }"
+          style="--c: var(--accent)" @click="form.mode = m"
+        >{{ $t(`schedule.mode.${m}`) }}</button>
+      </div>
+    </div>
+
     <label class="field span4"><span>{{ $t('schedule.label.title') }}</span>
       <input v-model="form.title" class="input" :autofocus="autofocus" />
     </label>
 
     <div class="field span2">
-      <span>{{ $t(isDeadline ? 'schedule.label.due' : 'schedule.label.start') }}<em>*</em><i v-if="allDay" class="tag">{{ $t('schedule.allDay') }}</i></span>
+      <span>{{ $t(due ? 'schedule.label.due' : 'schedule.label.start') }}<em>*</em></span>
       <div class="pair">
         <DatePicker v-model="form.start_date" class="date" :clearable="false" />
-        <input v-model="form.start_time" type="time" class="input" :title="$t('schedule.allDayHint')" />
+        <input v-if="timed" v-model="form.start_time" type="time" class="input" />
       </div>
     </div>
-    <div v-if="!isDeadline" class="field span2"><span>{{ $t('schedule.label.end') }}</span>
+    <div v-if="!due" class="field span2"><span>{{ $t('schedule.label.end') }}</span>
       <div class="pair">
         <DatePicker v-model="form.end_date" class="date" :min="form.start_date" />
-        <input v-if="!allDay" v-model="form.end_time" type="time" class="input" />
+        <input v-if="timed" v-model="form.end_time" type="time" class="input" />
       </div>
     </div>
 
-    <label v-if="!isDeadline || form.location" class="field span2"><span>{{ $t('schedule.label.location') }}</span>
+    <label v-if="!due || form.location" class="field span2"><span>{{ $t('schedule.label.location') }}</span>
       <input v-model="form.location" class="input" />
     </label>
     <label class="field span2"><span>{{ $t('schedule.label.remind') }}</span>
@@ -66,7 +72,7 @@ watch(() => props.form.start_date, (v, old) => {
       </select>
     </label>
 
-    <label class="field span4"><span>{{ $t(isDeadline ? 'schedule.label.link' : 'schedule.label.url') }}</span>
+    <label class="field span4"><span>{{ $t(due ? 'schedule.label.link' : 'schedule.label.url') }}</span>
       <input v-model="form.url" class="input" />
     </label>
 
@@ -93,7 +99,6 @@ watch(() => props.form.start_date, (v, old) => {
 .pair { display: flex; gap: 8px; }
 .pair .input { min-width: 0; flex: 1 1 0; }
 .pair .date { flex: 1.4 1 0; min-width: 0; }
-.tag { margin-left: 8px; padding: 0 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-style: normal; font-size: 11px; }
 @media (max-width: 640px) {
   .grid { grid-template-columns: 1fr 1fr; }
   .span2, .span4 { grid-column: span 2; }

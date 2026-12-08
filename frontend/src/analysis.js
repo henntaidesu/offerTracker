@@ -86,6 +86,28 @@ export async function analyzeOffer(offerId, { full = false } = {}) {
   }
 }
 
+/** A reply went out: the backend reads it into the analysis by itself (outbox.py). This shows that run and brings its result:
+ * a call while it is going waits for it (409), one after it finds nothing new and makes no AI call. */
+export async function analyzeAfterSend(offerId) {
+  if (analyzing[offerId]) return
+  analyzing[offerId] = true
+  try {
+    for (let tries = 0; tries < 150; tries++) {
+      try {
+        analyses[offerId] = await api.analyzeOffer(offerId, false)
+        return
+      } catch (e) {
+        if (e.status !== 409) throw e
+        await new Promise((done) => setTimeout(done, 2000))
+      }
+    }
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    delete analyzing[offerId]
+  }
+}
+
 /** 已确认 of one to-do (or, with undo, taking it back): true when it was saved. */
 export async function confirmAction(offerId, actionId, undo = false) {
   try {

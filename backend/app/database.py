@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     start_at       TEXT    NOT NULL,          -- local time, YYYY-MM-DDTHH:MM:SS (00:00:00 when all_day)
     end_at         TEXT,
     all_day        INTEGER NOT NULL DEFAULT 0,
+    due            INTEGER NOT NULL DEFAULT 0,  -- 截止日程: start_at is the day of the deadline (always all_day), no end
     location       TEXT    NOT NULL DEFAULT '',
     url            TEXT    NOT NULL DEFAULT '',  -- online meeting link
     note           TEXT    NOT NULL DEFAULT '',
@@ -518,6 +519,11 @@ def init_db() -> None:
             conn.execute("ALTER TABLE outbox ADD COLUMN draft TEXT")
         if "excluded" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
+        if "due" not in {r["name"] for r in conn.execute("PRAGMA table_info(schedules)")}:
+            conn.execute("ALTER TABLE schedules ADD COLUMN due INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE schedules SET due = 1, end_at = NULL WHERE type = 'deadline'")
+        # a 截止日程 has a date only
+        conn.execute("UPDATE schedules SET all_day = 1, start_at = substr(start_at, 1, 10) || 'T00:00:00' WHERE due = 1 AND all_day = 0")
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the mails stored so far count as read
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}:

@@ -6,7 +6,7 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { buildTimeline } from '../mailThread'
 import { dayAgo, dayLabel } from '../timeline'
-import { ensureAnalysis } from '../analysis'
+import { analyzeAfterSend, ensureAnalysis } from '../analysis'
 import MailMessage from './MailMessage.vue'
 import OutboxPanel from './OutboxPanel.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -101,6 +101,7 @@ async function readAll() {
 
 // a reply that was sent is one of the company's mails now, and is on the 进展 timeline
 async function onReplySent() {
+  analyzeAfterSend(props.offer.id) // the AI 分析 reads the sent mail: the to-do it answers is done
   load()
   try {
     const { events, emails } = await api.getOffer(props.offer.id)

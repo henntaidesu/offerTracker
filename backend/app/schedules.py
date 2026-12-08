@@ -49,6 +49,7 @@ def local_iso(dt: datetime | None) -> str | None:
 def schedule_dict(row) -> dict:
     out = dict(row)
     out["all_day"] = bool(out["all_day"])
+    out["due"] = bool(out["due"])
     out["done"] = bool(out["done"])
     return out
 
@@ -65,7 +66,10 @@ def offer_schedules(db: sqlite3.Connection, offer_id: int) -> list[dict]:
 
 
 def normalize(values: dict) -> dict:
-    """All-day schedules start at 00:00; their end (if any) is a later day at 00:00, otherwise none."""
+    """All-day schedules start at 00:00; their end (if any) is a later day at 00:00, otherwise none. A 截止 is a day with no end."""
+    if values.get("due"):
+        values["all_day"] = True
+        values["end_at"] = None
     if values.get("all_day"):
         if values.get("start_at"):
             values["start_at"] = values["start_at"][:10] + "T00:00:00"
@@ -257,6 +261,14 @@ def locate(text: str, quote: str) -> list[int] | None:
     return None if first is None else [index[first], index[last - 1] + 1]
 
 
+DUE_WORDS = ("期限", "締切", "締め切り", "〆切", "截止", "まで")
+
+
+def is_due(kind: str, title: str) -> bool:
+    """Whether a 日程 the model found is a 截止 (a point in time to be done by) rather than an appointment."""
+    return kind == "deadline" or any(w in title for w in DUE_WORDS)
+
+
 def schedule_from_answer(item, urls: list[str]) -> ScheduleIn | None:
     """One schedule of the model's answer, cleaned up; None when it cannot be one (no readable start, ...)."""
     if not isinstance(item, dict):
@@ -269,9 +281,10 @@ def schedule_from_answer(item, urls: list[str]) -> ScheduleIn | None:
     if end is not None and end < start:
         end = None
     kind = item.get("type") if item.get("type") in get_args(ScheduleType) else "other"
+    title = clip(item, "title", 300, urls) or kind
     try:
         return ScheduleIn(
-            type=kind, title=clip(item, "title", 300, urls) or kind, start_at=start, end_at=end, all_day=all_day,
+            type=kind, title=title, start_at=start, end_at=end, all_day=all_day, due=is_due(kind, title),
             location=clip(item, "location", 300, urls), url=answer_url(item.get("url"), urls)[:1000],
             note=clip(item, "note", 5000, urls),
         )
@@ -372,7 +385,7 @@ def update_schedule(schedule_id: int, payload: SchedulePatch, db: sqlite3.Connec
         raise HTTPException(422, detail={"code": "errors.schedule_end_before_start"})
     if not changes:
         return current
-    changes.update({k: merged[k] for k in ("start_at", "end_at")})
+    changes.update({k: merged[k] for k in ("start_at", "end_at", "all_day")})
     changes["updated_at"] = now_iso()
     db.execute(f"UPDATE schedules SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", [*changes.values(), schedule_id])
     sync_event(db, get_schedule(db, schedule_id))

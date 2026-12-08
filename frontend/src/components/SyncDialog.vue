@@ -9,7 +9,7 @@ const props = defineProps({
   source: { type: String, required: true },
   label: { type: String, required: true },
 })
-const emit = defineEmits(['close', 'synced'])
+const emit = defineEmits(['close', 'started'])
 
 const STEPS = [{ key: 'starting' }, { key: 'waiting_login' }, { key: 'fetching' }, { key: 'saving' }]
 const RUNNING = STEPS.map((s) => s.key)
@@ -38,7 +38,6 @@ async function poll() {
     job.value = { state: 'error', code: '', params: {} }
   }
   if (running.value) timer = setTimeout(poll, 1200)
-  else if (job.value.state === 'done') emit('synced', job.value.result)
 }
 
 async function start() {
@@ -55,6 +54,7 @@ async function start() {
     }
     job.value = status
   }
+  emit('started', job.value)
   poll()
 }
 
@@ -63,7 +63,7 @@ async function cancel() {
   job.value = await api.syncCancel(props.source)
 }
 
-onMounted(start)
+onMounted(poll) // the page starts syncs in the background; this only shows one that is running
 onUnmounted(() => clearTimeout(timer))
 </script>
 

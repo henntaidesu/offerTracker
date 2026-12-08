@@ -88,6 +88,8 @@ export const SCHEDULE_TYPES = [
   option('scheduleType', 'other', { color: '#8b95a7' }),
 ]
 export const SCHEDULE_MAP = Object.fromEntries(SCHEDULE_TYPES.map((s) => [s.key, s]))
+// how a 日程 sits in time: start / end times, whole days, or a point it has to be done by
+export const SCHEDULE_MODES = ['timed', 'allday', 'due']
 // minutes before the start a reminder pops up; null = no reminder
 export const REMIND_OPTIONS = [null, 0, 10, 30, 60, 180, 1440, 4320]
 
@@ -99,8 +101,10 @@ export function remindLabel(minutes) {
   return t('schedule.remind.minutes', { n: minutes })
 }
 
-/** "10:00–11:00", "10:00", 全天, or with the end date when it falls on another day ("10:00–11/18 11:00", "全天–11/18") */
+/** "10:00–11:00", "10:00", 全天, or with the end date when it falls on another day ("10:00–11/18 11:00", "全天–11/18");
+ * a 截止 "截止" */
 export function scheduleTime(s) {
+  if (s.due) return t('schedule.dueDay')
   const endDay = s.end_at && s.end_at.slice(0, 10) !== s.start_at.slice(0, 10) ? `${s.end_at.slice(5, 10).replace('-', '/')} ` : ''
   if (s.all_day) return endDay ? `${t('schedule.allDay')}–${endDay.trim()}` : t('schedule.allDay')
   const start = s.start_at.slice(11, 16)

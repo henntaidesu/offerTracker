@@ -181,7 +181,7 @@ def list_offers(
         # every schedule not yet over (an ongoing one still counts), soonest first; 截止 ones are left out, the list is
         # for the dated appointments (面试 / 说明会 / 笔试 ...)
         " (SELECT json_group_array(json(j)) FROM (SELECT json_object('id', s.id, 'type', s.type, 'title', s.title,"
-        "   'start_at', s.start_at, 'end_at', s.end_at, 'all_day', s.all_day, 'location', s.location) AS j"
+        "   'start_at', s.start_at, 'end_at', s.end_at, 'all_day', s.all_day, 'due', s.due, 'location', s.location) AS j"
         f"  FROM schedules s WHERE s.offer_id = o.id AND s.type != 'deadline' AND {UPCOMING_SCHEDULE}"
         "  ORDER BY s.start_at, s.id)) AS upcoming_schedules,"
         f" {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails"

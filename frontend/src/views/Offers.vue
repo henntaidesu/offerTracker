@@ -230,6 +230,66 @@ api.batchResearchStatus().then((s) => { batch.value = s; if (s.running) pollBatc
 api.researchMeta().then((m) => { aiName.value = m.provider_name }).catch(() => {})
 onUnmounted(() => clearTimeout(poller))
 
+// ---- site syncs: run in the background, the button shows the progress; the dialog only opens for a manual login or on click ----
+const SYNC_SOURCES = [{ source: 'offerbox', label: 'OfferBox' }, { source: 'techoffer', label: 'TechOffer' }]
+const SYNC_RUNNING = ['starting', 'waiting_login', 'fetching', 'saving']
+const syncJobs = ref({}) // source -> latest status, while followed
+const syncTimers = {}
+
+const syncRunning = (source) => SYNC_RUNNING.includes(syncJobs.value[source]?.state)
+const syncMessage = (job) => (job?.code && te(`backend.${job.code}`) ? t(`backend.${job.code}`, job.params ?? {}) : '')
+
+async function pollSync(s) {
+  clearTimeout(syncTimers[s.source])
+  const prev = syncJobs.value[s.source]
+  let job
+  try {
+    job = await api.syncStatus(s.source)
+  } catch (e) {
+    toast(e.message, 'err')
+    delete syncJobs.value[s.source]
+    return
+  }
+  syncJobs.value[s.source] = job
+  if (SYNC_RUNNING.includes(job.state)) {
+    // logging in by hand needs the Chrome window and its hint, so bring the dialog up once
+    if (job.state === 'waiting_login' && prev?.state !== 'waiting_login' && !syncing.value) syncing.value = s
+    syncTimers[s.source] = setTimeout(() => pollSync(s), 1500)
+    return
+  }
+  delete syncJobs.value[s.source]
+  if (!prev) return // nothing was running when this page started following it
+  if (job.state === 'done') load()
+  if (job.state !== 'cancelled') toast(`${s.label} ${syncMessage(job)}`, job.state === 'done' ? 'ok' : 'err', 6000)
+}
+
+async function startSync(s) {
+  if (syncRunning(s.source)) {
+    syncing.value = s // already running: show its progress
+    return
+  }
+  try {
+    syncJobs.value[s.source] = await api.syncStart(s.source)
+  } catch (e) {
+    // "already running" (e.g. a scheduled sync) is not an error: follow it
+    const status = await api.syncStatus(s.source).catch(() => null)
+    if (!status || !SYNC_RUNNING.includes(status.state)) {
+      toast(e.message, 'err')
+      return
+    }
+    syncJobs.value[s.source] = status
+  }
+  pollSync(s)
+}
+
+// a sync started elsewhere (another tab, the scheduler) is followed too
+for (const s of SYNC_SOURCES) {
+  api.syncStatus(s.source).then((job) => {
+    if (SYNC_RUNNING.includes(job.state)) { syncJobs.value[s.source] = job; pollSync(s) }
+  }).catch(() => {})
+}
+onUnmounted(() => Object.values(syncTimers).forEach(clearTimeout))
+
 // hover text of the latest-progress cell: next step with its type, date and note
 function nextActionTitle(o) {
   if (!o.next_action) return undefined
@@ -244,7 +304,7 @@ function scheduleDay(sc) {
   return sc.start_at.slice(5, 10).replace('-', '/')
 }
 function scheduleWhen(sc) {
-  return `${scheduleDay(sc)} ${sc.all_day ? t('schedule.allDay') : sc.start_at.slice(11, 16)}`
+  return `${scheduleDay(sc)} ${sc.due ? scheduleTime(sc) : sc.all_day ? t('schedule.allDay') : sc.start_at.slice(11, 16)}`
 }
 function scheduleClass(sc) {
   const n = daysUntil(sc.start_at)
@@ -268,8 +328,10 @@ function scheduleHint(sc) {
           {{ $t('offers.researching', { done: batch.done, total: batch.total }) }}{{ batch.current ? $t('offers.researchingCurrent', { current: batch.current }) : '' }}{{ batchStage ? $t('offers.researchingStage', { stage: batchStage }) : '' }} · {{ $t('offers.stop') }}
         </button>
         <button v-else class="btn" :title="$t('offers.batchResearchTitle', { provider: aiName })" @click="startBatch">{{ $t('offers.batchResearch') }}</button>
-        <button class="btn" @click="syncing = { source: 'offerbox', label: 'OfferBox' }">{{ $t('offers.syncFrom', { source: 'OfferBox' }) }}</button>
-        <button class="btn" @click="syncing = { source: 'techoffer', label: 'TechOffer' }">{{ $t('offers.syncFrom', { source: 'TechOffer' }) }}</button>
+        <button v-for="s in SYNC_SOURCES" :key="s.source" class="btn" :class="{ busy: syncRunning(s.source) }"
+          :title="syncMessage(syncJobs[s.source]) || undefined" @click="startSync(s)">
+          {{ syncRunning(s.source) ? $t('offers.syncing', { source: s.label }) : $t('offers.syncFrom', { source: s.label }) }}
+        </button>
         <div class="seg">
           <button :class="{ on: view === 'table' }" @click="setView('table')">{{ $t('offers.table') }}</button>
           <button :class="{ on: view === 'board' }" @click="setView('board')">{{ $t('offers.board') }}</button>
@@ -415,12 +477,13 @@ function scheduleHint(sc) {
     </div>
 
     <SyncDialog v-if="syncing" :source="syncing.source" :label="syncing.label"
-      @close="syncing = null" @synced="load" />
+      @close="syncing = null" @started="(job) => { syncJobs[syncing.source] = job; pollSync(syncing) }" />
   </div>
 </template>
 
 <style scoped>
 .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.head-actions .btn.busy { border-color: var(--accent); }
 .score { font-weight: 600; }
 .dispatch-tag { font: 600 11px var(--font); padding: 0 6px; margin-right: 4px; border-radius: 4px; background: var(--danger-soft); color: var(--danger); }
 .research-btn { height: 24px; padding: 0 10px; font-size: 12px; font-weight: 500; }

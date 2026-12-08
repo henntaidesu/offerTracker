@@ -36,6 +36,7 @@ const startMs = (s) => new Date(s.start_at).getTime()
 
 function message(s, now) {
   const params = { company: s.company, title: s.title, time: s.start_at.slice(11, 16) }
+  if (s.due) return t('schedule.reminderDueToday', params)
   if (s.all_day) return t('schedule.reminderToday', params)
   const mins = Math.round((startMs(s) - now) / 60000)
   if (mins <= 0) return t('schedule.reminderNow', params)
