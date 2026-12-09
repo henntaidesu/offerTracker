@@ -79,6 +79,9 @@ function onCreated(offer) {
         <RouterLink to="/questions" class="nav" active-class="on" :title="collapsed ? $t('nav.questions') : null">
           <span class="ico">？</span><span class="label">{{ $t('nav.questions') }}</span>
         </RouterLink>
+        <RouterLink to="/guide" class="nav" active-class="on" :title="collapsed ? $t('nav.guide') : null">
+          <span class="ico">ⓘ</span><span class="label">{{ $t('nav.guide') }}</span>
+        </RouterLink>
         <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
           <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
           <span v-if="updateAvailable" class="nbadge update" :title="$t('nav.updateNotice', { n: lastCheck.behind })">↑</span>

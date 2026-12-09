@@ -1,5 +1,7 @@
 # Offer Tracker はじめてガイド
 
+**日本語** · [中文](getting-started.zh-CN.md) · [English](getting-started.en.md)
+
 Offer Tracker を初めて使う方向けに、**起動 → 初回セットアップ → 各種設定 → オファーの登録** までを、画面のスクリーンショット付きで順番に説明します。
 
 > [!NOTE]
