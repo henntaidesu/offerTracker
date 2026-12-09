@@ -386,12 +386,6 @@ async function openSystem() {
 
 <template>
   <div class="page">
-    <div class="page-head">
-      <div>
-        <h1>{{ $t('settings.title') }}</h1>
-      </div>
-    </div>
-
     <div class="stack">
       <div class="card">
         <div class="card-head"><h2>{{ $t('settings.generalTitle') }}</h2></div>

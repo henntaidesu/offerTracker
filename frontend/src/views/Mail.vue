@@ -274,25 +274,6 @@ async function cancelFetch() {
 
 <template>
   <div class="page">
-    <div class="page-head">
-      <div>
-        <h1>{{ $t('mail.title') }}</h1>
-      </div>
-      <div class="head-actions">
-        <button class="btn" :disabled="matching || running" @click="autoMatch">{{ $t('mail.match') }}</button>
-        <template v-if="job">
-          <button v-if="running" class="btn danger" @click="cancelFetch">{{ $t('mail.stop') }}</button>
-          <!-- before the first fetch there is only that button; after it, only new mail is fetched -->
-          <button v-if="job.first_done" class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchNewHint')" @click="startFetch('new')">
-            {{ running ? $t('mail.fetching') : $t('mail.fetchNew') }}
-          </button>
-          <button v-else class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchFirstHint')" @click="startFetch('first')">
-            {{ running ? $t('mail.fetching') : $t('mail.fetchFirst') }}
-          </button>
-        </template>
-      </div>
-    </div>
-
     <div v-if="!configured" class="card notice">
       <div class="card-body notice-body">
         <span>{{ $t('mail.notConfigured') }}</span>
@@ -319,6 +300,19 @@ async function cancelFetch() {
       <button v-if="counts.unread?.[view]" class="btn ghost sm" @click="readAll">{{ $t('mail.readAll') }}</button>
       <button class="btn ghost sm" @click="showExcluded = true">{{ $t('mail.excluded.button', { n: excluded.items.length }) }}</button>
       <span class="muted small count">{{ $t('mail.count', { n: total }) }}</span>
+      <div class="head-actions">
+        <button class="btn" :disabled="matching || running" @click="autoMatch">{{ $t('mail.match') }}</button>
+        <template v-if="job">
+          <button v-if="running" class="btn danger" @click="cancelFetch">{{ $t('mail.stop') }}</button>
+          <!-- before the first fetch there is only that button; after it, only new mail is fetched -->
+          <button v-if="job.first_done" class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchNewHint')" @click="startFetch('new')">
+            {{ running ? $t('mail.fetching') : $t('mail.fetchNew') }}
+          </button>
+          <button v-else class="btn primary" :disabled="running || !configured" :title="$t('mail.fetchFirstHint')" @click="startFetch('first')">
+            {{ running ? $t('mail.fetching') : $t('mail.fetchFirst') }}
+          </button>
+        </template>
+      </div>
     </div>
 
     <Modal v-if="excludeTarget" :title="$t('mail.exclude.title')" width="520px" @close="excludeTarget = null">

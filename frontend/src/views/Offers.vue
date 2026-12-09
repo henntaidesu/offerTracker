@@ -319,10 +319,6 @@ function scheduleHint(sc) {
 <template>
   <div class="page">
     <div class="page-head">
-      <div>
-        <h1>{{ $t('offers.title') }}</h1>
-        <p>{{ loading ? $t('common.loading') : $t('offers.count', { n: offers.length }) }}</p>
-      </div>
       <div class="head-actions">
         <button v-if="batch.running" class="btn" @click="cancelBatch">
           {{ $t('offers.researching', { done: batch.done, total: batch.total }) }}{{ batch.current ? $t('offers.researchingCurrent', { current: batch.current }) : '' }}{{ batchStage ? $t('offers.researchingStage', { stage: batchStage }) : '' }} · {{ $t('offers.stop') }}

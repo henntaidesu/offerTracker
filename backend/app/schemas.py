@@ -205,6 +205,11 @@ class EsAnswerIn(BaseModel):
     text: str = Field("", max_length=20000)
 
 
+class EsGenerateIn(BaseModel):
+    current: str = Field("", max_length=20000)  # the box's text as shown, which may not be saved yet
+    instruction: str = Field("", max_length=1000)  # the user's extra wish, e.g. 更简短 / 强调团队经历
+
+
 class ImageGroupIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=100)

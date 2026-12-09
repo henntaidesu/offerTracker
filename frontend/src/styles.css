@@ -46,6 +46,8 @@ h2 { font-size: 15px; }
 .page { padding: 28px 32px 48px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; flex-wrap: wrap; }
 .page-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+/* pages carry no title: a head of only actions keeps them on the right */
+.page-head > .head-actions:only-child { margin-left: auto; }
 
 .card {
   background: var(--surface);

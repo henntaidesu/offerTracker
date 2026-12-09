@@ -9,6 +9,7 @@ export default {
     tabs: {
       overview: '概览',
       research: '公司背调',
+      es: 'ES',
       analysis: 'AI 分析',
       schedule: '日程',
       notes: '备注',
@@ -120,6 +121,7 @@ export default {
     tabs: {
       overview: 'Overview',
       research: 'Company research',
+      es: 'ES',
       analysis: 'AI analysis',
       schedule: 'Schedule',
       notes: 'Notes',
@@ -231,6 +233,7 @@ export default {
     tabs: {
       overview: '概要',
       research: '企業調査',
+      es: 'ES',
       analysis: 'AI 分析',
       schedule: '日程',
       notes: 'メモ',

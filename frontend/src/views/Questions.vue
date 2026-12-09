@@ -188,10 +188,6 @@ async function addSuggested() {
 <template>
   <div class="page">
     <div class="page-head">
-      <div>
-        <h1>{{ $t('questions.title') }}</h1>
-        <p>{{ $t('questions.subtitle') }}</p>
-      </div>
       <div class="head-actions">
         <button class="btn" :disabled="suggesting" @click="addSuggested">{{ $t('questions.suggest') }}</button>
         <button class="btn primary" @click="openNew()">+ {{ $t('questions.add') }}</button>

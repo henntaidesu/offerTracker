@@ -14,7 +14,7 @@ export default createRouter({
   routes: [
     { path: '/', name: 'dashboard', component: Dashboard },
     { path: '/offers', name: 'offers', component: Offers },
-    { path: '/offers/:id/:tab(schedule|research|analysis|notes|images|messages|mail)?', name: 'offer', component: OfferDetail, props: true },
+    { path: '/offers/:id/:tab(schedule|research|es|analysis|notes|images|messages|mail)?', name: 'offer', component: OfferDetail, props: true },
     { path: '/calendar', name: 'calendar', component: Calendar },
     { path: '/mail', name: 'mail', component: Mail },
     { path: '/entry-sheets', name: 'entry-sheets', component: EntrySheet },

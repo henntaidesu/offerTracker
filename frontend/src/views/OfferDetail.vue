@@ -12,6 +12,7 @@ import ImagesCard from '../components/ImagesCard.vue'
 import MailCard from '../components/MailCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import MessageAnalysis from '../components/MessageAnalysis.vue'
+import OfferEsCard from '../components/OfferEsCard.vue'
 import { analyses, loadAnalysis } from '../analysis'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
@@ -69,6 +70,7 @@ const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },
   { key: 'schedule', label: t('offerDetail.tabs.schedule'), count: upcomingCount.value },
   { key: 'research', label: t('offerDetail.tabs.research') },
+  { key: 'es', label: t('offerDetail.tabs.es'), count: offer.value.entry_versions?.length ?? 0 },
   { key: 'analysis', label: t('offerDetail.tabs.analysis'), unread: analysisPending.value, unreadTip: t('offerDetail.analysisPendingTip') },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0,
     unread: offer.value.messages?.filter((m) => m.unread).length ?? 0, unreadTip: t('offerCards.messages.unreadTip') },
@@ -323,6 +325,8 @@ async function removeEvent(e) {
     <SchedulesCard v-if="tab === 'schedule'" :offer="offer" />
 
     <ResearchCard v-else-if="tab === 'research'" :offer="offer" />
+
+    <OfferEsCard v-else-if="tab === 'es'" v-model:offer="offer" />
 
     <div v-else-if="tab === 'notes'" class="card">
       <div class="card-head">

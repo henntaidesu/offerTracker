@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -7,7 +8,7 @@ from .database import get_db, now_iso
 from .es_standard import (
     CARD_FIELDS, CARD_SECTION, DEFAULT_EDUCATION, DEFAULT_PR_CARDS, LEGACY_CARDS, PR_SECTION, RETIRED_KEYS, STANDARD_QUESTIONS,
 )
-from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsVersionIn, EsVersionPatch
+from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsGenerateIn, EsVersionIn, EsVersionPatch
 
 router = APIRouter(prefix="/api/entry-sheets")
 
@@ -402,6 +403,119 @@ def save_answer(
     db.execute("UPDATE entry_sheets SET updated_at = ? WHERE id = ?", (now, sheet_id))
     db.commit()
     return {"question_id": question_id, "text": payload.text, "saved_at": now}
+
+
+# ---------- AI: one 自己PR・志望動機 box written for the version's company and position ----------
+
+GENERATE_PROMPT = """你在帮一名在日本求职的应届生，为公司「{company}」{position}写エントリーシート（ES）里的一栏：{label}。
+要求：
+- 用自然、规范的日语书面语写。文体跟随基础版（基础版用である調就用である調，用です・ます調就用です・ます調；没有基础版时用です・ます調）。
+- 内容专门针对这家公司和这个职位：结合募集要项里的职务内容、求める人物像，以及背调里的事业、技术方向和强项，写出求职者的经历与能力怎样对应这份工作、入社后想做什么。点到具体的事业或职务，不要堆砌公司的宣传语。
+- 只能使用求职者资料里已有的经历、技能和事实：可以取舍、重组、换角度强调，绝不能编造经历、数字、资格或奖项。资料不够的地方写得概括一些，不要虚构细节。
+- 篇幅：{length}
+- 不要写来源编号，不要用 markdown，不要加任何解释。
+只输出一个 JSON 对象：{{"text": "这一栏的日语正文"}}"""
+TITLE_LENGTH = "这是标题栏：一句简短的日语标题（30 字以内），概括这张卡片正文的主旨，最好让人一眼看出与这家公司的契合点。"
+# basic info that says nothing about fit is left out of the prompt
+PRIVATE_FIELDS = {"氏名", "携帯電話番号", "メールアドレス", "生年月日"}
+FACT_KEYS = ("official_name", "summary", "business", "positives", "employment")
+
+
+def _company_material(db: sqlite3.Connection, offer: dict) -> str:
+    """The offer's 募集要項 and the useful part of its 公司背调 report, as prompt text."""
+    from .research import POSTING_CHARS, POSTING_KEYS, _compact, _postings, load_report
+
+    parts = []
+    for i, p in enumerate(_postings(db, offer["id"]), 1):
+        data = _compact({k: p["data"][k] for k in POSTING_KEYS if k in p["data"]})
+        body = json.dumps(data, ensure_ascii=False)[:POSTING_CHARS] if data else p["summary"]
+        parts.append(f"【募集要项 {i}】{p['title']}\n{body}")
+    report = load_report(db, offer["company"]) or {}
+    facts = {k: report[k] for k in FACT_KEYS if report.get(k)}
+    if facts:
+        text = re.sub(r"\s*\[\d+\]", "", json.dumps(facts, ensure_ascii=False, indent=1))
+        parts.append(f"【公司背调】\n{text}")
+    if offer.get("notes"):
+        parts.append(f"【求职者对这家公司的备注】\n{offer['notes'][:3000]}")
+    return "\n\n".join(parts)
+
+
+def _profile(db: sqlite3.Connection, sheet_id: int, version_id: int, skip: int) -> str:
+    """Everything the base version says about the user (but the box being written), as "[group] label: text" lines."""
+    answers = {r["question_id"]: r["text"] for r in db.execute(
+        "SELECT question_id, text FROM es_answers WHERE version_id = ? AND text != ''", (version_id,)
+    )}
+    lines = []
+    for q in question_list(db, sheet_id):
+        text = answers.get(q["id"], "").strip()
+        if not text or q["id"] == skip or q["question"] in PRIVATE_FIELDS:
+            continue
+        lines.append(f"[{q['group']}] {q['question']}：{text}" if q["group"] else f"{q['question']}：{text}")
+    return "\n".join(lines)
+
+
+@router.post("/{sheet_id}/versions/{version_id}/answers/{question_id}/generate")
+def generate_answer(
+    sheet_id: int, version_id: int, question_id: int, payload: EsGenerateIn, db: sqlite3.Connection = Depends(get_db)
+):
+    """A text for one box of a 自己PR・志望動機 card, written for the company (and position) the version is linked to,
+    from the base version's answers, the offer's 募集要項 and its 公司背调. Nothing is saved: the page shows it to adopt."""
+    from .research import ResearchError, _chat, model_name
+
+    version = get_version(db, sheet_id, version_id)
+    if version["offer_id"] is None:
+        raise HTTPException(422, detail={"code": "errors.es_version_no_offer"})
+    q = db.execute(
+        "SELECT q.id, q.kind, q.question, q.card_id, c.name AS card_name, c.kind AS card_kind FROM es_questions q"
+        " LEFT JOIN es_cards c ON c.id = q.card_id WHERE q.id = ? AND q.sheet_id = ?",
+        (question_id, sheet_id),
+    ).fetchone()
+    if q is None:
+        raise HTTPException(404, detail={"code": "errors.question_not_found"})
+    if q["card_id"] is None or q["card_kind"] == "education" or q["kind"] not in ("text", "textarea"):
+        raise HTTPException(422, detail={"code": "errors.es_generate_unsupported"})
+    offer = dict(db.execute("SELECT * FROM offers WHERE id = ?", (version["offer_id"],)).fetchone())
+    base_id = db.execute("SELECT MIN(id) FROM es_versions WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
+    base_text = (db.execute(
+        "SELECT text FROM es_answers WHERE version_id = ? AND question_id = ?", (base_id, question_id)
+    ).fetchone() or {"text": ""})["text"].strip()
+    # the other boxes of the same card in this version (a title is written to fit the body, and the other way round)
+    siblings = [
+        f"{r['question']}：{r['text'].strip()}"
+        for r in db.execute(
+            "SELECT q.question, a.text FROM es_questions q JOIN es_answers a ON a.question_id = q.id AND a.version_id = ?"
+            " WHERE q.card_id = ? AND q.id != ? AND a.text != '' ORDER BY q.position, q.id",
+            (version_id, q["card_id"], question_id),
+        )
+    ]
+    label = f"「{q['card_name']}」" + (f"的「{q['question']}」" if q["question"] not in ("本文", "内容") else "")
+    if q["kind"] == "text":
+        length = TITLE_LENGTH
+    elif base_text:
+        length = f"和基础版相近，约 {len(base_text)} 字（上下浮动一成）。"
+    else:
+        length = "400 字左右。"
+    system = GENERATE_PROMPT.format(
+        company=offer["company"], position=f"的「{offer['position']}」职位" if offer["position"] else "", label=label, length=length,
+    )
+    current = payload.current.strip()
+    user = "\n\n".join(filter(None, [
+        f"公司：{offer['company']}" + (f"\n职位：{offer['position']}" if offer["position"] else ""),
+        _company_material(db, offer),
+        "【求职者资料（ES 基础版）】\n" + (_profile(db, sheet_id, base_id, question_id) or "（没有）"),
+        f"【这一栏的基础版】\n{base_text}" if base_text else "",
+        f"【这一栏当前写的内容（可在此基础上改写）】\n{current}" if current and current != base_text else "",
+        "【同一张卡片的其他栏】\n" + "\n".join(siblings) if siblings else "",
+        f"【求职者的补充要求（优先满足）】\n{payload.instruction.strip()}" if payload.instruction.strip() else "",
+    ]))
+    try:
+        out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.7)
+    except ResearchError as e:
+        raise HTTPException(502, detail={"code": e.code, "params": e.params}) from e
+    text = str(out.get("text") or "").strip()
+    if not text:
+        raise HTTPException(502, detail={"code": "errors.es_generate_empty"})
+    return {"text": text[:20000]}
 
 
 # ---------- snapshots: each 保存全部修改 stores a timestamped copy of one version ----------

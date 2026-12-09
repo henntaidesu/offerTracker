@@ -9,6 +9,7 @@ import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
 import { confirmDialog } from '../confirm'
 import { ES_STATUSES, ES_STATUS_MAP } from '../constants'
+import { canGenerate, loadBaseSheet } from '../esSheet'
 
 const route = useRoute()
 const router = useRouter()
@@ -37,24 +38,11 @@ function applyDetail(detail) {
   }
 }
 
-// the oldest sheet is the ES; it (and its base version) is created on first visit
-async function baseSheet() {
-  const sheets = await api.listEntrySheets()
-  let first = sheets.reduce((a, b) => (a && a.id < b.id ? a : b), null)
-  if (!first) first = await api.createEntrySheet({ title: 'ES', questions: [] })
-  let detail = await api.getEntrySheet(first.id)
-  if (!detail.versions.length) {
-    await api.createEsVersion(detail.id, { name: t('entrySheet.base') })
-    detail = await api.getEntrySheet(detail.id)
-  }
-  return detail
-}
-
 async function load() {
   loading.value = true
   try {
     offers.value = await api.listOffers()
-    applyDetail(await baseSheet())
+    applyDetail(await loadBaseSheet())
   } catch (e) {
     toast(t('entrySheet.loadFailed', { message: e.message }), 'err')
   } finally {
@@ -342,6 +330,14 @@ async function removeVersion() {
   }
 }
 
+// AI 生成 writes a box of a 自己PR・志望動機 card for the company the shown version is linked to
+function aiFor(q) {
+  const v = version.value
+  if (!v?.offer_id || !canGenerate(q)) return null
+  return async (current, instruction) =>
+    (await api.generateEsAnswer(sheet.value.id, v.id, q.id, { current, instruction })).text
+}
+
 function selectVersion(id) {
   versionId.value = id
   router.replace({ query: id === baseVersion.value?.id || id == null ? {} : { version: id } })
@@ -351,12 +347,6 @@ function selectVersion(id) {
 
 <template>
   <div class="page">
-    <div class="page-head">
-      <div>
-        <h1>{{ $t('entrySheet.title') }}</h1>
-      </div>
-    </div>
-
     <div v-if="loading" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
@@ -480,7 +470,7 @@ function selectVersion(id) {
                       <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">
                         <EsField
                           v-for="q in row" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
-                          @input="(t) => setDraft(q, t)"
+                          :generate="aiFor(q)" @input="(t) => setDraft(q, t)"
                         />
                       </div>
                     </div>

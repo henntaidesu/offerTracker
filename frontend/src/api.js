@@ -132,6 +132,8 @@ export const api = {
   deleteEsVersion: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${id}`),
   saveEsAnswer: (sheetId, versionId, questionId, text, keepalive = false) =>
     request('PUT', `/entry-sheets/${sheetId}/versions/${versionId}/answers/${questionId}`, { text }, { keepalive }),
+  generateEsAnswer: (sheetId, versionId, questionId, data) =>
+    request('POST', `/entry-sheets/${sheetId}/versions/${versionId}/answers/${questionId}/generate`, data),
   createEsCard: (sheetId, name, kind = 'education') => request('POST', `/entry-sheets/${sheetId}/cards`, { name, kind }),
   renameEsCard: (sheetId, id, name) => request('PATCH', `/entry-sheets/${sheetId}/cards/${id}`, { name }),
   deleteEsCard: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/cards/${id}`),
