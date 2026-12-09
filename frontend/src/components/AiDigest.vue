@@ -34,7 +34,7 @@ const when = (iso, allDay) => `${iso.slice(5, 10).replace('-', '/')}${allDay || 
         <span class="kind">{{ $t(`analyze.kind.${a.kind}`) }}</span>
         <span class="title">{{ a.title }}</span>
         <span v-if="a.confirmed_at" class="ok">✓ {{ $t('analyze.confirmed') }}</span>
-        <span v-else-if="countdown(a)" class="cd num" :class="countdown(a).level">⏱ {{ countdown(a).text }}</span>
+        <span v-else-if="countdown(a)" class="cd num" :class="[countdown(a).level, { soft: countdown(a).soft }]" :title="$t('analyze.countdown.tip')">⏱ {{ countdown(a).text }}</span>
       </li>
       <li
         v-for="sc in ai.schedules" :key="sc.id" :class="{ done: sc.state, loc: marked.has(sc.id), on: active === sc.id }"
@@ -43,7 +43,7 @@ const when = (iso, allDay) => `${iso.slice(5, 10).replace('-', '/')}${allDay || 
         <span class="dot" :style="{ background: SCHEDULE_MAP[sc.type]?.color }" />
         <span class="kind">{{ SCHEDULE_MAP[sc.type]?.label ?? sc.type }}</span>
         <span class="title">{{ sc.title }}</span>
-        <span class="num when">{{ when(sc.start_at, sc.all_day) }}</span>
+        <span class="num when">{{ when(sc.start_at, sc.all_day) }}{{ sc.due_time ? ` ${sc.due_time}` : '' }}</span>
         <span v-if="sc.state === 'added'" class="ok">✓ {{ $t('analyze.scheduleAdded') }}</span>
       </li>
     </ul>
@@ -79,4 +79,6 @@ const when = (iso, allDay) => `${iso.slice(5, 10).replace('-', '/')}${allDay || 
 .cd { flex: none; margin-left: auto; padding: 0 7px; border-radius: 999px; font-size: 11px; line-height: 18px; white-space: nowrap; background: var(--surface-3); color: var(--text-2); }
 .cd.soon { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .cd.urgent, .cd.over { background: var(--danger-soft); color: var(--danger); }
+/* no deadline is known: the time is only a guide */
+.cd.soft { background: none; box-shadow: inset 0 0 0 1px var(--surface-3); }
 </style>

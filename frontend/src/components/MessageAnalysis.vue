@@ -6,7 +6,7 @@ import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, applyMypage, confirmAction, confirmWaiting, countdown, handleBy, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, applyMypage, confirmAction, confirmWaiting, countdown, handleBy, shortWhen, withDueTime, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { outbox, refreshOutbox } from '../outbox'
 import { SCHEDULE_MAP, formatDate, formatDateTime, scheduleTime } from '../constants'
@@ -98,12 +98,13 @@ async function setWaiting(w, undo) {
   await confirmWaiting(props.offer.id, w, undo)
   delete confirmingWaiting[w]
 }
-// "12/12 10:00", or "12/12" for a whole day
-const shortDue = (due) => `${due.slice(5, 10).replace('-', '/')}${due.length > 10 ? ` ${due.slice(11, 16)}` : ''}`
 // the edge and the deadline chip follow the countdown (an open one), or plain grey (a confirmed one)
 const level = (a) => (a.confirmed_at ? '' : countdown(a)?.level ?? '')
-// a 日程 the AI found counts down like a to-do, to its start
-const target = (sc) => ({ created_at: sc.created_at ?? result.value?.created_at, due: sc.all_day ? sc.start_at.slice(0, 10) : sc.start_at.slice(0, 16) })
+// a 日程 the AI found counts down like a to-do, to its start (a 截止 with a clock time: to that time, not to the end of the day)
+const target = (sc) => ({
+  created_at: sc.created_at ?? result.value?.created_at,
+  due: sc.due_time ? `${sc.start_at.slice(0, 10)}T${sc.due_time}` : sc.all_day ? sc.start_at.slice(0, 10) : sc.start_at.slice(0, 16),
+})
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
 function view(a) {
@@ -122,13 +123,13 @@ async function setConfirmed(a, undo) {
 const checking = ref(null)
 
 function toCalendar(a) {
-  checking.value = { id: a.id, draft: a.draft, add: (body) => scheduleAction(props.offer.id, a.id, body) }
+  checking.value = { id: a.id, draft: withDueTime(a.draft, a.due.slice(11, 16)), add: (body) => scheduleAction(props.offer.id, a.id, body) }
 }
 
 // a 日程 the AI found: added to the company's 日程 (after the check), ignored, or taken back from ignored
 async function decide(sc, op) {
   if (op === 'add') {
-    checking.value = { id: sc.id, draft: sc, add: (body) => decideSchedule(props.offer.id, sc.id, 'add', body) }
+    checking.value = { id: sc.id, draft: withDueTime(sc, sc.due_time), add: (body) => decideSchedule(props.offer.id, sc.id, 'add', body) }
     return
   }
   deciding[sc.id] = true
@@ -237,9 +238,9 @@ watch(
             <span class="prio">{{ $t(`analyze.priority.${a.priority}`) }}</span>
             <span class="tag kind">{{ $t(`analyze.kind.${a.kind}`) }}</span>
             <strong class="title">{{ a.title }}</strong>
-            <span v-if="a.due || (!a.confirmed_at && countdown(a))" class="dl num" :class="level(a)" :title="$t('analyze.countdown.tip')">
+            <span v-if="a.due || (!a.confirmed_at && countdown(a))" class="dl num" :class="[level(a), { soft: !a.confirmed_at && countdown(a)?.soft }]" :title="$t('analyze.countdown.tip')">
               <template v-if="!a.confirmed_at && countdown(a)">⏱ </template>
-              <template v-if="a.due">{{ shortDue(a.due) }}</template>
+              <template v-if="a.due">{{ shortWhen(a.due) }}</template>
               <template v-if="a.due && !a.confirmed_at && countdown(a)"> · </template>
               <template v-if="!a.confirmed_at && countdown(a)">{{ countdown(a).text }}</template>
             </span>
@@ -287,7 +288,7 @@ watch(
             <div class="top">
               <span class="stype">{{ SCHEDULE_MAP[sc.type]?.label ?? sc.type }}</span>
               <strong class="title">{{ sc.title }}</strong>
-              <span class="when num">🕒 {{ formatDate(sc.start_at) }} {{ scheduleTime(sc) }}</span>
+              <span class="when num">🕒 {{ formatDate(sc.start_at) }} {{ scheduleTime(sc) }}{{ sc.due_time ? ` ${sc.due_time}` : '' }}</span>
               <span v-if="sc.location" class="where muted">📍 {{ sc.location }}</span>
               <template v-if="sc.state === 'added'">
                 <span class="done-tag">✓ {{ $t('analyze.scheduleAdded') }}</span>
@@ -408,6 +409,8 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .dl.soon { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .dl.urgent, .dl.over { background: var(--danger-soft); color: var(--danger); }
 .dl.over { font-weight: 600; }
+/* no deadline is known: the time is only a guide */
+.dl.soft { background: none; box-shadow: inset 0 0 0 1px var(--surface-3); }
 /* the confirmed ones come last, under a heading of their own */
 .actions > li.done-head { padding: 8px 2px 0; border: 0; background: none; font-size: 12px; font-weight: 600; color: var(--muted); }
 .done-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }

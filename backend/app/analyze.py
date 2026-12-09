@@ -11,10 +11,11 @@ it gets the saved one (summary, to-dos with their ids, what is awaited) and only
 new to-dos, the old ones the news made obsolete (resolved) and the updated waiting list. "Analyze from scratch" (full) reads it all
 again. analyze_all does the incremental analysis for every company that has something new.
 
-Saved result: {summary, actions: [{id, title, detail, kind, priority, due, source, ref_id, url, confirmed_at}], schedules: [{id,
-type, title, start_at, end_at, all_day, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
+Saved result: {summary, actions: [{id, title, detail, kind, priority, due, advised, source, ref_id, url, confirmed_at}], schedules: [{id,
+type, title, start_at, end_at, all_day, due_time, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
 mypage: {url, account, password, source, ref_id} | null, analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
-ignores it; one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
+ignores it; advised = the earlier day the company recommends a to-do to be done by (None without one); due_time = the clock
+time ("10:00") of a 截止 that has one (a 截止日程 itself keeps the day only); one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
 mypage = the login of the company's own 採用マイページ as the messages and mails give it; saving an analysis puts it into the
 company's 会社マイページ card only when the user confirms it on the AI 分析 page (apply_mypage); get_analysis tells which
 fields the card does not hold yet (differs).
@@ -81,7 +82,8 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - 截止已过、但看不出求职者处理过的，仍然列出，在 detail 里说明已过期、宜尽快联系对方。
 - 今天是 {today}（{weekday}曜日）；时间一律是日本当地时间。相对的期限（「受信から7日以内」「明日まで」「来週月曜」）按那条消息 / 邮件的发送日换算成具体日期，查下面的日历，不要心算；「近日中」「できるだけ早く」这类没有确定日子的，due 写 null。
 - 日历：{calendar}
-- due：这件事的截止或发生的时间，YYYY-MM-DD；有具体时刻时写成 YYYY-MM-DDTHH:MM；没有明确时间写 null。
+- due：这件事的截止或发生的时间，YYYY-MM-DD；有具体时刻时写成 YYYY-MM-DDTHH:MM（原文写了「10:00〆」这样的时刻就必须带上）；没有明确时间写 null。为某场已定时间的活动要做的事（预约 / 报名参加、事前准备）而原文没写它自己的截止时，due 写那场活动开始的时间（最迟要在那之前做完），并在 detail 里说明原文没写截止。
+- advised：对方建议 / 推荐在比 due 更早的日子前做完（如「12月25日までに完了することを強く推奨」），或截止前有一段办不了的期间（如「12/28～1/4 は受検できません」）使得实际上要更早做完时，写那个更早的日期，格式同 due；没有就写 null。不要自己估一个。
 - priority：high（已过期，或 3 天内到期 / 到时，或拖下去会错过机会）、medium（一周内）、low（其余，包括没有期限的）。
 - kind：reply（回复 / 选择日程 / 报名）、contact（求职者要主动发邮件 / 联系对方，如对方说「希望进入选考请另行邮件联系」）、submit（提交材料、ES）、test（适性检查、Web テスト、动画视聴的受検）、attend（出席面试、说明会、面谈）、prepare（准备）、other。
 - source、ref_id：这件事来自哪一条，source 填 "message" 或 "mail"，ref_id 填它标题里 # 后面的数字；说不准两个都填 null。
@@ -96,7 +98,7 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - digests：给上面{digest_scope}的每一条消息 / 邮件各写一句要点（40 字内）：对方说了什么、要求求职者做什么、有什么日期；求职者自己发的写他说了什么。source、ref_id 同 actions。只是平台自动通知、没有实际内容的也要写一句（如「平台自动通知：对方查看了你的资料」）。
 - summary、title、detail、waiting、digests 的语言：{note_lang}。
 - actions 按紧急程度排序，最多 {limit} 项。没有需要求职者做的事时 actions 为空数组，summary 里说明现在只需等待。
-只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "mypage": {{"url": "URL3", "account": "L2027001234", "password": "Ab3dE9xY", "source": "mail", "ref_id": 118}}, "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
+只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "advised": null, "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "advised": "2026-12-05", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "mypage": {{"url": "URL3", "account": "L2027001234", "password": "Ab3dE9xY", "source": "mail", "ref_id": 118}}, "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
 
 
 def message_text(r: sqlite3.Row) -> str:
@@ -169,7 +171,7 @@ def previous_text(previous: dict) -> str:
     lines = ["之前的分析：", f"概况：{previous['summary']}"]
     if previous["actions"]:
         lines.append("待办（[编号] 标题（截止）：说明）：")
-        lines += [f"- [{a['id']}] {a['title']}" + (f"（截止 {a['due']}）" if a["due"] else "") + (f"：{a['detail']}" if a["detail"] else "")
+        lines += [f"- [{a['id']}] {a['title']}" + (f"（截止 {a['due']}）" if a["due"] else "") + (f"（建议 {a['advised']} 前）" if a.get("advised") else "") + (f"：{a['detail']}" if a["detail"] else "")
                   for a in previous["actions"]]
     if previous["schedules"]:
         lines.append("日程（[编号] 时间 类型 标题）：")
@@ -233,6 +235,14 @@ def source_ref(item: dict, ids: dict[str, set[int]]) -> tuple[str | None, int | 
     return (source, ref_id) if ref_id in ids.get(source, ()) else (None, None)
 
 
+def when_text(value) -> str | None:
+    """A due / advised time of the model's answer as it is saved: YYYY-MM-DD, or YYYY-MM-DDTHH:MM when it has a clock time."""
+    when = read_when(value) if value else None
+    if when is None:
+        return None
+    return when.date().isoformat() if len(str(value).strip()) <= 10 else when.isoformat(timespec="minutes")
+
+
 def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict | None:
     """One to-do of the model's answer, cleaned up; None when it is not one (no title). ids = the ids that were read, by source."""
     if not isinstance(item, dict):
@@ -240,8 +250,9 @@ def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict 
     title = unmask(str(item.get("title") or ""), urls).strip()[:120]
     if not title:
         return None
-    due = read_when(item.get("due")) if item.get("due") else None
-    date_only = due is not None and len(str(item["due"]).strip()) <= 10
+    due, advised = when_text(item.get("due")), when_text(item.get("advised"))
+    if advised and due and advised[:10] >= due[:10]:  # only a day before the deadline says something the deadline does not
+        advised = None
     source, ref_id = source_ref(item, ids)
     return {
         "id": secrets.token_hex(4),
@@ -249,7 +260,8 @@ def action_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict 
         "detail": unmask(str(item.get("detail") or ""), urls).strip()[:800],
         "kind": item.get("kind") if item.get("kind") in KINDS else "other",
         "priority": item.get("priority") if item.get("priority") in PRIORITIES else "medium",
-        "due": None if due is None else due.date().isoformat() if date_only else due.isoformat(timespec="minutes"),
+        "due": due,
+        "advised": advised,
         "source": source,
         "ref_id": ref_id,
         "url": answer_url(item.get("url"), urls)[:1000],
@@ -264,11 +276,13 @@ def candidate_from_answer(item, urls: list[str], ids: dict[str, set[int]], now: 
     s = schedule_from_answer(item, urls)
     if s is None:
         return None
+    # a 截止日程 keeps the day only (normalize): the clock time the text gives ("10:00〆") is kept beside it, for the countdown
+    due_time = s.start_at.strftime("%H:%M") if s.due and not s.all_day else None
     data = normalize({**s.model_dump(include=set(SCHEDULE_KEYS)), "start_at": local_iso(s.start_at), "end_at": local_iso(s.end_at)})
     if is_past(data, now):
         return None
     source, ref_id = source_ref(item, ids)
-    return {"id": secrets.token_hex(4), **data, "source": source, "ref_id": ref_id, "quote": clip(item, "quote", 600, urls),
+    return {"id": secrets.token_hex(4), **data, "due_time": due_time, "source": source, "ref_id": ref_id, "quote": clip(item, "quote", 600, urls),
             "state": None, "schedule_id": None}
 
 

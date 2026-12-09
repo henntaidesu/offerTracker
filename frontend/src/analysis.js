@@ -9,8 +9,10 @@ import { toast } from './toast'
 export const analyses = reactive({})
 export const analyzing = reactive({})
 
-// A to-do with a deadline of its own (due) counts down to it. One without has to be handled within a time set by its
-// priority, counted from when it first came up (created_at): 紧急 1 day, 一般 2, 不急 3.
+// A to-do with a deadline of its own (due) counts down to it; when the company advises an earlier day (advised: "finish by
+// 12/25, nothing can be handed in from 12/28 on") it counts down to that day while it is still ahead. One without either has to be
+// handled within a time set by its priority, counted from when it first came up (created_at): 紧急 1 day, 一般 2, 不急 3; that one
+// is only a guide (soft), and is worded and drawn as such.
 export const HANDLE_DAYS = { high: 1, medium: 2, low: 3 }
 const HOUR = 3600000
 const DAY = 24 * HOUR
@@ -19,14 +21,24 @@ const DAY = 24 * HOUR
 export const clock = ref(Date.now())
 setInterval(() => (clock.value = Date.now()), 60000)
 
-/** When a to-do has to be handled (ms), null when it cannot be told. */
-export function handleBy(a) {
-  // a date-only deadline lasts the whole day
-  const by = a.due
-    ? new Date(a.due.length <= 10 ? `${a.due}T23:59:59` : a.due).getTime()
-    : a.created_at ? new Date(a.created_at).getTime() + (HANDLE_DAYS[a.priority] ?? HANDLE_DAYS.medium) * DAY : NaN
-  return Number.isNaN(by) ? null : by
+// a date-only time lasts the whole day
+const at = (when) => new Date(when.length <= 10 ? `${when}T23:59:59` : when).getTime()
+
+/** What a to-do counts down to: { by (ms), kind: 'advised' | 'due' | 'soft' }, null when it cannot be told. */
+function aim(a) {
+  const advised = a.advised ? at(a.advised) : NaN
+  if (advised > clock.value) return { by: advised, kind: 'advised' }
+  if (a.due) return Number.isNaN(at(a.due)) ? null : { by: at(a.due), kind: 'due' }
+  if (!Number.isNaN(advised)) return { by: advised, kind: 'due' } // the advised day is all there is, and it is over
+  const by = a.created_at ? new Date(a.created_at).getTime() + (HANDLE_DAYS[a.priority] ?? HANDLE_DAYS.medium) * DAY : NaN
+  return Number.isNaN(by) ? null : { by, kind: 'soft' }
 }
+
+/** When a to-do has to be handled (ms), null when it cannot be told. */
+export const handleBy = (a) => aim(a)?.by ?? null
+
+/** "12/12 10:00", or "12/12" for a whole day */
+export const shortWhen = (when) => `${when.slice(5, 10).replace('-', '/')}${when.length > 10 ? ` ${when.slice(11, 16)}` : ''}`
 
 function span(ms) {
   const d = Math.floor(ms / DAY)
@@ -36,13 +48,23 @@ function span(ms) {
   return t('analyze.countdown.m', { n: Math.max(1, Math.floor(ms / 60000)) })
 }
 
-/** The countdown of an open to-do: { text, level: 'over' | 'urgent' (under 12 hours) | 'soon' (under a day) | '' } or null. */
+/** The countdown of an open to-do: { text, level: 'over' | 'urgent' (under 12 hours) | 'soon' (under a day) | '', soft (no
+ * deadline is known: the time is only a guide) } or null. */
 export function countdown(a) {
-  const by = handleBy(a)
-  if (by == null) return null
-  const left = by - clock.value
-  if (left <= 0) return { text: t('analyze.countdown.over', { time: span(-left) }), level: 'over' }
-  return { text: t('analyze.countdown.left', { time: span(left) }), level: left < 12 * HOUR ? 'urgent' : left < DAY ? 'soon' : '' }
+  const to = aim(a)
+  if (to == null) return null
+  const left = to.by - clock.value
+  const soft = to.kind === 'soft'
+  if (left <= 0) return { text: t(soft ? 'analyze.countdown.softOver' : 'analyze.countdown.over', { time: span(-left) }), level: 'over', soft }
+  const text = to.kind === 'advised' ? t('analyze.countdown.advised', { date: shortWhen(a.advised), time: span(left) })
+    : t(soft ? 'analyze.countdown.soft' : 'analyze.countdown.left', { time: span(left) })
+  return { text, level: left < 12 * HOUR ? 'urgent' : left < DAY ? 'soon' : '', soft }
+}
+
+/** The 日程 a 加入日程 dialog starts from: a 截止日程 keeps the day only, so the clock time of the deadline goes into its note. */
+export function withDueTime(draft, time) {
+  if (!draft.due || !time || (draft.note ?? '').includes(time)) return draft
+  return { ...draft, note: [t('analyze.dueAt', { time }), draft.note].filter(Boolean).join('\n') }
 }
 
 /** What the AI 分析 says about one message or mail (source 'message' | 'mail'): { text (its one-line gist), actions (the to-dos
