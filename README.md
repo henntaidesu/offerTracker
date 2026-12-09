@@ -55,7 +55,7 @@
 
 ## 启动
 
-双击 `start.bat`（或在终端运行 `start.bat`）即可：
+在项目根目录的终端里运行 `npm start` 即可，会自动识别系统：macOS 运行 `mac-start.sh`，Windows 运行 `windows-start.bat`（也可以直接运行 / 双击对应的脚本）：
 
 - 首次运行会自动安装后端 / 前端依赖
 - 在同一个窗口中启动后端（http://localhost:10011）和前端（http://localhost:10010），浏览器打开 http://localhost:10010

@@ -1,0 +1,8 @@
+{
+  "name": "offer-tracker",
+  "private": true,
+  "description": "Launcher: `npm start` runs mac-start.sh on macOS and windows-start.bat on Windows",
+  "scripts": {
+    "start": "node start.js"
+  }
+}

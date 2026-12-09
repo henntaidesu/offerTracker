@@ -54,7 +54,7 @@ On the "Offer list" page, click "Sync from OfferBox" or "Sync from TechOffer":
 
 ## Startup
 
-Double-click `start.bat` (or run `start.bat` in a terminal):
+Run `npm start` in a terminal at the project root. It detects the OS and runs `mac-start.sh` on macOS or `windows-start.bat` on Windows (you can also run / double-click the matching script directly):
 
 - The first run automatically installs the backend and frontend dependencies
 - Starts the backend (http://localhost:10011) and the frontend (http://localhost:10010) in the same window, and opens http://localhost:10010 in the browser
