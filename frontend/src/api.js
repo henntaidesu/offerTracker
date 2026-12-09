@@ -102,6 +102,7 @@ export const api = {
   addAnalysisSchedule: (offerId, sid, body) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/add`, body), // a 日程 the AI found goes into the company's 日程 (body = as checked): returns the analysis
   ignoreAnalysisSchedule: (offerId, sid) => request('POST', `/offers/${offerId}/analysis/schedules/${sid}/ignore`),
   restoreAnalysisSchedule: (offerId, sid) => request('DELETE', `/offers/${offerId}/analysis/schedules/${sid}/ignore`), // takes the ignoring back
+  applyMypage: (offerId, fields) => request('POST', `/offers/${offerId}/analysis/mypage/apply`, { fields }), // the マイページ login the AI found (fields: url / account / password, null = all) goes into the 会社マイページ card: returns the analysis
   uploadImage: (offerId, file, groupId, onProgress) =>
     uploadFile(`/offers/${offerId}/images` + query({ name: file.name, group_id: groupId }), file, onProgress),
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),

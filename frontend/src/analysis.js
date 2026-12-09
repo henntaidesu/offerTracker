@@ -155,6 +155,18 @@ export async function decideSchedule(offerId, scheduleId, op, body) {
   }
 }
 
+/** 填入: the マイページ login the AI found goes into the company's 会社マイページ card (fields: 'url' / 'account' / 'password',
+ * null = all it found): true when it was saved. */
+export async function applyMypage(offerId, fields = null) {
+  try {
+    analyses[offerId] = await api.applyMypage(offerId, fields)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
 // ---- the global 分析: every company's new messages and mails, one after the other, run by the backend ----
 
 // the run as the backend reports it (null until asked): {state, total, done, updated, failed, running, done_ids, pending, ...}

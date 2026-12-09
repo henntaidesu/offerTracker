@@ -13,8 +13,11 @@ again. analyze_all does the incremental analysis for every company that has some
 
 Saved result: {summary, actions: [{id, title, detail, kind, priority, due, source, ref_id, url, confirmed_at}], schedules: [{id,
 type, title, start_at, end_at, all_day, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
-analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
+mypage: {url, account, password, source, ref_id} | null, analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
 ignores it; one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
+mypage = the login of the company's own 採用マイページ as the messages and mails give it; saving an analysis puts it into the
+company's 会社マイページ card only when the user confirms it on the AI 分析 page (apply_mypage); get_analysis tells which
+fields the card does not hold yet (differs).
 A 视频分析 (media.py) adds to-dos too: source "media", ref_id the file (offer_images), contact = an address the video gives
 to write to; reading the messages and mails again keeps them, and a later incremental run may mark them done (resolved).
 Older analyses lack some keys (message_id instead of source / ref_id, no ids, latest_message_id / latest_mail_id instead of analyzed,
@@ -58,6 +61,7 @@ MAX_KEPT = 2 * MAX_ACTIONS  # to-dos of an incremental analysis: the earlier one
 MAX_SCHEDULES = 15  # 日程 the model may list in one run
 MAX_SCHEDULES_KEPT = 2 * MAX_SCHEDULES
 SCHEDULE_KEYS = ("type", "title", "start_at", "end_at", "all_day", "due", "location", "url", "note")
+MYPAGE_FIELDS = ("url", "account", "password")  # the analysis' mypage -> the offer's mypage_url / mypage_account / mypage_password
 
 INCREMENTAL_RULES = """- 这是增量分析：「之前的分析」是读完更早的往来后得出的结论，「新往来」只含这之后新增的消息和邮件，更早的往来不再提供。
 - actions 和 schedules 只列由新往来产生的新条目；之前的待办和日程（带编号）不要重复列，即使还没做。
@@ -87,11 +91,12 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - schedules：求职者要出席或赶上的日历条目 —— 面试 / 面谈 / 说明会 / 笔试 / 实习的时间，以及各种截止（ES 或材料提交、回复 / 报名 / 选日程、动画视聴、适性检查受検期限、マイページ登録）。和 actions 可以同时出现（actions 写要做的事，schedules 写日历上的时间点）。只取文中写明、或能确切换算出来的日期，不要猜；让求职者从多个候选日期里选、还没选定的候选日期不要列（正文里带「✓」的是求职者已选的）；已取消的、时间已经过去的、「求职者已有的日程」里已有的都不要列。最多 {sched_limit} 项。每一项的字段：
 {fields}
 - schedules 的每一项还要写 source、ref_id（规则同 actions），quote 摘自同一条消息 / 邮件的正文。
+- mypage：这家公司自己的招聘マイページ（求职者登录后报名活动、提交 ES、查看选考的网站，如「LIXIL My Page」）的登录信息，只照抄正文里写明的值，不要猜：url 写登录页链接的标记编号（如 "URL3"，没有就空字符串），account 写登录 ID / 会员番号 / 用作 ID 的邮箱地址，password 写（初始 / 临时）密码；ID 和密码原样照抄，不改大小写、不加空格。不要写 OfferBox、TECH OFFER 这类招聘平台本身的账号，也不要写适性检查 / Web テスト受検网站的账号。三项各自分开找：每一项取写出了它具体值的最新那条消息 / 邮件，可以来自不同的消息 / 邮件；后来的消息 / 邮件只说「パスワードは〇〇よりご確認ください」「ご登録のメールアドレス」「ご自身で設定したパスワード」这类、没写出具体值的，不算，仍用更早写明的值（如更早的邮件里发的「仮パスワード」）；整个往来都没写出具体值的那一项才写空字符串。source、ref_id 同 actions（取写着密码的那条，没有密码就取写着 ID 的那条）。往来里没有这类信息时 mypage 写 null。
 - summary：一两句话，说明现在进行到哪一步、眼下最要紧的是什么。
 - digests：给上面{digest_scope}的每一条消息 / 邮件各写一句要点（40 字内）：对方说了什么、要求求职者做什么、有什么日期；求职者自己发的写他说了什么。source、ref_id 同 actions。只是平台自动通知、没有实际内容的也要写一句（如「平台自动通知：对方查看了你的资料」）。
 - summary、title、detail、waiting、digests 的语言：{note_lang}。
 - actions 按紧急程度排序，最多 {limit} 项。没有需要求职者做的事时 actions 为空数组，summary 里说明现在只需等待。
-只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
+只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "mypage": {{"url": "URL3", "account": "L2027001234", "password": "Ab3dE9xY", "source": "mail", "ref_id": 118}}, "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
 
 
 def message_text(r: sqlite3.Row) -> str:
@@ -267,6 +272,28 @@ def candidate_from_answer(item, urls: list[str], ids: dict[str, set[int]], now: 
             "state": None, "schedule_id": None}
 
 
+def mypage_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict | None:
+    """The マイページ login of the model's answer; None when it gives none."""
+    if not isinstance(item, dict):
+        return None
+    found = {"url": answer_url(item.get("url"), urls)[:2000],
+             "account": unmask(str(item.get("account") or ""), urls).strip()[:200],
+             "password": str(item.get("password") or "").strip()[:200]}
+    if not any(found.values()):
+        return None
+    source, ref_id = source_ref(item, ids)
+    return {**found, "source": source, "ref_id": ref_id}
+
+
+def merge_mypage(old: dict | None, new: dict | None) -> dict | None:
+    """What a run found replaces the saved fields it gives; the others stay (a later mail may give only a new password)."""
+    if not old:
+        return new
+    if not new:
+        return {**{k: old[k] for k in MYPAGE_FIELDS}, "source": old["source"], "ref_id": old["ref_id"]}
+    return {**{k: new[k] or old[k] for k in MYPAGE_FIELDS}, "source": new["source"], "ref_id": new["ref_id"]}
+
+
 def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: bool = False) -> dict | None:
     """The analysis to save for a company, or None when it has nothing the saved analysis has not read (one DeepSeek call otherwise).
 
@@ -319,13 +346,14 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
     for c in (candidate_from_answer(i, urls, ids, now) for i in answered[:MAX_SCHEDULES]) if isinstance(answered, list) else ():
         if c and not any(same_schedule(k, c) for k in candidates):
             candidates.append(c)
+    mypage = mypage_from_answer(out.get("mypage"), urls, ids)
     resolved = out.get("resolved")
     # the model copies the ids as they were shown ([ab12cd34])
     resolved = ({str(r.get("id") if isinstance(r, dict) else r).strip().strip("[]【】 ") for r in resolved}
                 if isinstance(resolved, list) else set())
     # judged on the answer itself, before the fallbacks to the saved analysis: an answer with the wrong keys must not mark
     # the new mails as read while nothing was taken from them
-    if not (str(out.get("summary") or "").strip() or found or candidates or resolved
+    if not (str(out.get("summary") or "").strip() or found or candidates or resolved or mypage
             or (isinstance(out.get("waiting"), list) and out["waiting"])):
         raise HTTPException(502, detail={"code": "analyze.empty"})
     if previous:
@@ -360,8 +388,9 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
     # open before confirmed (a cut drops what the user has read already, never a new one), then what is overdue, then the
     # model's priority, then the date (whether one is overdue is not saved: it changes with time)
     actions.sort(key=lambda a: (bool(a["confirmed_at"]), not is_overdue(a["due"], now), PRIORITIES.index(a["priority"]), a["due"] or "9999"))
+    # what earlier runs found stays (a full run may not reach the oldest mails again)
     return {"summary": summary, "actions": actions[:MAX_KEPT if previous else MAX_ACTIONS], "schedules": schedules, "waiting": waiting,
-            "analyzed": analyzed, "digests": digests, "lang": lang}
+            "mypage": merge_mypage((old or {}).get("mypage"), mypage), "analyzed": analyzed, "digests": digests, "lang": lang}
 
 
 def analysis_dict(row: sqlite3.Row) -> dict:
@@ -408,6 +437,10 @@ def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
     out["waiting_confirmed"] = {w: at for w, at in (out.get("waiting_confirmed") or {}).items() if w in out["waiting"]}
     out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have)}
                         for c in out.get("schedules", []) if not is_past(c, now)]
+    # differs = the fields found that the 会社マイページ card does not hold (empty there or something else): 填入 writes them
+    if m := out.get("mypage"):
+        card = db.execute("SELECT mypage_url, mypage_account, mypage_password FROM offers WHERE id = ?", (offer_id,)).fetchone()
+        out["mypage"] = {**m, "differs": [k for k in MYPAGE_FIELDS if m[k] and card and card[f"mypage_{k}"] != m[k]]}
     # a to-do with a date can be put on the calendar: on_calendar = "added" (by its button, the 日程 is still there),
     # "exists" (the calendar has it already) or None; draft = the 日程 it would make, what the user checks before adding it
     ids = {h["id"] for h in have}
@@ -453,8 +486,10 @@ def stored_schedule(c: dict) -> dict:
 
 def stored(analysis: dict) -> dict:
     """An analysis as it is saved: without what get_analysis works out when it reads (created_at, the duplicate flags)."""
+    mypage = analysis.get("mypage")
     return {**{k: v for k, v in analysis.items() if k != "created_at"}, "schedules": [stored_schedule(c) for c in analysis["schedules"]],
-            "actions": [stored_action(a) for a in analysis["actions"]]}
+            "actions": [stored_action(a) for a in analysis["actions"]],
+            "mypage": {k: v for k, v in mypage.items() if k != "differs"} if mypage else None}
 
 
 def check_offer(db: sqlite3.Connection, offer_id: int) -> sqlite3.Row:
@@ -488,6 +523,13 @@ def claimed(offer_id: int):
     finally:
         with _busy_lock:
             _busy.discard(offer_id)
+
+
+def set_mypage(db: sqlite3.Connection, offer_id: int, changes: dict[str, str]) -> None:
+    """Writes fields of the 会社マイページ card (url / account / password -> value); not committed."""
+    if changes:
+        db.execute(f"UPDATE offers SET {', '.join(f'mypage_{k} = ?' for k in changes)}, updated_at = ? WHERE id = ?",
+                   (*changes.values(), now_iso(), offer_id))
 
 
 def save_analysis(db: sqlite3.Connection, offer_id: int, content: dict) -> None:
@@ -552,6 +594,19 @@ def confirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depen
 def unconfirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Takes the 已确认 of a to-do back (its card opens again). Returns the analysis."""
     return set_confirmed(db, offer_id, action_id, None)
+
+
+@router.post("/offers/{offer_id}/analysis/mypage/apply")
+def apply_mypage(offer_id: int, fields: list[str] | None = Body(None, embed=True), db: sqlite3.Connection = Depends(get_db)):
+    """填入: the マイページ login the analysis found goes into the 会社マイページ card, as the user confirmed it on the AI 分析
+    page: the given fields (url / account / password), all it found without; the others stay. Returns the analysis."""
+    analysis = get_analysis(db, offer_id)
+    if analysis is None or not analysis.get("mypage"):
+        raise HTTPException(404, detail={"code": "analyze.not_found"})
+    found = analysis["mypage"]
+    set_mypage(db, offer_id, {k: found[k] for k in MYPAGE_FIELDS if found[k] and (fields is None or k in fields)})
+    db.commit()
+    return get_analysis(db, offer_id)
 
 
 @router.post("/offers/{offer_id}/analysis/waiting/confirm")

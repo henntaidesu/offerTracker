@@ -6,7 +6,7 @@ import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, confirmAction, confirmWaiting, countdown, handleBy, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, applyMypage, confirmAction, confirmWaiting, countdown, handleBy, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { outbox, refreshOutbox } from '../outbox'
 import { SCHEDULE_MAP, formatDate, formatDateTime, scheduleTime } from '../constants'
@@ -158,6 +158,23 @@ async function refreshSchedules() {
   } catch (e) {
     toast(e.message, 'err')
   }
+}
+
+// the 会社マイページ login the AI read (url / account / password). It goes into the company's card only when the user confirms it
+// here (填入, one field or all of them); differs = the fields the card does not hold yet (empty there, or something else)
+const MYPAGE_FIELDS = ['url', 'account', 'password']
+const mypage = computed(() => result.value?.mypage ?? null)
+const filling = ref(false)
+async function fillMypage(fields = null) {
+  const m = mypage.value
+  filling.value = true
+  if (await applyMypage(props.offer.id, fields)) {
+    // the card on 概览 shows the offer this page has
+    const filled = MYPAGE_FIELDS.filter((k) => m[k] && (!fields || fields.includes(k)))
+    emit('update:offer', { ...props.offer, ...Object.fromEntries(filled.map((k) => [`mypage_${k}`, m[k]])) })
+    toast(t('analyze.mypage.done'))
+  }
+  filling.value = false
 }
 
 // 从头分析 sends everything to the AI again, so it asks first
@@ -313,6 +330,31 @@ watch(
         </ul>
       </div>
 
+      <div v-if="mypage" class="mypage">
+        <h4 class="sec">{{ $t('analyze.mypage.title') }}</h4>
+        <dl>
+          <div v-for="k in MYPAGE_FIELDS.filter((k) => mypage[k])" :key="k" :class="{ differs: mypage.differs?.includes(k) }">
+            <dt>{{ $t(`offerDetail.mypage.${k}`) }}</dt>
+            <dd :class="{ num: k !== 'url' }">
+              <a v-if="k === 'url'" :href="mypage.url" target="_blank" rel="noopener noreferrer" class="link">{{ mypage.url }} ↗</a>
+              <template v-else>{{ mypage[k] }}</template>
+              <template v-if="mypage.differs?.includes(k)">
+                <span v-if="offer[`mypage_${k}`]" class="dup-tag" :title="$t('analyze.mypage.differsTip', { value: offer[`mypage_${k}`] })">{{ $t('analyze.mypage.differs') }}</span>
+                <button type="button" class="link" :disabled="filling" @click="fillMypage([k])">{{ $t('analyze.mypage.fillOne') }}</button>
+              </template>
+              <span v-else class="done-tag">✓ {{ $t('analyze.mypage.filled') }}</span>
+            </dd>
+          </div>
+        </dl>
+        <div class="ops">
+          <button v-if="itemOf(mypage)" type="button" class="link" @click="view(mypage)">{{ $t(mypage.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
+          <span class="spacer" />
+          <button v-if="mypage.differs?.length" type="button" class="btn primary sm" :disabled="filling" :title="$t('analyze.mypage.fillTip')" @click="fillMypage()">
+            {{ $t('analyze.mypage.fill') }}
+          </button>
+        </div>
+      </div>
+
       <footer>
         <span class="muted note">{{ $t('analyze.footer', { time: formatDateTime(result.created_at), basis }) }}</span>
       </footer>
@@ -400,6 +442,12 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .waiting li .btn { flex: none; }
 .waiting li.done .wtext { opacity: .55; }
 .waiting li.done::before { background: var(--ok); box-shadow: none; }
+/* the 会社マイページ login the AI read: label / value rows */
+.mypage dl { margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.mypage dl > div { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.mypage dt { flex: none; width: 52px; color: var(--muted); }
+.mypage dd { margin: 0; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; user-select: all; }
+.mypage dd .dup-tag { user-select: none; }
 footer { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
 .note { flex: 1; min-width: 0; font-size: 11px; line-height: 1.6; }
 </style>
