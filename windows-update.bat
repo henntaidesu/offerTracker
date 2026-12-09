@@ -1,7 +1,8 @@
 @echo off
 setlocal
 rem Offer Tracker - update from git (Windows)
-rem Pulls the latest code (fast-forward only) and installs the dependencies that changed.
+rem Looks for a new version, shows what changed and asks before installing it (fast-forward pull + the dependencies
+rem that changed). After the update the app is (re)started with windows-start.bat.
 rem The app can also be updated from Settings / System / Update.
 echo ========================================
 echo   Offer Tracker - update
@@ -9,6 +10,7 @@ echo ========================================
 echo.
 
 set "ROOT=%~dp0"
+set "WEB_PORT=10010"
 set "API_PORT=10011"
 set "GIT_TERMINAL_PROMPT=0"
 cd /d "%ROOT%"
@@ -23,6 +25,31 @@ if not exist ".git" (
     echo         Get the app with: git clone https://github.com/henntaidesu/offerTracker
     goto :fail
 )
+git rev-parse --abbrev-ref @{u} >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] The current branch has no remote branch to update from.
+    goto :fail
+)
+
+echo [1/4] Checking for updates ...
+git fetch --quiet
+if errorlevel 1 (
+    echo [ERROR] git fetch failed ^(no network?^).
+    goto :fail
+)
+for /f "delims=" %%N in ('git rev-list --count HEAD..@{u}') do set "BEHIND=%%N"
+for /f "delims=" %%N in ('git rev-list --count @{u}..HEAD') do set "AHEAD=%%N"
+if "%BEHIND%"=="0" (
+    echo.
+    echo Already up to date.
+    git log -1 --format="  %%h %%s"
+    goto :done
+)
+
+echo.
+echo %BEHIND% new update(s):
+git log --format="  %%h %%s" HEAD..@{u}
+echo.
 
 rem ---- a pull could overwrite local edits, so they have to be committed or stashed first ----
 set "DIRTY="
@@ -34,79 +61,67 @@ if defined DIRTY (
     echo Commit them, or put them aside with: git stash  ^(bring them back later with: git stash pop^)
     goto :fail
 )
+if not "%AHEAD%"=="0" (
+    echo [ERROR] There are %AHEAD% local commit^(s^) that are not on the server, so the update cannot fast-forward.
+    goto :fail
+)
+
+rem ---- nothing is installed without the user's OK ----
+set "ANSWER=Y"
+set /p "ANSWER=Update now? The running app will be restarted. [Y/n] "
+if /i "%ANSWER:~0,1%"=="n" (
+    echo Update cancelled.
+    goto :done
+)
 
 for /f "delims=" %%H in ('git rev-parse HEAD') do set "OLD=%%H"
-for /f "delims=" %%B in ('git rev-parse --abbrev-ref HEAD') do set "BRANCH=%%B"
-echo [1/3] Pulling from git ^(%BRANCH%^) ...
-git pull --ff-only
+echo [2/4] Pulling from git ...
+git merge --ff-only --quiet @{u}
 if errorlevel 1 (
-    echo [ERROR] git pull failed ^(no network, or local commits that are not on the server^).
+    echo [ERROR] git pull failed.
     goto :fail
 )
 for /f "delims=" %%H in ('git rev-parse HEAD') do set "NEW=%%H"
 
-if "%OLD%"=="%NEW%" (
-    echo.
-    echo Already up to date.
-    git log -1 --format="  %%h %%s"
-    goto :done
-)
-
-echo.
-echo New commits:
-git log --format="  %%h %%s" %OLD%..%NEW%
-echo.
-
-rem ---- backend dependencies (git diff --quiet exits 1 when the file changed) ----
-echo [2/3] Backend dependencies ...
+rem ---- dependencies (git diff --quiet exits 1 when the files changed) ----
+echo [3/4] Dependencies ...
 git diff --quiet %OLD% %NEW% -- backend/requirements.txt
 if errorlevel 1 (
-    where python >nul 2>&1
+    python -m pip install -r "backend\requirements.txt"
     if errorlevel 1 (
-        echo     python not found, skipped
-    ) else (
-        python -m pip install -r "backend\requirements.txt"
-        if errorlevel 1 (
-            echo [ERROR] pip install failed.
-            goto :fail
-        )
+        echo [ERROR] pip install failed.
+        goto :fail
     )
-) else (
-    echo     unchanged
 )
-
-rem ---- frontend dependencies (only when they were installed before; windows-start.bat installs them otherwise) ----
-echo [3/3] Frontend dependencies ...
 git diff --quiet %OLD% %NEW% -- frontend/package.json frontend/package-lock.json
-if errorlevel 1 (
-    if exist "frontend\node_modules" (
-        pushd frontend
-        call npm install
-        if errorlevel 1 (
-            popd
-            echo [ERROR] npm install failed.
-            goto :fail
-        )
+if errorlevel 1 if exist "frontend\node_modules" (
+    pushd frontend
+    call npm install
+    if errorlevel 1 (
         popd
-    ) else (
-        echo     not installed yet, windows-start.bat installs them
+        echo [ERROR] npm install failed.
+        goto :fail
     )
-) else (
-    echo     unchanged
+    popd
 )
 
 echo.
-echo ========================================
-echo   Updated.
+echo Updated to:
 git log -1 --format="  %%h %%s"
-set "RUNNING="
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do set "RUNNING=1"
-if defined RUNNING (
-    echo   The app is running: close it and run windows-start.bat again.
-) else (
-    echo   Start the app with windows-start.bat
+echo.
+
+rem ---- restart: stop the running app (its windows-start.bat window ends with it), then start it again here ----
+echo [4/4] Restarting the app ...
+for %%P in (%WEB_PORT% %API_PORT%) do (
+    for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%%P " ^| findstr LISTENING') do (
+        echo     stopping the app on port %%P ^(PID %%a^) ...
+        taskkill /T /F /PID %%a >nul 2>&1
+    )
 )
-echo ========================================
+rem the old start script stops the backend port once its frontend is gone: let it finish before the new one starts
+timeout /t 3 /nobreak >nul
+endlocal & call "%ROOT%windows-start.bat"
+exit /b 0
 
 :done
 echo.

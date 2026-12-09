@@ -9,6 +9,7 @@ import { confirmState } from './confirm'
 import { parseState } from './parseSchedule'
 import { reminders, startReminders } from './reminders'
 import { setupState } from './setup'
+import { dismissUpdate, lastCheck, updateAvailable, updateNotice, watchUpdates } from './systemUpdate'
 import { toasts } from './toast'
 
 const SIDE_KEY = 'side-collapsed'
@@ -18,6 +19,7 @@ const showNew = ref(false)
 const collapsed = ref(readCollapsed())
 
 startReminders(router)
+watchUpdates() // 自动检查更新: shows what the backend found; updating still waits for the user
 
 function readCollapsed() {
   try {
@@ -79,8 +81,17 @@ function onCreated(offer) {
         </RouterLink>
         <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
           <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
+          <span v-if="updateAvailable" class="nbadge update" :title="$t('nav.updateNotice', { n: lastCheck.behind })">↑</span>
         </RouterLink>
       </nav>
+      <!-- a new version was found: the user decides (the settings card lists the changes and asks before updating) -->
+      <div v-if="updateNotice" class="update-note">
+        <p>{{ $t('nav.updateNotice', { n: lastCheck.behind }) }}</p>
+        <div class="acts">
+          <RouterLink to="/settings#system" class="btn sm primary">{{ $t('nav.updateView') }}</RouterLink>
+          <button type="button" class="btn sm ghost" @click="dismissUpdate">{{ $t('nav.updateLater') }}</button>
+        </div>
+      </div>
       <button
         class="btn primary new"
         :title="collapsed ? $t('nav.newOffer') : null"
@@ -140,7 +151,15 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
   display: grid; place-items: center; background: var(--warn); color: #000; font-size: 11px; font-weight: 600;
 }
+.nbadge.update { background: var(--accent); color: #fff; }
+.update-note {
+  margin-top: auto; padding: 10px; border-radius: var(--radius-sm);
+  background: var(--accent-soft); border: 1px solid var(--border); font-size: 12px; line-height: 1.5;
+}
+.update-note p { margin: 0 0 8px; color: var(--text); }
+.update-note .acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .new { margin-top: auto; }
+.update-note + .new { margin-top: 8px; }
 .main { flex: 1; min-width: 0; }
 
 @media (min-width: 761px) {
@@ -153,6 +172,8 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   .side.collapsed .nav { justify-content: center; padding: 0; }
   .side.collapsed .nbadge { position: absolute; top: 2px; right: 4px; min-width: 14px; height: 14px; padding: 0 3px; font-size: 10px; }
   .side.collapsed .new { padding: 0; }
+  .side.collapsed .update-note { display: none; }
+  .side.collapsed .update-note + .new { margin-top: auto; }
 }
 
 .toasts { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
@@ -180,5 +201,7 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   .toggle { display: none; }
   nav { flex-direction: row; }
   .new { margin: 0 0 0 auto; padding: 0 10px; }
+  .update-note { display: none; }
+  .update-note + .new { margin: 0 0 0 auto; }
 }
 </style>

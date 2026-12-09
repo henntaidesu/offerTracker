@@ -97,6 +97,10 @@ export default {
     systemReason_frozen: '打包版（exe）不支持在线更新，请到 GitHub 下载新版本',
     systemReason_no_git: '没有找到 git，请先安装 Git 才能在线更新',
     systemReason_no_repo: '应用目录不是 git 仓库（需要用 git clone 获取），无法在线更新',
+    systemAutoCheck: '自动检查更新',
+    systemAutoCheckNote: '只检查并提醒，不会自动安装：发现新版本时侧边栏会提示，由你决定是否更新',
+    systemCheckedAt: '{time} 检查',
+    systemCheckFailed: '{time} 检查更新失败：{error}',
   },
   en: {
     aiTitle: 'AI model',
@@ -194,6 +198,10 @@ export default {
     systemReason_frozen: 'The packaged app (exe) cannot update itself. Download the new version from GitHub',
     systemReason_no_git: 'git was not found. Install Git to update from here',
     systemReason_no_repo: 'The app folder is not a git checkout (get it with git clone), so it cannot update itself',
+    systemAutoCheck: 'Check for updates automatically',
+    systemAutoCheckNote: 'Only checks and tells you, never installs: the sidebar shows a notice when a new version is out, and you decide whether to update',
+    systemCheckedAt: 'checked {time}',
+    systemCheckFailed: 'Checking for updates failed at {time}: {error}',
   },
   ja: {
     aiTitle: 'AI モデル',
@@ -291,5 +299,9 @@ export default {
     systemReason_frozen: 'パッケージ版（exe）はアプリ内から更新できません。GitHub から新しいバージョンをダウンロードしてください',
     systemReason_no_git: 'git が見つかりません。アプリ内から更新するには Git をインストールしてください',
     systemReason_no_repo: 'アプリのフォルダが git リポジトリではない（git clone で取得していない）ため、アプリ内から更新できません',
+    systemAutoCheck: '更新を自動で確認',
+    systemAutoCheckNote: '確認して知らせるだけで、自動ではインストールしません：新しいバージョンがあるとサイドバーに表示され、更新するかはあなたが決めます',
+    systemCheckedAt: '{time} に確認',
+    systemCheckFailed: '{time} の更新確認に失敗しました：{error}',
   },
 }

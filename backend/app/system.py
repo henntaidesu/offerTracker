@@ -3,7 +3,10 @@
 Only a git checkout can be updated here. Started with windows-start.bat / mac-start.sh the backend runs under
 backend/serve.py, which starts it again after an update (``restart``); started any other way, the update still pulls
 the code, but the app has to be started again by hand. The packaged exe has no checkout and is updated by downloading
-a new release. windows-update.bat / mac-update.sh do the same update from a terminal, with the app closed.
+a new release. windows-update.bat / mac-update.sh do the same update from a terminal.
+
+自动检查更新 (setting ``update_check``) only fetches and remembers what it found, for the page to show; installing
+always waits for the user to press 更新系统.
 """
 import os
 import shutil
@@ -11,10 +14,14 @@ import signal
 import subprocess
 import sys
 import threading
+import traceback
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+
+from .database import connect, get_settings, now_iso
 
 router = APIRouter(prefix="/api/system")
 
@@ -26,8 +33,13 @@ FRONTEND_DEPS = ("frontend/package.json", "frontend/package-lock.json")
 SHOWN_COMMITS = 30
 BOOT = uuid.uuid4().hex  # changes with every start: the page waits for a new one after /restart
 
-_updating = threading.Lock()
+CHECK_TICK = 60  # seconds between looks at whether an automatic update check is due
+
+_updating = threading.Lock()  # one git operation at a time: a check, or an update
 _restart = False
+_last_check: dict | None = None  # the latest check (by hand or automatic): what fetch() found, or the error
+_stop = threading.Event()
+_checker: threading.Thread | None = None
 
 
 def unsupported() -> str | None:
@@ -95,16 +107,74 @@ def fetch() -> dict:
 @router.get("/version")
 def version():
     reason = unsupported()
-    info = {"supported": reason is None, "reason": reason, "supervised": SUPERVISED, "boot": BOOT}
+    info = {"supported": reason is None, "reason": reason, "supervised": SUPERVISED, "boot": BOOT, "last_check": _last_check}
     if reason is None:
         info |= {"branch": git("rev-parse", "--abbrev-ref", "HEAD"), "current": commit("HEAD")}
     return info
 
 
+def record_check() -> dict:
+    """Fetches and remembers the result (or the error) as the latest check. The caller holds _updating."""
+    global _last_check
+    try:
+        _last_check = {**fetch(), "dirty": dirty_files(), "checked_at": now_iso()}
+    except HTTPException as e:
+        _last_check = {"error": e.detail, "checked_at": now_iso()}
+        raise
+    return _last_check
+
+
 @router.post("/check")
 def check():
     require_supported()
-    return {**fetch(), "dirty": dirty_files()}
+    if not _updating.acquire(blocking=False):
+        raise HTTPException(409, detail={"code": "errors.update_running"})
+    try:
+        return record_check()
+    finally:
+        _updating.release()
+
+
+# ---------- 自动检查更新 ----------
+
+def check_due(minutes: int) -> bool:
+    if not minutes:
+        return False
+    if _last_check is None:
+        return True
+    return datetime.now() - datetime.fromisoformat(_last_check["checked_at"]) >= timedelta(minutes=minutes)
+
+
+def _check_loop() -> None:
+    while not _stop.wait(CHECK_TICK):
+        db = connect()
+        try:
+            minutes = get_settings(db)["update_check"]
+        finally:
+            db.close()
+        if not check_due(minutes) or not _updating.acquire(blocking=False):
+            continue
+        try:
+            record_check()
+        except HTTPException:
+            pass  # offline etc.: remembered as the latest check, tried again after the next interval
+        except Exception:  # a broken check must not end the loop
+            traceback.print_exc()
+        finally:
+            _updating.release()
+
+
+def start_update_checker() -> None:
+    global _checker
+    if unsupported() or (_checker and _checker.is_alive()):
+        return
+    _stop.clear()
+    _checker = threading.Thread(target=_check_loop, name="update-checker", daemon=True)
+    _checker.start()
+
+
+def stop_update_checker() -> None:
+    _stop.set()
 
 
 @router.post("/update")
@@ -114,13 +184,13 @@ def update():
     if not _updating.acquire(blocking=False):
         raise HTTPException(409, detail={"code": "errors.update_running"})
     try:
-        state = fetch()
-        if dirty := dirty_files():
+        state = record_check()
+        if dirty := state["dirty"]:
             raise HTTPException(409, detail={"code": "errors.update_dirty", "params": {"files": ", ".join(dirty[:10])}})
         if state["ahead"]:
             raise HTTPException(409, detail={"code": "errors.update_diverged", "params": {"n": state["ahead"]}})
-        before = git("rev-parse", "HEAD")
-        if state["behind"]:
+        before, found = git("rev-parse", "HEAD"), state["behind"]
+        if found:
             git("merge", "--ff-only", "@{u}", timeout=120)
         after = git("rev-parse", "HEAD")
         if before == after:
@@ -139,11 +209,12 @@ def update():
             run([npm, "run", "build"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
 
         backend_changed = any(f.startswith("backend/") for f in changed)
+        state.update(behind=0, commits=[])  # state is _last_check: what it found is installed now
         return {
             "updated": True,
             "from": commit(before),
             "current": commit(after),
-            "commits": state["behind"],
+            "commits": found,
             "frontend_deps": frontend_deps,
             "backend_changed": backend_changed,
             "restart": backend_changed and SUPERVISED,  # the page calls /restart next

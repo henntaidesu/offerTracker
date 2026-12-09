@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
@@ -10,8 +10,10 @@ import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
 import { LOCALES, setLocale } from '../i18n'
 import { setupState } from '../setup'
+import { checkUpdate, lastCheck, loadSystem, runUpdate, updateBusy, updateState } from '../systemUpdate'
 
 const { t, te, locale } = useI18n()
+const route = useRoute()
 
 // The interface language switches at once (browser-local). The AI output language (settings.locale, first picked on
 // SetupDialog) decides what every AI run writes, so each change is asked first.
@@ -66,7 +68,7 @@ onMounted(async () => {
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
   loadTasks()
-  loadSystem()
+  openSystem()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
 })
 onUnmounted(() => {
@@ -357,83 +359,23 @@ async function testGmail() {
   }
 }
 
-// ---- 系统管理: the installed version and the update from git (backend/app/system.py) ----
-const system = ref(null) // {supported, reason, supervised, boot, branch, current}
-const updateInfo = ref(null) // the last check: {behind, ahead, commits, latest, dirty}
-const checkingUpdate = ref(false)
-const updating = ref(false)
-const restarting = ref(false)
-const updateBusy = computed(() => checkingUpdate.value || updating.value || restarting.value)
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// ---- 系统管理: version, 自动检查更新, and the update from git (state shared with App.vue's notice: systemUpdate.js) ----
+const UPDATE_CHECKS = [0, 60, 360, 1440] // minutes between automatic checks, 0 = off; they only look, never install
+const system = computed(() => updateState.system)
 
-async function loadSystem() {
-  try {
-    system.value = await api.systemVersion()
-  } catch (e) {
-    return toast(e.message, 'err')
-  }
-  if (system.value.supported) checkUpdate(true)
+// the sidebar notice links to #system: scroll the card into view once it is there
+async function showSystemCard() {
+  if (route.hash !== '#system') return
+  await nextTick()
+  document.getElementById('system')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+watch(() => route.hash, showSystemCard)
 
-// quiet = the check made when the page opens: a failure (e.g. offline) is not worth a toast
-async function checkUpdate(quiet = false) {
-  checkingUpdate.value = true
-  try {
-    updateInfo.value = await api.checkUpdate()
-  } catch (e) {
-    if (quiet !== true) toast(e.message, 'err')
-  } finally {
-    checkingUpdate.value = false
-  }
-}
-
-async function updateSystem() {
-  const ok = await confirmDialog(t('settings.systemUpdateConfirm'), {
-    title: t('settings.systemUpdateConfirmTitle'),
-    okText: t('settings.systemUpdateOk'),
-  })
-  if (!ok) return
-  updating.value = true
-  try {
-    const r = await api.updateSystem()
-    updateInfo.value = null
-    system.value = { ...system.value, current: r.current }
-    if (!r.updated) return toast(t('settings.systemNoUpdate'))
-    if (r.frontend_deps) toast(t('settings.systemFrontendDeps'))
-    if (r.manual_restart) return toast(t('settings.systemManualRestart'), 'err')
-    if (r.restart) {
-      await api.restartSystem()
-      return waitForRestart()
-    }
-    reloadSoon()
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    updating.value = false
-  }
-}
-
-// the backend is gone for a few seconds while backend/serve.py starts it again; a new boot id means the new one is up
-async function waitForRestart() {
-  restarting.value = true
-  const before = system.value.boot
-  const until = Date.now() + 120_000
-  while (Date.now() < until) {
-    await sleep(1500)
-    try {
-      if ((await api.systemVersion()).boot !== before) return reloadSoon()
-    } catch {
-      // still restarting
-    }
-  }
-  restarting.value = false
-  toast(t('settings.systemRestartTimeout'), 'err')
-}
-
-// the page loads again, so the updated frontend is what runs from now on
-function reloadSoon() {
-  toast(t('settings.systemDone'))
-  setTimeout(() => location.reload(), 1200)
+async function openSystem() {
+  await loadSystem()
+  showSystemCard()
+  // the page opens with what the automatic check found; with none (switched off, or not run yet) it looks now
+  if (system.value?.supported && !lastCheck.value) checkUpdate({ quiet: true })
 }
 </script>
 
@@ -693,7 +635,7 @@ function reloadSoon() {
         </div>
 
         <!-- 系统管理: version, and the update from git (git pull + changed deps, then the backend restarts) -->
-        <div v-if="system" class="card">
+        <div v-if="system" id="system" class="card">
           <div class="card-head"><h2>{{ $t('settings.systemTitle') }}</h2></div>
           <div class="card-body rows">
             <div class="row">
@@ -711,28 +653,43 @@ function reloadSoon() {
               <div class="ctl">
                 <div class="inline">
                   <button type="button" class="btn" :disabled="updateBusy" @click="checkUpdate()">
-                    {{ checkingUpdate ? $t('settings.systemChecking') : $t('settings.systemCheck') }}
+                    {{ updateState.checking ? $t('settings.systemChecking') : $t('settings.systemCheck') }}
                   </button>
-                  <button type="button" class="btn primary" :disabled="updateBusy || (updateInfo && !updateInfo.behind)" @click="updateSystem">
-                    {{ updating ? $t('settings.systemUpdating') : $t('settings.systemUpdateBtn') }}
+                  <button type="button" class="btn primary" :disabled="updateBusy || (lastCheck && !lastCheck.error && !lastCheck.behind)"
+                    @click="runUpdate">
+                    {{ updateState.updating ? $t('settings.systemUpdating') : $t('settings.systemUpdateBtn') }}
                   </button>
                 </div>
-                <p v-if="restarting" class="note">{{ $t('settings.systemRestarting') }}</p>
-                <template v-else-if="updateInfo">
-                  <p v-if="!updateInfo.behind" class="note">{{ $t('settings.systemUpToDate') }}</p>
+                <p v-if="updateState.restarting" class="note">{{ $t('settings.systemRestarting') }}</p>
+                <template v-else-if="lastCheck">
+                  <p v-if="lastCheck.error" class="note err">
+                    {{ $t('settings.systemCheckFailed', { time: clock(lastCheck.checked_at), error: backendText(lastCheck.error.code, lastCheck.error.params) }) }}
+                  </p>
+                  <p v-else-if="!lastCheck.behind" class="note">{{ $t('settings.systemUpToDate') }} · {{ $t('settings.systemCheckedAt', { time: clock(lastCheck.checked_at) }) }}</p>
                   <template v-else>
-                    <p class="note">{{ $t('settings.systemBehind', { n: updateInfo.behind }) }}</p>
+                    <p class="note">{{ $t('settings.systemBehind', { n: lastCheck.behind }) }}</p>
                     <ul class="commits">
-                      <li v-for="c in updateInfo.commits" :key="c.short">
+                      <li v-for="c in lastCheck.commits" :key="c.short">
                         <code>{{ c.short }}</code> {{ c.subject }} <span class="when">{{ clock(c.date) }}</span>
                       </li>
                     </ul>
                   </template>
-                  <p v-if="updateInfo.ahead" class="note err">{{ $t('settings.systemAhead', { n: updateInfo.ahead }) }}</p>
-                  <p v-if="updateInfo.dirty.length" class="note err">{{ $t('settings.systemDirty', { files: updateInfo.dirty.join(', ') }) }}</p>
+                  <p v-if="lastCheck.ahead" class="note err">{{ $t('settings.systemAhead', { n: lastCheck.ahead }) }}</p>
+                  <p v-if="lastCheck.dirty?.length" class="note err">{{ $t('settings.systemDirty', { files: lastCheck.dirty.join(', ') }) }}</p>
                 </template>
                 <p v-if="!system.supervised" class="note">{{ $t('settings.systemNotSupervised') }}</p>
                 <p class="note">{{ $t('settings.systemScriptHint') }}</p>
+              </div>
+            </div>
+            <div v-if="system.supported" class="row">
+              <div class="label">{{ $t('settings.systemAutoCheck') }}</div>
+              <div class="ctl">
+                <select class="input auto-check" :value="settings.update_check" @change="save({ update_check: Number($event.target.value) })">
+                  <option v-for="m in UPDATE_CHECKS" :key="m" :value="m">
+                    {{ m ? $t('settings.taskEvery', { interval: intervalText(m) }) : $t('settings.taskOff') }}
+                  </option>
+                </select>
+                <p class="note">{{ $t('settings.systemAutoCheckNote') }}</p>
               </div>
             </div>
           </div>
@@ -793,6 +750,7 @@ function reloadSoon() {
 .grade { font-size: 12px; font-weight: 600; }
 
 .version { font-size: 13px; }
+.auto-check { max-width: 200px; }
 .version code, .commits code { font-size: 12px; }
 .commits { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--text); max-height: 200px; overflow: auto; }
 .commits .when { color: var(--text-2); }

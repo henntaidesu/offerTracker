@@ -42,7 +42,7 @@ from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
 from .sync_tasks import router as sync_tasks_router
 from .sync_tasks import start_scheduler, stop_scheduler
-from .system import exit_if_restarting
+from .system import exit_if_restarting, start_update_checker, stop_update_checker
 from .system import router as system_router
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
@@ -68,9 +68,11 @@ async def lifespan(_: FastAPI):
         apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
     start_scheduler()  # scheduled site syncs (settings page)
     start_outbox()  # replies waiting for their time (also the ones that fell due while the app was closed)
+    start_update_checker()  # 自动检查更新 (settings page → 系统管理); it only looks, never installs
     yield
     stop_outbox()
     stop_scheduler()
+    stop_update_checker()
     exit_if_restarting()  # 更新系统: backend/serve.py starts the backend again with the new code
 
 

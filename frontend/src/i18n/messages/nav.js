@@ -11,6 +11,9 @@ export default {
     questions: '面谈提问',
     settings: '设置',
     newOffer: '新增 Offer',
+    updateNotice: '发现新版本（{n} 个更新）',
+    updateView: '查看并更新',
+    updateLater: '稍后',
   },
   en: {
     expand: 'Expand navigation',
@@ -23,6 +26,9 @@ export default {
     questions: 'Questions to ask',
     settings: 'Settings',
     newOffer: 'New offer',
+    updateNotice: 'New version available ({n} updates)',
+    updateView: 'View and update',
+    updateLater: 'Later',
   },
   ja: {
     expand: 'ナビゲーションを開く',
@@ -35,5 +41,8 @@ export default {
     questions: '逆質問',
     settings: '設定',
     newOffer: 'Offer を追加',
+    updateNotice: '新しいバージョンがあります（{n} 件の更新）',
+    updateView: '確認して更新',
+    updateLater: '後で',
   },
 }

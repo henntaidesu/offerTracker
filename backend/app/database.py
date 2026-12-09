@@ -409,6 +409,8 @@ DEFAULT_SETTINGS = {
     "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); settings page picks it
     "auto_analyze": False,  # 自动 AI 分析: new messages and mails are analyzed by themselves (auto_ai.py)
     "auto_research": False,  # 自动背调: companies added from now on are researched by themselves (auto_ai.py)
+    "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git, 0 = off (system.py); it only tells,
+    # the update itself waits for the user
 }
 
 
