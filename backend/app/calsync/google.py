@@ -151,6 +151,10 @@ class GoogleCalendar:
         return [{"id": c["id"], "name": c.get("summaryOverride") or c.get("summary", c["id"]), "primary": bool(c.get("primary"))}
                 for c in items]
 
+    def create_calendar(self, name: str) -> dict:
+        cal = self._call("POST", "/calendars", payload={"summary": name})
+        return {"id": cal["id"], "name": cal.get("summary", name), "primary": False}
+
     def list(self, lo: datetime, hi: datetime) -> list[dict]:
         out, token = [], None
         while True:

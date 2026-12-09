@@ -291,8 +291,8 @@ Prepare for "Do you have any questions for us?" in interviews (逆質問).
 If you got the app with `git clone`, any of these updates it to the latest version. Nothing is updated while files have local changes (commit them or `git stash` first).
 
 - **In the app**: Settings → System → **Update**. Pulls the latest code from GitHub, installs changed dependencies, restarts the backend and reloads the page (when started with the startup scripts)
-- **Automatic update checks** (default: daily): a new version is only announced in the sidebar, not installed
-- **Automatic updates** (default: off): checks every 5 minutes and installs a new version right away, then restarts
+- **Automatic update checks** (every 1 / 3 / 7 days, default: daily): a new version is only announced in the sidebar, not installed
+- **Automatic updates** (default: off): a new version found by the automatic update check is installed right away, then the app restarts (needs automatic update checks on)
 - **From a terminal**: `windows-update.bat` (Windows, double-click) / `./mac-update.sh` (macOS). Shows what changed, asks, and restarts the app after updating
 
 For the packaged version (`OfferManager.exe`), download the new release and replace it.

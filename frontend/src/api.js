@@ -209,6 +209,7 @@ export const api = {
   googleAuthUrl: () => request('POST', '/calendar/google/auth'), // {url}: Google's consent page, it returns to this app
   connectICloud: (data) => request('POST', '/calendar/icloud/connect', data),
   listCalendars: (provider) => request('GET', `/calendar/${provider}/calendars`),
+  createCalendar: (provider, data) => request('POST', `/calendar/${provider}/calendars`, data), // also becomes the target
   setCalendarTarget: (provider, data) => request('PUT', `/calendar/${provider}/target`, data),
   syncCalendar: (provider) => request('POST', `/calendar/${provider}/sync`),
   disconnectCalendar: (provider) => request('DELETE', `/calendar/${provider}`),

@@ -33,6 +33,10 @@ class TargetIn(BaseModel):
     name: str = Field("", max_length=300)
 
 
+class NewCalendarIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
 def check_provider(provider: str) -> None:
     if provider not in PROVIDERS:
         raise HTTPException(404, detail={"code": "errors.calendar_unknown"})
@@ -156,18 +160,36 @@ def list_calendars(provider: str, db: sqlite3.Connection = Depends(get_db)):
         raise remote_error(e)
 
 
-@router.put("/{provider}/target")
-def set_target(provider: str, payload: TargetIn, db: sqlite3.Connection = Depends(get_db)):
+def retarget(db, provider: str, calendar_id: str, name: str) -> dict:
     """Another calendar to sync with: the links to the old one are dropped (its events stay there)."""
-    check_provider(provider)
     cfg = get_config(db, provider)
-    if payload.calendar_id != cfg.get("calendar_id"):
+    if calendar_id != cfg.get("calendar_id"):
         clear_links(db, provider)
         cfg.pop("last_synced_at", None)
-    cfg.update(calendar_id=payload.calendar_id, calendar_name=payload.name)
+    cfg.update(calendar_id=calendar_id, calendar_name=name)
     save_config(db, provider, cfg)
     db.commit()
     return status(db, provider)
+
+
+@router.post("/{provider}/calendars")
+def create_calendar(provider: str, payload: NewCalendarIn, db: sqlite3.Connection = Depends(get_db)):
+    """A new calendar in the account, which becomes the one to sync with."""
+    check_provider(provider)
+    cfg = get_config(db, provider)
+    if not connected(cfg, provider):
+        raise HTTPException(400, detail={"code": "errors.calendar_not_connected"})
+    try:
+        cal = make_client(db, provider, cfg).create_calendar(payload.name.strip())
+    except Exception as e:  # noqa: BLE001
+        raise remote_error(e)
+    return retarget(db, provider, cal["id"], cal["name"])
+
+
+@router.put("/{provider}/target")
+def set_target(provider: str, payload: TargetIn, db: sqlite3.Connection = Depends(get_db)):
+    check_provider(provider)
+    return retarget(db, provider, payload.calendar_id, payload.name)
 
 
 @router.post("/{provider}/sync")

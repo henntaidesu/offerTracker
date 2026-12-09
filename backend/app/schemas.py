@@ -116,7 +116,7 @@ class SettingsPatch(BaseModel):
     whisper_model: Literal["tiny", "base", "small", "medium", "large-v3-turbo"] | None = None  # media.WHISPER_MODELS
     auto_analyze: bool | None = None
     auto_research: bool | None = None
-    update_check: Literal[0, 60, 360, 1440] | None = None  # minutes between update checks, 0 = off (system.py)
+    update_check: Literal[0, 1440, 4320, 10080] | None = None  # minutes between update checks (1, 3, 7 days), 0 = off (system.py)
     auto_update: bool | None = None  # install a new version as soon as it is found (system.py)
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None

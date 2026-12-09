@@ -5,9 +5,10 @@ backend/serve.py, which starts it again after an update (``restart``); started a
 the code, but the app has to be started again by hand. The packaged exe has no checkout and is updated by downloading
 a new release. windows-update.bat / mac-update.sh do the same update from a terminal.
 
-自动检查更新 (setting ``update_check``) only fetches and remembers what it found, for the page to show; installing
-waits for the user to press 更新系统. With 自动更新 (setting ``auto_update``) on, the backend checks every
-AUTO_UPDATE_MINUTES and installs what it finds at once (then restarts, like the button does).
+自动检查更新 (setting ``update_check``: every 1, 3 or 7 days, or off) fetches and remembers what it found, for the page
+to show; installing waits for the user to press 更新系统. With 自动更新 (setting ``auto_update``) on as well, what that
+check finds is installed at once (then the backend restarts, like the button does). With the check off, 自动更新 does
+nothing either.
 """
 import os
 import shutil
@@ -35,7 +36,6 @@ SHOWN_COMMITS = 30
 BOOT = uuid.uuid4().hex  # changes with every start: the page waits for a new one after /restart
 
 CHECK_TICK = 60  # seconds between looks at whether an automatic update check is due
-AUTO_UPDATE_MINUTES = 5  # 自动更新 on: how often it looks for a new version (whatever update_check says)
 
 _updating = threading.Lock()  # one git operation at a time: a check, or an update
 _restart = False
@@ -160,8 +160,8 @@ def _check_loop() -> None:
             settings = get_settings(db)
         finally:
             db.close()
-        auto = settings["auto_update"]
-        minutes = AUTO_UPDATE_MINUTES if auto else settings["update_check"]
+        minutes = settings["update_check"]
+        auto = settings["auto_update"] and bool(minutes)  # 自动更新 installs what 自动检查更新 finds
         # 自动更新 just switched on after a check had already found something: no need to wait for the next check
         found = auto and _last_check and _last_check.get("behind") and not _last_check.get("dirty") \
             and not _last_check.get("ahead")

@@ -360,10 +360,11 @@ async function testGmail() {
 }
 
 // ---- 系统管理: version, 自动检查更新, and the update from git (state shared with App.vue's notice: systemUpdate.js) ----
-const UPDATE_CHECKS = [0, 60, 360, 1440] // minutes between automatic checks, 0 = off; they only look, never install
+const UPDATE_CHECKS = [0, 1440, 4320, 10080] // minutes between automatic checks (1, 3, 7 days), 0 = off; they only look,
+// unless 自动更新 is on: then what they find is installed
 const system = computed(() => updateState.system)
 
-// 自动更新: the backend installs a new version as soon as it finds one (and restarts); the page follows (systemUpdate.js)
+// 自动更新: what 自动检查更新 finds is installed at once (and the backend restarts); the page follows (systemUpdate.js)
 async function saveAutoUpdate(on) {
   if (await save({ auto_update: on })) setAutoUpdate(on)
 }
@@ -681,10 +682,10 @@ async function openSystem() {
             <div v-if="system.supported" class="row">
               <div class="label">{{ $t('settings.systemAutoCheck') }}</div>
               <div class="ctl">
-                <select class="input auto-check" :value="settings.update_check" :disabled="settings.auto_update"
+                <select class="input auto-check" :value="settings.update_check"
                   @change="save({ update_check: Number($event.target.value) })">
                   <option v-for="m in UPDATE_CHECKS" :key="m" :value="m">
-                    {{ m ? $t('settings.taskEvery', { interval: intervalText(m) }) : $t('settings.taskOff') }}
+                    {{ m ? $t('settings.taskEvery', { interval: $t('settings.taskDays', { n: m / 1440 }) }) : $t('settings.taskOff') }}
                   </option>
                 </select>
               </div>
@@ -694,10 +695,11 @@ async function openSystem() {
               <div class="ctl">
                 <div class="seg">
                   <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.auto_update === on }"
-                    :aria-pressed="settings.auto_update === on"
+                    :aria-pressed="settings.auto_update === on" :disabled="!settings.update_check"
                     @click="settings.auto_update !== on && saveAutoUpdate(on)">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
                 </div>
-                <p v-if="settings.auto_update" class="note">{{ $t('settings.systemAutoUpdateNote') }}</p>
+                <p v-if="!settings.update_check" class="note">{{ $t('settings.systemAutoUpdateNeedsCheck') }}</p>
+                <p v-else-if="settings.auto_update" class="note">{{ $t('settings.systemAutoUpdateNote') }}</p>
               </div>
             </div>
           </div>

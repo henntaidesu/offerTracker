@@ -25,6 +25,8 @@ const status = ref(null) // {google, icloud} as GET /calendar returns it
 const calendars = ref({ google: [], icloud: [] })
 const form = ref({ client_id: '', client_secret: '', apple_id: '', password: '' })
 const busy = ref({ google: false, icloud: false }) // connecting
+const newName = ref({ google: null, icloud: null }) // the name of a calendar being created; null = not creating
+const creating = ref({ google: false, icloud: false })
 const waitingGoogle = ref(false)
 let timer = null
 let waitUntil = 0
@@ -141,6 +143,22 @@ async function pickCalendar(provider, id) {
   }
 }
 
+async function createCalendar(provider) {
+  const name = (newName.value[provider] || '').trim()
+  if (!name) return
+  creating.value[provider] = true
+  try {
+    status.value = { ...status.value, [provider]: await api.createCalendar(provider, { name }) }
+    newName.value[provider] = null
+    toast(t('calendarSync.calendarCreated', { name }))
+    loadCalendars(provider)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    creating.value[provider] = false
+  }
+}
+
 async function syncNow(provider) {
   try {
     status.value = { ...status.value, [provider]: await api.syncCalendar(provider) }
@@ -189,10 +207,23 @@ function calendarOptions(provider) {
             </div>
 
             <label class="field-label" :for="`cal-${p.key}`">{{ $t('calendarSync.calendar') }}</label>
-            <select :id="`cal-${p.key}`" class="input" :value="status[p.key].calendar_id" @change="pickCalendar(p.key, $event.target.value)">
-              <option v-if="!status[p.key].calendar_id" value="" disabled>{{ $t('calendarSync.pickCalendar') }}</option>
-              <option v-for="c in calendarOptions(p.key)" :key="c.id" :value="c.id">{{ c.name }}</option>
-            </select>
+            <form v-if="newName[p.key] !== null" class="sync" @submit.prevent="createCalendar(p.key)">
+              <input :id="`cal-${p.key}`" v-model="newName[p.key]" class="input" maxlength="100" autocomplete="off"
+                :placeholder="$t('calendarSync.newCalendarName')" @keydown.esc="newName[p.key] = null" />
+              <button class="btn sm primary" :disabled="!newName[p.key].trim() || creating[p.key]">
+                {{ creating[p.key] ? $t('calendarSync.creating') : $t('calendarSync.create') }}
+              </button>
+              <button type="button" class="btn sm ghost" @click="newName[p.key] = null">{{ $t('common.cancel') }}</button>
+            </form>
+            <div v-else class="sync">
+              <select :id="`cal-${p.key}`" class="input" :value="status[p.key].calendar_id" @change="pickCalendar(p.key, $event.target.value)">
+                <option v-if="!status[p.key].calendar_id" value="" disabled>{{ $t('calendarSync.pickCalendar') }}</option>
+                <option v-for="c in calendarOptions(p.key)" :key="c.id" :value="c.id">{{ c.name }}</option>
+              </select>
+              <button type="button" class="btn sm ghost" @click="newName[p.key] = $t('calendarSync.newCalendarDefault')">
+                + {{ $t('calendarSync.newCalendar') }}
+              </button>
+            </div>
 
             <span class="field-label">{{ $t('calendarSync.syncNow') }}</span>
             <div class="sync">
@@ -276,6 +307,7 @@ function calendarOptions(provider) {
 .note { font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .err { color: var(--danger, #c0392b); }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.sync > .input { flex: 1 1 200px; max-width: 380px; height: 32px; }
 .sync-next { font-size: 12px; color: var(--text-2); }
 .account { font-size: 13px; }
 .help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }

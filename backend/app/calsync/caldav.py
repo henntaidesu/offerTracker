@@ -1,8 +1,10 @@
 """Apple (iCloud) calendars over CalDAV, signed in with the Apple ID and an app-specific password."""
 import base64
 import urllib.parse
+import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from xml.sax.saxutils import escape
 
 from . import ical
 from .net import HttpError, request
@@ -89,6 +91,16 @@ class CalDavCalendar:
             out.append({"id": href, "name": prop.findtext("d:displayname", "", NS) or href.rstrip("/").rsplit("/", 1)[-1],
                         "primary": False})
         return out
+
+    def create_calendar(self, name: str) -> dict:
+        """A new event calendar in the calendar home, named ``name``."""
+        href = urllib.parse.urljoin(self.home(), f"{uuid.uuid4()}/")
+        body = (f'<?xml version="1.0" encoding="utf-8"?><c:mkcalendar {self._ns()}><d:set><d:prop>'
+                f"<d:displayname>{escape(name)}</d:displayname>"
+                '<c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set>'
+                "</d:prop></d:set></c:mkcalendar>")
+        self._req("MKCALENDAR", href, body)
+        return {"id": href, "name": name, "primary": False}
 
     # ---------- events ----------
 

@@ -399,6 +399,8 @@ def event_dict(row) -> dict:
     return out
 
 
+UPDATE_CHECKS = (0, 1440, 4320, 10080)  # 自动检查更新 choices in minutes (schemas.SettingsPatch.update_check)
+
 DEFAULT_SETTINGS = {
     "locale": None,  # zh / en / ja: the AI output language, picked on the first-run screen (POST /api/setup) and changed on the
     # settings page; None = not set up. The interface language is separate (browser-local, switchable in settings).
@@ -410,9 +412,9 @@ DEFAULT_SETTINGS = {
     "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); settings page picks it
     "auto_analyze": False,  # 自动 AI 分析: new messages and mails are analyzed by themselves (auto_ai.py)
     "auto_research": False,  # 自动背调: companies added from now on are researched by themselves (auto_ai.py)
-    "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git, 0 = off (system.py); it only tells,
-    # the update itself waits for the user
-    "auto_update": False,  # 自动更新: a new version found on git is installed at once, and the backend restarts (system.py)
+    "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git (1, 3 or 7 days), 0 = off (system.py);
+    # it only tells, the update itself waits for the user — unless auto_update is on
+    "auto_update": False,  # 自动更新: what 自动检查更新 finds is installed at once, and the backend restarts (system.py)
 }
 
 
@@ -421,6 +423,8 @@ def get_settings(db: sqlite3.Connection) -> dict:
     out = {**DEFAULT_SETTINGS, **{k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}}
     if out["ai_provider"] not in ("deepseek", "chatgpt"):  # Gemini was dropped: whoever had it picked is on DeepSeek again
         out["ai_provider"] = DEFAULT_SETTINGS["ai_provider"]
+    if out["update_check"] not in UPDATE_CHECKS:  # the old 1 / 6 hour choices are gone: they check daily now
+        out["update_check"] = DEFAULT_SETTINGS["update_check"] if out["update_check"] else 0
     return out
 
 
