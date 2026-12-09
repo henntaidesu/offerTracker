@@ -62,6 +62,13 @@ Double-click `start.bat` (or run `start.bat` in a terminal):
 
 API docs: http://localhost:10011/docs
 
+### Updating
+
+- In the app: **Settings → System → Update**. It pulls the latest code from GitHub, installs the dependencies that changed, then restarts the backend and reloads the page (the app must have been started with the start script)
+- Or close the app, run `windows-update.bat` (Windows, double-click) / `./mac-update.sh` (macOS), and start it again
+
+Both need a `git clone` of the app and Git installed; they refuse to update while tracked files have local changes (commit them or `git stash` first).
+
 ### DeepSeek Configuration
 
 Create an API Key on the [DeepSeek Open Platform](https://platform.deepseek.com/), then configure it in either of the following ways:

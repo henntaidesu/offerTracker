@@ -47,7 +47,8 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LIS
 rem ---- backend ----
 echo [1/2] Starting backend ^(uvicorn :%API_PORT%^) ...
 pushd "%BACKEND%"
-start "OfferTracker-Backend" /b python -m uvicorn app.main:app --host 127.0.0.1 --port %API_PORT%
+rem serve.py runs uvicorn and starts it again after the update button (settings page) has pulled an update
+start "OfferTracker-Backend" /b python serve.py --host 127.0.0.1 --port %API_PORT%
 popd
 
 timeout /t 2 /nobreak >nul

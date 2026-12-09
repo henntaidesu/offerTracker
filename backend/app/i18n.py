@@ -1,5 +1,8 @@
-"""Output language of the request: the first supported tag in Accept-Language (zh / en / ja), default zh."""
+"""Output language of the AI: settings.locale, picked on the first-run screen and changed only on the settings page.
+The interface language is switched separately and only sent as Accept-Language; it counts only before setup."""
 from fastapi import Request
+
+from .database import connect, get_settings
 
 LANGS = ("zh", "en", "ja")
 
@@ -12,9 +15,18 @@ def parse_lang(header: str | None) -> str:
     return "zh"
 
 
+def fixed_lang() -> str | None:
+    """settings.locale: the AI output language, None before setup."""
+    conn = connect()
+    try:
+        return get_settings(conn)["locale"]
+    finally:
+        conn.close()
+
+
 def get_lang(request: Request) -> str:
-    """FastAPI dependency: `lang: str = Depends(get_lang)`."""
-    return parse_lang(request.headers.get("accept-language"))
+    """FastAPI dependency: `lang: str = Depends(get_lang)`. The AI language from settings, not the interface language."""
+    return fixed_lang() or parse_lang(request.headers.get("accept-language"))
 
 
 # Closing rule of a system prompt: the prompts are written in Chinese (and their examples are Chinese), so a model told only

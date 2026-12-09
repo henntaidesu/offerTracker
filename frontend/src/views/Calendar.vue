@@ -133,11 +133,10 @@ async function askNotify() {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page cal-page">
     <div class="page-head">
       <div>
         <h1>{{ $t('schedule.calendarTitle') }}</h1>
-        <p>{{ $t('schedule.calendarSubtitle') }}</p>
       </div>
       <div class="head-actions">
         <span v-if="perm === 'granted'" class="muted small">🔔 {{ $t('schedule.notifyOn') }}</span>
@@ -182,7 +181,7 @@ async function askNotify() {
       </div>
 
       <div class="side">
-        <div class="card">
+        <div class="card day-card">
           <div class="card-head">
             <h2>{{ dayTitle(selected) }}</h2>
             <button class="btn ghost sm" @click="editing = {}">＋</button>
@@ -202,7 +201,7 @@ async function askNotify() {
           </div>
         </div>
 
-        <div class="card">
+        <div class="card up-card">
           <div class="card-head"><h2>{{ $t('schedule.nextDays') }}</h2><span class="muted num">{{ upcoming.length }}</span></div>
           <div class="card-body">
             <div v-if="!upcomingGroups.length" class="muted small">{{ $t('schedule.noUpcoming') }}</div>
@@ -300,6 +299,21 @@ a.entry:hover { border-color: var(--border-strong); }
 .rel { font-weight: 500; color: var(--muted); }
 .rel.now { color: var(--warn); }
 
+/* wide screens: the page is the window's height and does not scroll; the calendar fills it,
+   and the right column's cards scroll inside themselves (the day card at most 45% of it) */
+@media (min-width: 1101px) {
+  .cal-page { height: 100vh; min-height: 560px; display: flex; flex-direction: column; padding-bottom: 28px; }
+  .layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .cal { display: flex; flex-direction: column; min-height: 0; }
+  .grid { flex: 1; min-height: 0; grid-template-rows: auto repeat(6, minmax(0, 1fr)); }
+  .cell { min-height: 0; overflow: hidden; }
+  .side { min-height: 0; }
+  .side .card { display: flex; flex-direction: column; min-height: 0; }
+  .side .card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .side .card-body::-webkit-scrollbar-thumb { border-color: var(--surface); }
+  .day-card { flex: 0 0 auto; max-height: 45%; }
+  .up-card { flex: 0 1 auto; }
+}
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }
 }

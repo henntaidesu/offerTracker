@@ -85,7 +85,6 @@ export default {
     remindBadge: '⏰ {when}',
 
     calendarTitle: '日历',
-    calendarSubtitle: '所有公司的面试、说明会与截止日期',
     prev: '上个月',
     next: '下个月',
     thisMonth: '今天',
@@ -193,7 +192,6 @@ export default {
     remindBadge: '⏰ {when}',
 
     calendarTitle: 'Calendar',
-    calendarSubtitle: 'Interviews, info sessions and deadlines across all companies',
     prev: 'Previous month',
     next: 'Next month',
     thisMonth: 'Today',
@@ -301,7 +299,6 @@ export default {
     remindBadge: '⏰ {when}',
 
     calendarTitle: 'カレンダー',
-    calendarSubtitle: '全社の面接・説明会・締切',
     prev: '前の月',
     next: '次の月',
     thisMonth: '今日',

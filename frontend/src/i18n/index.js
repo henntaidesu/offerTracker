@@ -2,9 +2,9 @@ import { createI18n } from 'vue-i18n'
 
 // zh is the source of truth: every key must exist in all three locales.
 export const LOCALES = [
+  { code: 'ja', label: '日本語', intl: 'ja-JP' },
   { code: 'zh', label: '中文', intl: 'zh-CN' },
   { code: 'en', label: 'English', intl: 'en-US' },
-  { code: 'ja', label: '日本語', intl: 'ja-JP' },
 ]
 
 const STORAGE_KEY = 'locale'
@@ -50,6 +50,16 @@ export function t(key, params) {
 /** True when a key exists in the active locale (or its fallback). */
 export function te(key) {
   return i18n.global.te(key)
+}
+
+/** The interface language this browser saved (switched in settings), or null. */
+export function savedLocale() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return LOCALES.some((l) => l.code === saved) ? saved : null
+  } catch {
+    return null
+  }
 }
 
 export function currentLocale() {
