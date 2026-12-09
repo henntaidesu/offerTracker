@@ -55,7 +55,6 @@ watch(() => props.offer.id, load)
 watch(() => props.offer.id, ensureAnalysis, { immediate: true }) // the folded mails show what it says about them
 
 const days = computed(() => (mails.value ? buildTimeline(mails.value, mine.value) : []))
-const cutCount = computed(() => days.value.reduce((n, d) => n + d.nodes.reduce((k, x) => k + x.children.length, 0), 0))
 
 // a mail stored by a fetch after the first one is unread until it is opened (clicked) here or on the mail page
 const unreadCount = computed(() => mails.value?.filter((m) => m.unread).length ?? 0)
@@ -138,7 +137,6 @@ const composing = ref(false)
       <h2>{{ $t('mail.card.title') }}</h2>
       <span class="muted num">{{ offer.emails.length }}</span>
       <span v-if="unreadCount" class="new num">{{ unreadCount }} {{ $t('mail.card.unread') }}</span>
-      <span v-if="cutCount" class="muted small">· {{ $t('mail.card.cutCount', { n: cutCount }) }}</span>
       <span class="actions">
         <button v-if="unreadCount" type="button" class="btn ghost sm" @click="readAll">{{ $t('mail.card.readAll') }}</button>
         <button type="button" class="btn primary sm" :title="$t('reply.compose.newMailTip')" @click="composing = true">✉ {{ $t('reply.compose.newMail') }}</button>
@@ -154,7 +152,6 @@ const composing = ref(false)
     </div>
     <div v-else-if="!mails" class="empty">{{ $t('mail.row.loading') }}</div>
     <template v-else>
-      <p v-if="cutCount" class="hint muted">{{ $t('mail.card.cutHint') }}</p>
       <ol class="tl">
         <template v-for="d in days" :key="d.date">
           <li class="day">
@@ -176,7 +173,6 @@ const composing = ref(false)
 .small { font-size: 12px; }
 .new { padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--accent); color: #fff; }
 .actions { margin-left: auto; align-self: center; display: flex; gap: 6px; }
-.hint { margin: 0 0 4px; font-size: 12px; line-height: 1.6; }
 .empty p { margin: 0 0 10px; }
 
 /* the rail runs through every day; a ring marks each day, a dot each message (see MailMessage) */
