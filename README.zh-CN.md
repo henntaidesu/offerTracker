@@ -8,7 +8,7 @@
 ![概览（仪表盘）](docs/images/getting-started/16-dashboard.png)
 
 > [!TIP]
-> 第一次使用请看带截图的 **[入门指南（日语）](docs/getting-started.ja.md)**，按顺序介绍了启动、首次设置和各项配置。
+> 第一次使用请看带截图的 **[入门指南](docs/getting-started.zh-CN.md)**，按顺序介绍了启动、首次设置和各项配置。同样的内容也可以在应用左侧菜单的 **「使用手册」** 页面阅读。
 
 - **所有数据都保存在本机**（SQLite），不需要注册任何云端账号
 - **界面语言**：日本語 / 中文 / English（AI 的输出语言可以单独选择）
@@ -50,6 +50,7 @@
 | **日程与日历** | 管理面试、说明会、截止日期，用桌面通知提醒；与 Google / iCloud 日历双向同步 |
 | **エントリーシート** | 基础版加各公司的特化版，输入自动保存 |
 | **面谈提问** | 整理面试时要问的问题，可根据公司背调结果生成针对该公司的问题 |
+| **使用手册** | 在应用内阅读入门指南（跟随界面语言显示日本語 / 中文 / English） |
 
 AI 可以选 **DeepSeek**（API Key）或 **ChatGPT**（用 ChatGPT 账号登录）。不配置 AI 也能使用 Offer 管理、同步、邮件、日程、ES 等基本功能。
 
@@ -102,7 +103,7 @@ npm start
 | 日历同步 | 连接 Google 日历 / Apple 日历（iCloud）、同步到哪个日历、定时同步 |
 | 系统管理 | 当前版本、更新系统、自动检查更新、自动更新 |
 
-详细步骤见 [入门指南（日语）](docs/getting-started.ja.md#5-設定画面で各種サービスと連携する)。
+详细步骤见 [入门指南](docs/getting-started.zh-CN.md#5-在设置页连接各项服务)。
 
 ### 环境变量（可选）
 
@@ -354,7 +355,7 @@ offerTracker/
 │   ├── views/                 # 各页面
 │   ├── components/
 │   └── i18n/                  # 界面翻译（ja / zh / en）
-├── docs/                      # 入门指南与截图
+├── docs/                      # 入门指南（ja / zh-CN / en）与截图，「使用手册」页面也显示它
 ├── start.js                   # npm start（按系统运行启动脚本）
 ├── mac-start.sh / windows-start.bat
 ├── mac-update.sh / windows-update.bat
@@ -386,7 +387,7 @@ offerTracker/
 
 ## 常见问题
 
-更多问题见 [入门指南的 FAQ（日语）](docs/getting-started.ja.md#9-困ったときはfaq)。
+更多问题见 [入门指南的 FAQ](docs/getting-started.zh-CN.md#9-常见问题faq)。
 
 | 现象 | 处理 |
 |---|---|

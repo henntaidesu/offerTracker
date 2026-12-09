@@ -8,7 +8,7 @@ It imports offers and messages from OfferBox and TechOffer, uses AI to research 
 ![Overview (dashboard)](docs/images/getting-started/16-dashboard.png)
 
 > [!TIP]
-> New users: see the illustrated **[getting-started guide (Japanese)](docs/getting-started.ja.md)**. It walks through starting the app, the first-run setup and every setting, step by step.
+> New users: see the illustrated **[getting-started guide](docs/getting-started.en.md)**. It walks through starting the app, the first-run setup and every setting, step by step. The same guide can be read in the app too, on the **"User guide"** page in the left menu.
 
 - **All data stays on your computer** (SQLite). No cloud account is needed
 - **Interface languages**: 日本語 / 中文 / English (the AI output language can be chosen separately)
@@ -50,6 +50,7 @@ It imports offers and messages from OfferBox and TechOffer, uses AI to research 
 | **Schedule and calendar** | Interviews, info sessions and deadlines with desktop-notification reminders; two-way sync with Google / iCloud calendars |
 | **Entry sheets** | A base version plus a specialized version per company; input is saved automatically |
 | **Questions to ask** | Organizes the questions to ask in interviews; can generate company-specific questions from the research |
+| **User guide** | The getting-started guide inside the app, in the interface language (日本語 / 中文 / English) |
 
 The AI is either **DeepSeek** (API key) or **ChatGPT** (sign in with your ChatGPT account). Without any AI set up, the basic features (offer management, sync, mail, schedule, entry sheets, …) still work.
 
@@ -102,7 +103,7 @@ Sections of the Settings page (fields save automatically when you click outside 
 | Calendar sync | Connect Google Calendar / Apple Calendar (iCloud), target calendar, scheduled sync |
 | System | Current version, update, automatic update checks, automatic updates |
 
-See the [getting-started guide (Japanese)](docs/getting-started.ja.md#5-設定画面で各種サービスと連携する) for step-by-step instructions.
+See the [getting-started guide](docs/getting-started.en.md#5-connecting-services-on-the-settings-page) for step-by-step instructions.
 
 ### Environment variables (optional)
 
@@ -354,7 +355,7 @@ offerTracker/
 │   ├── views/                 # pages
 │   ├── components/
 │   └── i18n/                  # interface translations (ja / zh / en)
-├── docs/                      # getting-started guide and screenshots
+├── docs/                      # getting-started guide (ja / zh-CN / en) and screenshots, also shown on the "User guide" page
 ├── start.js                   # npm start (runs the startup script for the OS)
 ├── mac-start.sh / windows-start.bat
 ├── mac-update.sh / windows-update.bat
@@ -386,7 +387,7 @@ While the app runs, <http://localhost:10011/docs> lists every endpoint and lets 
 
 ## Troubleshooting
 
-More answers in the [FAQ of the getting-started guide (Japanese)](docs/getting-started.ja.md#9-困ったときはfaq).
+More answers in the [FAQ of the getting-started guide](docs/getting-started.en.md#9-troubleshooting-faq).
 
 | Problem | Fix |
 |---|---|

@@ -217,8 +217,9 @@ def install(state: dict) -> dict:
     npm = shutil.which("npm")
     if frontend_deps and npm and (FRONTEND / "node_modules").exists():
         run([npm, "install"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
-    # a checkout that serves a built frontend (frontend/dist, no Vite dev server) has to build it again
-    if npm and (FRONTEND / "dist").exists() and any(f.startswith("frontend/") for f in changed):
+    # a checkout that serves a built frontend (frontend/dist, no Vite dev server) has to build it again;
+    # docs/ is bundled into it too (the 使用手册 page)
+    if npm and (FRONTEND / "dist").exists() and any(f.startswith(("frontend/", "docs/")) for f in changed):
         run([npm, "run", "build"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
 
     backend_changed = any(f.startswith("backend/") for f in changed)
