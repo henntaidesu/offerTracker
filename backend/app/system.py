@@ -6,7 +6,8 @@ the code, but the app has to be started again by hand. The packaged exe has no c
 a new release. windows-update.bat / mac-update.sh do the same update from a terminal.
 
 自动检查更新 (setting ``update_check``) only fetches and remembers what it found, for the page to show; installing
-always waits for the user to press 更新系统.
+waits for the user to press 更新系统. With 自动更新 (setting ``auto_update``) on, the backend checks every
+AUTO_UPDATE_MINUTES and installs what it finds at once (then restarts, like the button does).
 """
 import os
 import shutil
@@ -34,6 +35,7 @@ SHOWN_COMMITS = 30
 BOOT = uuid.uuid4().hex  # changes with every start: the page waits for a new one after /restart
 
 CHECK_TICK = 60  # seconds between looks at whether an automatic update check is due
+AUTO_UPDATE_MINUTES = 5  # 自动更新 on: how often it looks for a new version (whatever update_check says)
 
 _updating = threading.Lock()  # one git operation at a time: a check, or an update
 _restart = False
@@ -107,7 +109,13 @@ def fetch() -> dict:
 @router.get("/version")
 def version():
     reason = unsupported()
-    info = {"supported": reason is None, "reason": reason, "supervised": SUPERVISED, "boot": BOOT, "last_check": _last_check}
+    db = connect()
+    try:
+        auto_update = get_settings(db)["auto_update"]
+    finally:
+        db.close()
+    info = {"supported": reason is None, "reason": reason, "supervised": SUPERVISED, "boot": BOOT, "last_check": _last_check,
+            "auto_update": auto_update}
     if reason is None:
         info |= {"branch": git("rev-parse", "--abbrev-ref", "HEAD"), "current": commit("HEAD")}
     return info
@@ -149,19 +157,29 @@ def _check_loop() -> None:
     while not _stop.wait(CHECK_TICK):
         db = connect()
         try:
-            minutes = get_settings(db)["update_check"]
+            settings = get_settings(db)
         finally:
             db.close()
-        if not check_due(minutes) or not _updating.acquire(blocking=False):
+        auto = settings["auto_update"]
+        minutes = AUTO_UPDATE_MINUTES if auto else settings["update_check"]
+        # 自动更新 just switched on after a check had already found something: no need to wait for the next check
+        found = auto and _last_check and _last_check.get("behind") and not _last_check.get("dirty") \
+            and not _last_check.get("ahead")
+        if not (check_due(minutes) or found) or not _updating.acquire(blocking=False):
             continue
+        result = None
         try:
-            record_check()
+            state = record_check()
+            if auto and state["behind"] and not state["dirty"] and not state["ahead"]:
+                result = install(state)
         except HTTPException:
             pass  # offline etc.: remembered as the latest check, tried again after the next interval
         except Exception:  # a broken check must not end the loop
             traceback.print_exc()
         finally:
             _updating.release()
+        if result and result["restart"]:
+            restart()  # the new backend code runs from now on; the page sees the new boot id and reloads
 
 
 def start_update_checker() -> None:
@@ -177,49 +195,53 @@ def stop_update_checker() -> None:
     _stop.set()
 
 
+def install(state: dict) -> dict:
+    """git merge --ff-only, then the dependencies that changed. ``state`` is the check just made (_last_check);
+    the caller holds _updating. Answers what changed and whether the backend restarts."""
+    if dirty := state["dirty"]:
+        raise HTTPException(409, detail={"code": "errors.update_dirty", "params": {"files": ", ".join(dirty[:10])}})
+    if state["ahead"]:
+        raise HTTPException(409, detail={"code": "errors.update_diverged", "params": {"n": state["ahead"]}})
+    before, found = git("rev-parse", "HEAD"), state["behind"]
+    if found:
+        git("merge", "--ff-only", "@{u}", timeout=120)
+    after = git("rev-parse", "HEAD")
+    if before == after:
+        return {"updated": False, "current": commit("HEAD"), "restart": False}
+
+    changed = git("diff", "--name-only", before, after).splitlines()
+    if "backend/requirements.txt" in changed:
+        run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "backend" / "requirements.txt")],
+            timeout=900, code="errors.update_deps_failed", tool="pip")
+    frontend_deps = any(f in changed for f in FRONTEND_DEPS)
+    npm = shutil.which("npm")
+    if frontend_deps and npm and (FRONTEND / "node_modules").exists():
+        run([npm, "install"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
+    # a checkout that serves a built frontend (frontend/dist, no Vite dev server) has to build it again
+    if npm and (FRONTEND / "dist").exists() and any(f.startswith("frontend/") for f in changed):
+        run([npm, "run", "build"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
+
+    backend_changed = any(f.startswith("backend/") for f in changed)
+    state.update(behind=0, commits=[])  # state is _last_check: what it found is installed now
+    return {
+        "updated": True,
+        "from": commit(before),
+        "current": commit(after),
+        "commits": found,
+        "frontend_deps": frontend_deps,
+        "backend_changed": backend_changed,
+        "restart": backend_changed and SUPERVISED,  # the page calls /restart next
+        "manual_restart": backend_changed and not SUPERVISED,
+    }
+
+
 @router.post("/update")
 def update():
-    """git pull --ff-only, then the dependencies that changed. Answers what changed and whether the backend restarts."""
     require_supported()
     if not _updating.acquire(blocking=False):
         raise HTTPException(409, detail={"code": "errors.update_running"})
     try:
-        state = record_check()
-        if dirty := state["dirty"]:
-            raise HTTPException(409, detail={"code": "errors.update_dirty", "params": {"files": ", ".join(dirty[:10])}})
-        if state["ahead"]:
-            raise HTTPException(409, detail={"code": "errors.update_diverged", "params": {"n": state["ahead"]}})
-        before, found = git("rev-parse", "HEAD"), state["behind"]
-        if found:
-            git("merge", "--ff-only", "@{u}", timeout=120)
-        after = git("rev-parse", "HEAD")
-        if before == after:
-            return {"updated": False, "current": commit("HEAD")}
-
-        changed = git("diff", "--name-only", before, after).splitlines()
-        if "backend/requirements.txt" in changed:
-            run([sys.executable, "-m", "pip", "install", "-r", str(ROOT / "backend" / "requirements.txt")],
-                timeout=900, code="errors.update_deps_failed", tool="pip")
-        frontend_deps = any(f in changed for f in FRONTEND_DEPS)
-        npm = shutil.which("npm")
-        if frontend_deps and npm and (FRONTEND / "node_modules").exists():
-            run([npm, "install"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
-        # a checkout that serves a built frontend (frontend/dist, no Vite dev server) has to build it again
-        if npm and (FRONTEND / "dist").exists() and any(f.startswith("frontend/") for f in changed):
-            run([npm, "run", "build"], cwd=FRONTEND, timeout=900, code="errors.update_deps_failed", tool="npm")
-
-        backend_changed = any(f.startswith("backend/") for f in changed)
-        state.update(behind=0, commits=[])  # state is _last_check: what it found is installed now
-        return {
-            "updated": True,
-            "from": commit(before),
-            "current": commit(after),
-            "commits": found,
-            "frontend_deps": frontend_deps,
-            "backend_changed": backend_changed,
-            "restart": backend_changed and SUPERVISED,  # the page calls /restart next
-            "manual_restart": backend_changed and not SUPERVISED,
-        }
+        return install(record_check())
     finally:
         _updating.release()
 

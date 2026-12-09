@@ -66,6 +66,7 @@ API docs: http://localhost:10011/docs
 
 - In the app: **Settings → System → Update**. It pulls the latest code from GitHub, installs the dependencies that changed, then restarts the backend and reloads the page (the app must have been started with the start script)
 - **Check for updates automatically** (Settings → System, daily by default): only checks and shows a “new version” notice in the sidebar; it never installs, you decide whether to update
+- **Update automatically** (Settings → System, off by default): when on, checks every 5 minutes and installs a new version as soon as it is out, restarts the backend and reloads the page
 - Or run `windows-update.bat` (Windows, double-click) / `./mac-update.sh` (macOS): it lists the new updates, asks before updating, then stops and restarts the app by itself
 
 Both need a `git clone` of the app and Git installed; they refuse to update while tracked files have local changes (commit them or `git stash` first).

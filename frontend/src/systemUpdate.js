@@ -1,6 +1,7 @@
 // 系统管理: the installed version, the latest update check and the update itself (backend/app/system.py).
 // Shared by the settings page and the "new version" notice in App.vue. The backend checks by itself (自动检查更新),
-// but nothing is installed until the user presses 更新系统 and confirms.
+// but nothing is installed until the user presses 更新系统 and confirms — unless 自动更新 is on: then the backend
+// installs it by itself, and the page reloads once it sees the new version running.
 import { computed, reactive } from 'vue'
 import { api } from './api'
 import { confirmDialog } from './confirm'
@@ -8,10 +9,11 @@ import { t } from './i18n'
 import { toast } from './toast'
 
 const WATCH_MS = 5 * 60 * 1000 // how often the page asks what the backend's automatic check found (no fetch)
+const AUTO_WATCH_MS = 30 * 1000 // the same with 自动更新 on: the page follows an installed update soon
 const DISMISS_KEY = 'update-dismissed' // the latest commit put off with 稍后: its notice stays hidden
 
 export const updateState = reactive({
-  system: null, // {supported, reason, supervised, boot, branch, current, last_check}
+  system: null, // {supported, reason, supervised, boot, branch, current, last_check, auto_update}
   checking: false,
   updating: false,
   restarting: false,
@@ -49,15 +51,27 @@ export async function loadSystem({ quiet = false } = {}) {
   }
 }
 
+export function setAutoUpdate(on) {
+  if (updateState.system) updateState.system = { ...updateState.system, auto_update: on }
+}
+
+// a new boot id or a new HEAD that this page did not install itself: 自动更新 put a new version in, so load it
+function installedByBackend(before, now) {
+  if (!before || !now || updateBusy.value) return false
+  return before.boot !== now.boot || (before.current?.hash && before.current.hash !== now.current?.hash)
+}
+
 // asks the backend now (and every WATCH_MS) what its automatic check found
 let watching = false
 export function watchUpdates() {
   if (watching) return
   watching = true
   const tick = async () => {
+    const before = updateState.system
     await loadSystem({ quiet: true })
+    if (installedByBackend(before, updateState.system)) return reloadSoon()
     if (updateState.system && !updateState.system.supported) return // the exe and the like: nothing to watch
-    setTimeout(tick, WATCH_MS)
+    setTimeout(tick, updateState.system?.auto_update ? AUTO_WATCH_MS : WATCH_MS)
   }
   tick()
 }

@@ -411,6 +411,7 @@ DEFAULT_SETTINGS = {
     "auto_research": False,  # 自动背调: companies added from now on are researched by themselves (auto_ai.py)
     "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git, 0 = off (system.py); it only tells,
     # the update itself waits for the user
+    "auto_update": False,  # 自动更新: a new version found on git is installed at once, and the backend restarts (system.py)
 }
 
 

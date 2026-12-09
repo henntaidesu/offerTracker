@@ -10,7 +10,7 @@ import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
 import { LOCALES, setLocale } from '../i18n'
 import { setupState } from '../setup'
-import { checkUpdate, lastCheck, loadSystem, runUpdate, updateBusy, updateState } from '../systemUpdate'
+import { checkUpdate, lastCheck, loadSystem, runUpdate, setAutoUpdate, updateBusy, updateState } from '../systemUpdate'
 
 const { t, te, locale } = useI18n()
 const route = useRoute()
@@ -363,6 +363,11 @@ async function testGmail() {
 const UPDATE_CHECKS = [0, 60, 360, 1440] // minutes between automatic checks, 0 = off; they only look, never install
 const system = computed(() => updateState.system)
 
+// 自动更新: the backend installs a new version as soon as it finds one (and restarts); the page follows (systemUpdate.js)
+async function saveAutoUpdate(on) {
+  if (await save({ auto_update: on })) setAutoUpdate(on)
+}
+
 // the sidebar notice links to #system: scroll the card into view once it is there
 async function showSystemCard() {
   if (route.hash !== '#system') return
@@ -643,7 +648,6 @@ async function openSystem() {
               <div class="ctl">
                 <template v-if="system.current">
                   <span class="version"><code>{{ system.branch }} · {{ system.current.short }}</code> · {{ clock(system.current.date) }}</span>
-                  <p class="note">{{ system.current.subject }}</p>
                 </template>
                 <p v-else class="note err">{{ $t(`settings.systemReason_${system.reason}`) }}</p>
               </div>
@@ -678,18 +682,28 @@ async function openSystem() {
                   <p v-if="lastCheck.dirty?.length" class="note err">{{ $t('settings.systemDirty', { files: lastCheck.dirty.join(', ') }) }}</p>
                 </template>
                 <p v-if="!system.supervised" class="note">{{ $t('settings.systemNotSupervised') }}</p>
-                <p class="note">{{ $t('settings.systemScriptHint') }}</p>
               </div>
             </div>
             <div v-if="system.supported" class="row">
               <div class="label">{{ $t('settings.systemAutoCheck') }}</div>
               <div class="ctl">
-                <select class="input auto-check" :value="settings.update_check" @change="save({ update_check: Number($event.target.value) })">
+                <select class="input auto-check" :value="settings.update_check" :disabled="settings.auto_update"
+                  @change="save({ update_check: Number($event.target.value) })">
                   <option v-for="m in UPDATE_CHECKS" :key="m" :value="m">
                     {{ m ? $t('settings.taskEvery', { interval: intervalText(m) }) : $t('settings.taskOff') }}
                   </option>
                 </select>
-                <p class="note">{{ $t('settings.systemAutoCheckNote') }}</p>
+              </div>
+            </div>
+            <div v-if="system.supported" class="row">
+              <div class="label">{{ $t('settings.systemAutoUpdate') }}</div>
+              <div class="ctl">
+                <div class="seg">
+                  <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.auto_update === on }"
+                    :aria-pressed="settings.auto_update === on"
+                    @click="settings.auto_update !== on && saveAutoUpdate(on)">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                </div>
+                <p v-if="settings.auto_update" class="note">{{ $t('settings.systemAutoUpdateNote') }}</p>
               </div>
             </div>
           </div>

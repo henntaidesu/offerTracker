@@ -68,7 +68,7 @@ async def lifespan(_: FastAPI):
         apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
     start_scheduler()  # scheduled site syncs (settings page)
     start_outbox()  # replies waiting for their time (also the ones that fell due while the app was closed)
-    start_update_checker()  # 自动检查更新 (settings page → 系统管理); it only looks, never installs
+    start_update_checker()  # 自动检查更新 / 自动更新 (settings page → 系统管理)
     yield
     stop_outbox()
     stop_scheduler()
