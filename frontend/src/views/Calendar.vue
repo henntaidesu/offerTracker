@@ -17,8 +17,11 @@ const { t } = useI18n()
 const today = isoDate(new Date())
 // the shown month lives in ?m=2026-11 so going back to the page keeps it
 const month = computed(() => (/^\d{4}-\d{2}$/.test(route.query.m ?? '') ? route.query.m : today.slice(0, 7)))
-const selected = ref(today)
+const t0 = new Date()
+const tomorrow = isoDate(new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + 1))
+const picked = ref(null) // the day clicked; null = today, or tomorrow once today is over (see `selected`)
 const data = ref({ schedules: [], deadlines: [] })
+const loadedRange = ref(null) // [first, last] date `data` covers
 const editing = ref(null) // {} = new, a schedule = edit it
 
 // 6 weeks starting on Monday, covering the whole month
@@ -37,6 +40,7 @@ async function load() {
   const range = days.value
   try {
     data.value = await api.listSchedules(range[0].iso, range.at(-1).iso)
+    loadedRange.value = [range[0].iso, range.at(-1).iso]
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -72,11 +76,11 @@ function shift(n) {
   router.replace({ query: { ...route.query, m: isoDate(d).slice(0, 7) } })
 }
 function goToday() {
-  selected.value = today
+  picked.value = today
   router.replace({ query: { ...route.query, m: today.slice(0, 7) } })
 }
 function pick(d) {
-  selected.value = d.iso
+  picked.value = d.iso
   if (!d.inMonth) router.replace({ query: { ...route.query, m: d.iso.slice(0, 7) } })
 }
 
@@ -87,12 +91,25 @@ function deadlineTo(d) {
   return d.kind === 'es' ? `/entry-sheets?version=${d.version_id}` : `/offers/${d.offer_id}`
 }
 
-// side list: the next 7 days from tomorrow on, grouped by date (today's are already in the day card above)
+// nothing of today is left once each of its schedules is over or done (a deadline of today keeps it);
+// known only after today's data has loaded, so the card does not jump to tomorrow and back
+const todayOver = computed(() => {
+  const r = loadedRange.value
+  if (!r || today < r[0] || today > r[1]) return false
+  return (byDay.value[today] ?? []).every((e) => e.schedule && (e.schedule.done || isPast(e.schedule)))
+})
+// the day card shows the clicked day, else today, or tomorrow once today is over (switches live as the clock ticks)
+const selected = computed(() => picked.value ?? (todayOver.value ? tomorrow : today))
+
+// side list: the next 7 days after the one the day card covers (today, or tomorrow when it shows tomorrow), by date
 const UPCOMING_DAYS = 7
-const upcoming = computed(() => reminders.upcoming.filter((s) => {
-  const n = daysUntil(s.start_at)
-  return n >= 1 && n <= UPCOMING_DAYS
-}))
+const upcoming = computed(() => {
+  const from = selected.value === tomorrow ? 2 : 1
+  return reminders.upcoming.filter((s) => {
+    const n = daysUntil(s.start_at)
+    return n >= from && n < from + UPCOMING_DAYS
+  })
+})
 const upcomingGroups = computed(() => {
   const groups = []
   for (const s of upcoming.value) {
@@ -160,7 +177,7 @@ async function askNotify() {
           <button
             v-for="d in days" :key="d.iso" type="button" class="cell"
             :class="{ out: !d.inMonth, today: d.iso === today, on: d.iso === selected, weekend: d.weekend }"
-            @click="pick(d)" @dblclick="selected = d.iso; editing = {}"
+            @click="pick(d)" @dblclick="picked = d.iso; editing = {}"
           >
             <span class="dn num">{{ d.day }}</span>
             <span
@@ -209,7 +226,7 @@ async function askNotify() {
             <ol v-else class="tl">
               <template v-for="g in upcomingGroups" :key="g.date">
                 <li class="tl-day">
-                  <button class="gdate" @click="selected = g.date; router.replace({ query: { ...route.query, m: g.date.slice(0, 7) } })">
+                  <button class="gdate" @click="picked = g.date; router.replace({ query: { ...route.query, m: g.date.slice(0, 7) } })">
                     <span>{{ dayTitle(g.date) }}</span><span class="rel" :class="{ now: daysUntil(g.date) === 0 }">{{ relDay(g.date) }}</span>
                   </button>
                 </li>
