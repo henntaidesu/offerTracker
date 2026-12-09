@@ -250,6 +250,27 @@ class MessagePatch(BaseModel):
     read: bool  # False = back to unread
 
 
+class MailAttachmentIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    type: str = Field("", max_length=255)  # MIME type; '' = application/octet-stream
+    data: str  # base64 of the file
+
+
+class MailSendIn(BaseModel):
+    """A mail written on the mail page: a new one, a reply (ref_id + mode reply, threaded under that mail) or a forward.
+    to / cc / bcc are address lists ('Name <a@b>, c@d'); at least one receiver. offer_id = the company it is about
+    (null = let the matcher decide)."""
+    to: str = Field("", max_length=5000)
+    cc: str = Field("", max_length=5000)
+    bcc: str = Field("", max_length=5000)
+    subject: str = Field("", max_length=998)
+    body: str = Field("", max_length=100000)
+    mode: Literal["new", "reply", "forward"] = "new"
+    ref_id: int | None = None
+    offer_id: int | None = None
+    attachments: list[MailAttachmentIn] = Field(default_factory=list, max_length=50)
+
+
 class MailExcludeIn(BaseModel):
     """A sender to leave out: 'name@host' (one address) or '@host' (a whole domain); a bare 'host' means the domain."""
     model_config = ConfigDict(str_strip_whitespace=True)

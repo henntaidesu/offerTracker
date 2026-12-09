@@ -126,16 +126,16 @@ const timedByDay = computed(() => {
   return map
 })
 // hours no schedule of the week touches collapse into a thin band (runs of 2+ hours);
-// a click on a band opens it until the week changes. An empty week keeps 09:00–18:00 open.
+// a click on a band opens it until the week changes. Working hours 09:00–18:00 are always open.
 const BAND_PX = 22
 const openBands = ref(new Set())
 watch(rangeKey, () => { openBands.value = new Set() })
 const segPlan = computed(() => {
   const busy = Array(24).fill(false)
+  for (let h = 9; h < 18; h++) busy[h] = true
   for (const list of Object.values(timedByDay.value)) {
     for (const b of list) for (let h = Math.floor(b.start / 60); h < Math.ceil(b.bottom / 60); h++) busy[h] = true
   }
-  if (!busy.includes(true)) for (let h = 9; h < 18; h++) busy[h] = true
   const segs = []
   for (let h = 0; h < 24;) {
     let to = h + 1

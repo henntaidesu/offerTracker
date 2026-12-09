@@ -11,7 +11,7 @@ import { ES_STATUSES } from '../constants'
 import { canGenerate, loadBaseSheet } from '../esSheet'
 
 // The offer page's ES tab: this company's version of the エントリーシート, copied from the base version (the ES page
-// edits the base only). Shown here: the 自己PR・志望動機 cards shared with the base, plus cards added for this company
+// edits the base only). Shown here: the その他の内容 cards shared with the base, plus cards added for this company
 // alone; each box has AI 生成. 基本情報 and 学歴 are the same for every company.
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
@@ -27,7 +27,7 @@ const base = computed(() => sheet.value?.versions[0] ?? null)
 const linked = computed(() => sheet.value?.versions.filter((v) => v.offer_id === props.offer.id && v.id !== base.value?.id) ?? [])
 const version = computed(() => linked.value.find((v) => v.id === pickedId.value) ?? linked.value[0] ?? null)
 
-// the 自己PR・志望動機 cards in display order: [{id, name, own (this version's alone), items: [question]}]
+// the その他の内容 cards in display order: [{id, name, own (this version's alone), items: [question]}]
 const cards = computed(() => {
   const out = []
   for (const q of sheet.value?.questions ?? []) {

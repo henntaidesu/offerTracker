@@ -2,7 +2,7 @@
 export default {
   zh: {
     startTitle: '为这家公司准备 ES',
-    startHint: '从 ES 基础版复制一份「{company}」专用版，再修改自己PR・志望動機；每一栏都可以用 AI 按这家公司和职位改写。',
+    startHint: '从 ES 基础版复制一份「{company}」专用版，再修改「其他内容」；每一栏都可以用 AI 按这家公司和职位改写。',
     create: '从基础版创建',
     creating: '创建中…',
     own: '本公司专用',
@@ -10,7 +10,7 @@ export default {
     removeTitle: '删除本公司 ES',
     removeMessage: '确定删除「{name}」？这家公司版本里写的内容和专用栏目都会删除，基础版不受影响。此操作不可撤销。',
     removeCardMessage: '确定删除「{name}」？这一栏只属于这家公司，已填的内容会一并删除。',
-    noCards: 'ES 里还没有自己PR・志望動機的栏目，请先到 ES 页面添加。',
+    noCards: 'ES 里还没有「其他内容」的栏目，请先到 ES 页面添加。',
     showBase: '对照基础版',
     hideBase: '收起基础版',
     baseLabel: '基础版',
@@ -19,7 +19,7 @@ export default {
   },
   en: {
     startTitle: 'Prepare an ES for this company',
-    startHint: 'Copy the base ES into a version for "{company}", then edit 自己PR・志望動機; AI can rewrite each field for this company and position.',
+    startHint: 'Copy the base ES into a version for "{company}", then edit "Other content"; AI can rewrite each field for this company and position.',
     create: 'Create from the base',
     creating: 'Creating…',
     own: 'This company only',
@@ -27,7 +27,7 @@ export default {
     removeTitle: 'Delete this company\'s ES',
     removeMessage: 'Delete "{name}"? Its text and its own fields are deleted; the base version is not affected. This cannot be undone.',
     removeCardMessage: 'Delete "{name}"? This field belongs to this company only; what is written in it is deleted too.',
-    noCards: 'The ES has no 自己PR・志望動機 fields yet. Add them on the ES page first.',
+    noCards: 'The ES has no "Other content" fields yet. Add them on the ES page first.',
     showBase: 'Compare with base',
     hideBase: 'Hide base',
     baseLabel: 'Base version',
@@ -36,7 +36,7 @@ export default {
   },
   ja: {
     startTitle: 'この企業向けの ES を用意',
-    startHint: 'ES の基本版から「{company}」専用版をコピーし、自己PR・志望動機を編集します。各欄は AI でこの企業・職種向けに書き直せます。',
+    startHint: 'ES の基本版から「{company}」専用版をコピーし、「その他の内容」を編集します。各欄は AI でこの企業・職種向けに書き直せます。',
     create: '基本版から作成',
     creating: '作成中…',
     own: 'この企業専用',
@@ -44,7 +44,7 @@ export default {
     removeTitle: 'この企業の ES を削除',
     removeMessage: '「{name}」を削除しますか？この版の内容と専用欄も削除されます。基本版には影響しません。元に戻せません。',
     removeCardMessage: '「{name}」を削除しますか？この欄はこの企業専用で、入力済みの内容も削除されます。',
-    noCards: 'ES に自己PR・志望動機の欄がまだありません。先に ES ページで追加してください。',
+    noCards: 'ES に「その他の内容」の欄がまだありません。先に ES ページで追加してください。',
     showBase: '基本版と比較',
     hideBase: '基本版を閉じる',
     baseLabel: '基本版',

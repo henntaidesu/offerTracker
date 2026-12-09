@@ -8,6 +8,7 @@ A fetch is either the first one (the whole inbox) or incremental: IMAP gives eve
 """
 import email
 import imaplib
+import json
 import re
 import smtplib
 import ssl
@@ -50,18 +51,29 @@ def connect(address: str, password: str) -> imaplib.IMAP4_SSL:
     return imap
 
 
-def send_mail(address: str, password: str, to: str, subject: str, body: str, in_reply_to: str = "") -> str:
+def send_mail(address: str, password: str, to: str, subject: str, body: str, in_reply_to: str = "", *, cc: str = "",
+              bcc: str = "", attachments: list[tuple[str, str, bytes]] = ()) -> str:
     """Sends a plain-text mail from the Gmail account (Gmail keeps a copy under Sent). in_reply_to = the Message-ID of the
-    mail that is answered, so the receiver's mail program threads the reply. Returns the Message-ID of the new mail."""
+    mail that is answered, so the receiver's mail program threads the reply. to / cc / bcc are address lists as written
+    ('Name <a@b>, c@d'); Bcc goes to its receivers but not into the headers. attachments = (file name, MIME type, content).
+    Returns the Message-ID of the new mail."""
     msg = EmailMessage()
     msg["From"] = address
-    msg["To"] = to
+    if to:
+        msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
+    if bcc:
+        msg["Bcc"] = bcc  # send_message delivers to it and leaves it out of the mail that goes out
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=address.rpartition("@")[2] or None)
     if in_reply_to:
         msg["In-Reply-To"] = msg["References"] = in_reply_to if in_reply_to.startswith("<") else f"<{in_reply_to}>"
     msg.set_content(body)
+    for name, mime, data in attachments:
+        maintype, _, subtype = (mime if "/" in mime else "application/octet-stream").partition("/")
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
     try:
         with smtplib.SMTP_SSL(SMTP_HOST, 465, timeout=TIMEOUT, context=ssl.create_default_context()) as smtp:
             try:
@@ -183,10 +195,25 @@ def parse_mail(raw: bytes, mid: str) -> dict:
         "message_id": mid,
         "sender_name": name.strip(),
         "sender_addr": addr.strip().lower(),
+        "to_addr": re.sub(r"\s+", " ", header_text(msg, "to")),
+        "cc_addr": re.sub(r"\s+", " ", header_text(msg, "cc")),
         "subject": re.sub(r"\s+", " ", header_text(msg, "subject")),
         "body": body_text(msg),
+        "attachments": attachment_list(msg),
         "sent_at": sent_at(msg),
     }
+
+
+def attachment_list(msg) -> str:
+    """JSON [{name, size}] of the files attached to a mail ('' = none). Only the names are kept, not the files."""
+    found = []
+    try:
+        for part in msg.iter_attachments():
+            payload = part.get_payload(decode=True) or b""
+            found.append({"name": part.get_filename() or "", "size": len(payload)})
+    except Exception:  # noqa: BLE001  a malformed part must not lose the whole mail
+        pass
+    return json.dumps(found, ensure_ascii=False) if found else ""
 
 
 def part_text(part) -> str:

@@ -179,6 +179,8 @@ export const api = {
   addExcluded: (pattern) => request('POST', '/mail/excluded', { pattern }),
   removeExcluded: (pattern) => request('DELETE', '/mail/excluded' + query({ pattern })),
   unexcludeMail: (id) => request('POST', `/mail/${id}/unexclude`),
+  sendMail: (data) => request('POST', '/mail/send', data), // {to, cc, bcc, subject, body, mode, ref_id, offer_id, attachments: [{name, type, data (base64)}]}; sent at once
+  mailContacts: () => request('GET', '/mail/contacts'), // [{name, addr, n}] to suggest receivers, the most used first
   mailFetchStatus: () => request('GET', '/mail/fetch'),
   mailFetchStart: (mode) => request('POST', '/mail/fetch' + query({ mode })), // 'first' = whole inbox, 'new' = since the last fetch
   mailFetchCancel: () => request('DELETE', '/mail/fetch'),

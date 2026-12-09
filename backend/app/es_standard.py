@@ -40,11 +40,11 @@ CARD_FIELDS: dict[str, list[tuple[str, str]]] = {  # (label, kind)
     "skills": [("内容", "textarea")],
     "custom": [("本文", "textarea")],  # what the 添加模块 card creates: the user writes the name, then the body
 }
-PR_SECTION = "自己PR・志望動機"
+PR_SECTION = "その他の内容"  # was 自己PR・志望動機; the old key stays in _OLD_KEYS
 CARD_SECTION = {"education": "学歴", "pr": PR_SECTION, "research": PR_SECTION, "motivation": PR_SECTION, "skills": PR_SECTION, "custom": PR_SECTION}
 
 RESEARCH = "研究テーマ・概要（研究/卒論が無い方は学業を通じて身につけた専門性やスキル）"
-# the cards in the 自己PR・志望動機 section that a new sheet starts with: (type, name)
+# the cards in the その他の内容 section that a new sheet starts with: (type, name)
 DEFAULT_PR_CARDS = [
     ("pr", "自己PR"),
     ("research", RESEARCH),
@@ -71,14 +71,15 @@ STANDARD_QUESTIONS: list[dict] = [
     _text("メールアドレス"),
     _text("生年月日"),
     _section("学歴"),
-    _section("自己PR・志望動機"),
+    _section(PR_SECTION),
     _area("取得資格、受賞歴"),
 ]
 
-# These were reworded (例 hints and the 学歴 title lost their extra text). Their keys stay as they were, so sheets that already hold the rows
+# These were reworded (例 hints and the 学歴 title lost their extra text, 自己PR・志望動機 became その他の内容). Their keys stay as they were, so sheets that already hold the rows
 # (and the answers in them) keep matching; the wording itself is reset to the text above.
 _OLD_KEYS = {
     "§/学歴": "§/学歴（小学校〜博士）",
+    f"§/{PR_SECTION}": "§/自己PR・志望動機",
     "/生年月日": "/生年月日（例：2000/03/29）",
     f"{OVERSEAS}/期間": f"{OVERSEAS}/期間（例：2003年1月～2023年6月）",
     f"{OVERSEAS}/理由": f"{OVERSEAS}/理由（例：母国/家族の転勤に同行 など）",

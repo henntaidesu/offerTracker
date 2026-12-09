@@ -274,8 +274,13 @@ CREATE TABLE IF NOT EXISTS emails (
     ignored     INTEGER NOT NULL DEFAULT 0,    -- 1 = not about any company; hidden from 待分配
     excluded    INTEGER NOT NULL DEFAULT 0,    -- 1 = from an excluded sender (mail_excluded): only the 已剔除 tab shows it; always without a company
     unread      INTEGER NOT NULL DEFAULT 0,    -- 1 = stored by a fetch after the first one and not opened yet; what the first fetch stored is read
+    sent        INTEGER NOT NULL DEFAULT 0,    -- 1 = sent from this app (the 已发送 tab); never excluded
     sender_name TEXT    NOT NULL DEFAULT '',
     sender_addr TEXT    NOT NULL DEFAULT '',   -- lower case
+    to_addr     TEXT    NOT NULL DEFAULT '',   -- To / Cc / Bcc headers as written ('Name <a@b>, c@d'); Bcc only of a sent mail
+    cc_addr     TEXT    NOT NULL DEFAULT '',
+    bcc_addr    TEXT    NOT NULL DEFAULT '',
+    attachments TEXT    NOT NULL DEFAULT '',   -- JSON [{name, size}] of the attached files ('' = none); the files are not kept
     subject     TEXT    NOT NULL DEFAULT '',
     body        TEXT    NOT NULL DEFAULT '',   -- plain text (HTML mails are converted)
     sent_at     TEXT,                          -- local time, YYYY-MM-DDTHH:MM:SS
@@ -538,6 +543,16 @@ def init_db() -> None:
         conn.execute("UPDATE schedules SET all_day = 1, start_at = substr(start_at, 1, 10) || 'T00:00:00' WHERE due = 1 AND all_day = 0")
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the mails stored so far count as read
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}
+        for name in ("to_addr", "cc_addr", "bcc_addr", "attachments"):
+            if name not in existing:
+                conn.execute(f"ALTER TABLE emails ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+        if "sent" not in existing:
+            conn.execute("ALTER TABLE emails ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
+            # the replies sent so far were stored with the Gmail address as their sender
+            row = conn.execute("SELECT value FROM settings WHERE key = 'login_gmail_email'").fetchone()
+            if row and (mine := str(json.loads(row["value"]) or "").strip().lower()):
+                conn.execute("UPDATE emails SET sent = 1 WHERE sender_addr = ?", (mine,))
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}:
             conn.execute("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the messages stored so far count as read
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:

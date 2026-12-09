@@ -137,7 +137,7 @@ function rowsOf(items) {
 }
 
 // the built-in sections that hold cards, and the card type their 添加 card creates
-const CARD_SECTIONS = { 学歴: 'education', '自己PR・志望動機': 'custom' }
+const CARD_SECTIONS = { 学歴: 'education', その他の内容: 'custom' }
 
 const layout = computed(() => {
   const sections = []
@@ -158,7 +158,7 @@ const layout = computed(() => {
   return sections.filter((x) => x.blocks.length || x.cards)
 })
 
-// ---------- cards (学歴 entries, extra 自己PR entries): add, rename, delete, drag to reorder ----------
+// ---------- cards (学歴 entries, その他の内容 entries): add, rename, delete, drag to reorder ----------
 
 const armedId = ref(null) // card whose handle is held down; only then is the card draggable (its inputs stay selectable)
 const dragId = ref(null)
@@ -281,7 +281,6 @@ function sectionStats(section) {
 
           <div class="content">
             <section v-if="version && currentSection" class="card part">
-              <h3 class="sec">{{ currentSection.title ? jaLabel(currentSection.title) : $t('common.other') }}</h3>
               <div class="blocks">
                 <template v-for="(b, bi) in currentSection.blocks" :key="bi">
                   <div
@@ -335,7 +334,7 @@ function sectionStats(section) {
 <style scoped>
 .small { font-size: 12px; }
 .head-right { display: flex; align-items: center; gap: 12px; }
-.sec { margin: 22px 0 12px; padding: 8px 12px; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px; font-size: 14px; }
+.es-body { max-width: 1080px; } /* long Japanese lines stay readable on wide screens */
 .navdot { color: var(--warn); font-size: 10px; }
 .navcount { font-size: 11px; color: var(--muted); }
 .main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -346,9 +345,10 @@ function sectionStats(section) {
 .tab:hover { background: var(--surface-2); color: var(--text); }
 .tab.on { background: var(--accent-soft); color: var(--text); }
 .content { min-width: 0; }
-.part { padding: 12px 14px 14px; }
-.sec { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
-.blocks { display: flex; flex-direction: column; gap: 12px; }
+.part { padding: 16px; }
+.blocks { display: flex; flex-direction: column; gap: 14px; }
+/* the section and the cards already frame the fields: a field is just its label over its box */
+.part :deep(.cell) { padding: 0; background: none; border: 0; }
 .grouplabel { margin-bottom: 8px; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 .tiles { display: flex; flex-direction: column; gap: 10px; }
 .fieldrow.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -357,7 +357,8 @@ function sectionStats(section) {
   .fieldrow.pair { grid-template-columns: 1fr; }
 }
 .blockrow.group .tiles { padding-left: 14px; border-left: 2px solid var(--border); }
-.blockrow.card { padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.blockrow.card { padding: 12px 14px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.blockrow.card .grouplabel { margin-bottom: 10px; }
 .blockrow.card .tiles { padding-left: 0; border-left: 0; }
 .blockrow.card.dragging { opacity: .45; }
 .blockrow.card.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
@@ -366,8 +367,10 @@ function sectionStats(section) {
 .trash:hover { background: var(--danger-soft); }
 .handle { padding: 2px 4px; color: var(--muted); letter-spacing: -2px; cursor: grab; user-select: none; }
 .handle:active { cursor: grabbing; }
-.cardname { flex: 1; max-width: 640px; height: 30px; padding: 0 8px; font-weight: 600; background: var(--bg); }
-.cardname:hover { border-color: var(--accent); }
+/* the card's name reads as its title; the input border shows only when pointing at or editing it */
+.cardname { flex: 1; min-width: 0; height: 32px; padding: 0 8px; font-size: 14px; font-weight: 600; background: none; border-color: transparent; text-overflow: ellipsis; }
+.cardname:hover { border-color: var(--border); }
+.cardname:focus { border-color: var(--accent); background: var(--bg); }
 
 .section + .section, .card + .card { margin-top: 16px; }
 .empty { color: var(--muted); text-align: center; padding: 28px 12px; font-size: 13px; }

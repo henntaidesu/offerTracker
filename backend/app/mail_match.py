@@ -11,6 +11,7 @@ Only mails nobody has decided about are touched: a mail the user assigned, unass
 import re
 import sqlite3
 import unicodedata
+from email.utils import getaddresses
 
 # 株式会社 / Co., Ltd. ... are left out of a name so "ソニー株式会社" and "ソニー" are the same company
 CORP_WORDS = re.compile(
@@ -67,7 +68,8 @@ class Matcher:
             if o["contact"]:
                 self.contacts.append((o["id"], fold(o["contact"])))
         self.learned: dict[str, set[int]] = {}
-        for r in db.execute("SELECT sender_addr, offer_id FROM emails WHERE assigned_by = 'manual' AND offer_id IS NOT NULL"):
+        # a sent mail's sender is the user: it says nothing about which company an address belongs to
+        for r in db.execute("SELECT sender_addr, offer_id FROM emails WHERE assigned_by = 'manual' AND offer_id IS NOT NULL AND sent = 0"):
             if not shared(r["sender_addr"]):
                 self.learned.setdefault(r["sender_addr"], set()).add(r["offer_id"])
 
@@ -99,7 +101,7 @@ class Matcher:
 def auto_assign(db: sqlite3.Connection) -> int:
     """Assigns the mails nobody has decided about; returns how many found a company. The caller commits."""
     mails = db.execute(
-        "SELECT id, sender_name, sender_addr, subject, substr(body, 1, ?) AS head FROM emails"
+        "SELECT id, sent, sender_name, sender_addr, to_addr, subject, substr(body, 1, ?) AS head FROM emails"
         " WHERE offer_id IS NULL AND ignored = 0 AND excluded = 0 AND assigned_by != 'manual'", (HEAD_CHARS,)
     ).fetchall()
     if not mails:
@@ -107,6 +109,9 @@ def auto_assign(db: sqlite3.Connection) -> int:
     matcher = Matcher(db)
     found = 0
     for mail in mails:
+        if mail["sent"]:  # a mail the user sent is about the company it went to: its first receiver stands in for the sender
+            name, addr = next(((n, a) for n, a in getaddresses([mail["to_addr"]]) if a), ("", ""))
+            mail = {**dict(mail), "sender_name": name, "sender_addr": addr.lower()}
         offer_id = matcher.match(mail)
         if offer_id is not None:
             db.execute("UPDATE emails SET offer_id = ?, assigned_by = 'auto' WHERE id = ?", (offer_id, mail["id"]))

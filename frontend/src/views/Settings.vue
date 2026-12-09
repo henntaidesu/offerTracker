@@ -430,8 +430,6 @@ async function openSystem() {
                   <button class="btn primary" :disabled="benchmarkInput.trim() === settings.benchmark_company">{{ $t('common.save') }}</button>
                   <RouterLink v-if="settings.benchmark_company && benchmarkInput.trim() === settings.benchmark_company"
                     to="/settings/benchmark" class="btn">{{ $t('settings.view') }}</RouterLink>
-                  <button v-if="settings.benchmark_company" type="button" class="btn ghost"
-                    @click="benchmarkInput = ''; saveBenchmark()">{{ $t('settings.clearKey') }}</button>
                 </form>
                 <p v-if="benchmarkJob" class="note">{{ benchmarkJobText }}</p>
                 <p v-else-if="settings.benchmark && settings.benchmark.total == null" class="note err">
@@ -469,7 +467,6 @@ async function openSystem() {
                   </select>
                   <span v-if="taskOf(site.key)" class="sync-next">
                     {{ $t('settings.taskNext', { time: clock(taskOf(site.key).next_run_at) }) }}
-                    <template v-if="taskOf(site.key).last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf(site.key).last_run_at) }) }}</template>
                   </span>
                 </div>
                 <p v-if="taskOf(site.key) && !hasLogin(site.key)" class="note">{{ $t('settings.taskNoLogin', { site: site.label }) }}</p>
@@ -517,7 +514,6 @@ async function openSystem() {
                   </select>
                   <span v-if="taskOf('gmail')" class="sync-next">
                     {{ $t('settings.taskNext', { time: clock(taskOf('gmail').next_run_at) }) }}
-                    <template v-if="taskOf('gmail').last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf('gmail').last_run_at) }) }}</template>
                   </span>
                 </div>
                 <p v-if="taskOf('gmail') && !gmailReady" class="note">{{ $t('settings.taskMailNoLogin') }}</p>
@@ -530,22 +526,8 @@ async function openSystem() {
           </div>
         </div>
 
-        <!-- 日程 <-> Google / iCloud calendar; its scheduled sync is a sync task like the ones above -->
-        <CalendarSyncCard>
-          <template #schedule="{ source, id }">
-            <div class="sync">
-              <select :id="id" class="input" :value="scheduleValue(source)" @change="setSchedule(source, $event.target)">
-                <option value="">{{ $t('settings.taskOff') }}</option>
-                <option v-if="extraSchedule(source)" :value="extraSchedule(source).value">{{ extraSchedule(source).label }}</option>
-                <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
-              </select>
-              <span v-if="taskOf(source)" class="sync-next">
-                {{ $t('settings.taskNext', { time: clock(taskOf(source).next_run_at) }) }}
-                <template v-if="taskOf(source).last_run_at"> · {{ $t('settings.taskLast', { time: clock(taskOf(source).last_run_at) }) }}</template>
-              </span>
-            </div>
-          </template>
-        </CalendarSyncCard>
+        <!-- 日程 <-> Google / iCloud calendar -->
+        <CalendarSyncCard />
 
         <div class="card">
           <div class="card-head">

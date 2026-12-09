@@ -507,9 +507,9 @@ def deliver_mail(db: sqlite3.Connection, row) -> None:
         raise SendError(e.code, **e.params) from e
     try:  # the sent mail joins the company's others (the inbox fetch never sees it); the send itself is done by now
         db.execute(
-            "INSERT OR IGNORE INTO emails (message_id, offer_id, assigned_by, sender_addr, subject, body, sent_at, fetched_at, unread)"
-            " VALUES (?, ?, 'manual', ?, ?, ?, ?, ?, 0)",
-            (message_id, row["offer_id"], login["email"].lower(), row["subject"], row["body"], now_iso(), now_iso()))
+            "INSERT OR IGNORE INTO emails (message_id, offer_id, assigned_by, sent, sender_addr, to_addr, subject, body, sent_at, fetched_at, unread)"
+            " VALUES (?, ?, 'manual', 1, ?, ?, ?, ?, ?, ?, 0)",
+            (message_id, row["offer_id"], login["email"].lower(), row["to_addr"], row["subject"], row["body"], now_iso(), now_iso()))
     except sqlite3.Error:
         traceback.print_exc()
 

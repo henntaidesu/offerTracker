@@ -1,7 +1,6 @@
 <script setup>
 // Settings page: connect Google Calendar (OAuth client of the user's own) and iCloud (CalDAV, app-specific password),
-// pick the calendar to sync 日程 with, sync now. The scheduled sync select comes from the page (slot "schedule"),
-// which owns the sync tasks.
+// pick (or create) the calendar to sync 日程 with, sync now, 实时同步 on / off.
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
@@ -248,17 +247,11 @@ function calendarOptions(provider) {
               :class="{ err: status[p.key].job.state === 'error' }">{{ jobText(status[p.key].job) }}</p>
 
             <label class="field-label" :for="`auto-${p.key}`">{{ $t('calendarSync.auto') }}</label>
-            <div class="sync">
-              <select :id="`auto-${p.key}`" class="input auto" :value="status[p.key].auto_sync ? 'on' : 'off'"
-                @change="setAutoSync(p.key, $event.target.value === 'on')">
-                <option value="on">{{ $t('calendarSync.on') }}</option>
-                <option value="off">{{ $t('calendarSync.off') }}</option>
-              </select>
-              <span class="sync-next">{{ $t('calendarSync.autoHint') }}</span>
-            </div>
-
-            <label class="field-label" :for="`sync-calendar_${p.key}`">{{ $t('calendarSync.schedule') }}</label>
-            <slot name="schedule" :source="`calendar_${p.key}`" :id="`sync-calendar_${p.key}`" />
+            <select :id="`auto-${p.key}`" class="input auto" :value="status[p.key].auto_sync ? 'on' : 'off'"
+              @change="setAutoSync(p.key, $event.target.value === 'on')">
+              <option value="on">{{ $t('calendarSync.on') }}</option>
+              <option value="off">{{ $t('calendarSync.off') }}</option>
+            </select>
           </div>
 
           <!-- Google, not connected: the user's own OAuth client -->
@@ -327,7 +320,7 @@ function calendarOptions(provider) {
 .err { color: var(--danger, #c0392b); }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .sync > .input { flex: 1 1 200px; max-width: 380px; height: 32px; }
-.sync > .input.auto { flex: 0 0 auto; width: 120px; }
+.fields > .input.auto { width: 120px; }
 .sync-next { font-size: 12px; color: var(--text-2); }
 .account { font-size: 13px; }
 .help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }

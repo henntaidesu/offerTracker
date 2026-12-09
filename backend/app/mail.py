@@ -1,18 +1,23 @@
-"""邮件: reads the Gmail inbox (IMAP + an app password) and lets every mail be assigned to a company (offer)."""
+"""邮件: reads the Gmail inbox (IMAP + an app password), lets every mail be assigned to a company (offer), and sends mail
+(new ones, replies, forwards) through Gmail SMTP."""
+import base64
+import binascii
 import json
+import mimetypes
 import re
 import sqlite3
 import threading
-from email.utils import parseaddr
+from email.headerregistry import Address
+from email.utils import getaddresses, parseaddr
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from .database import connect, get_db, now_iso, save_settings
+from .database import add_coded_event, connect, get_db, now_iso, save_settings
 from .mail_match import auto_assign
-from .mailbox import MailError, fetch_new, open_inbox
+from .mailbox import MailError, fetch_new, open_inbox, send_mail
 from .mailbox import connect as imap_connect
-from .schemas import MailExcludeIn, MailPatch
+from .schemas import MailExcludeIn, MailPatch, MailSendIn
 from .sync.base import get_login
 
 router = APIRouter(prefix="/api/mail")
@@ -22,36 +27,35 @@ SOURCE = "gmail"  # the login lives in the settings table as login_gmail_email /
 # when it finished). Without it the first fetch has not been done; a stopped or failed fetch does not move it.
 CURSOR = "mail_cursor"
 LAST_ERROR = "mail_last_error"  # why the last fetch failed ({code, params, at}); removed once a fetch goes through
-LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sender_name, e.sender_addr,"
-             " e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
+LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sent, e.sender_name,"
+             " e.sender_addr, e.to_addr, e.attachments, e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
 FROM = "FROM emails e LEFT JOIN offers o ON o.id = e.offer_id"
-VIEWS = {  # the tabs of the mail page; a mail of an excluded sender is only in 已剔除
-    "unassigned": "e.offer_id IS NULL AND e.ignored = 0 AND e.excluded = 0",
+VIEWS = {  # the tabs of the mail page; a mail of an excluded sender is only in 已剔除, one sent from here only in 已发送 / 已分配 / 全部
+    "unassigned": "e.offer_id IS NULL AND e.ignored = 0 AND e.excluded = 0 AND e.sent = 0",
     "assigned": "e.offer_id IS NOT NULL",
     "ignored": "e.ignored = 1 AND e.excluded = 0",
     "excluded": "e.excluded = 1",
     "all": "e.excluded = 0",
+    "sent": "e.sent = 1",
 }
+ATTACH_LIMIT = 25 * 1024 * 1024  # Gmail's limit for the files of one mail
+NO_REPLY_RE = re.compile(r"no-?reply|do-?not-?reply|mailer-daemon|postmaster", re.I)
 
 
 def mail_dict(row) -> dict:
     out = dict(row)
-    out["ignored"] = bool(out["ignored"])
-    out["excluded"] = bool(out["excluded"])
-    out["unread"] = bool(out["unread"])
+    for key in ("ignored", "excluded", "unread", "sent"):
+        out[key] = bool(out[key])
+    out["attachments"] = json.loads(out["attachments"]) if out.get("attachments") else []
     return out
 
 
 def mail_counts(db: sqlite3.Connection) -> dict:
-    r = db.execute(
-        "SELECT COALESCE(SUM(excluded = 0), 0), COALESCE(SUM(offer_id IS NULL AND ignored = 0 AND excluded = 0), 0),"
-        " COALESCE(SUM(offer_id IS NOT NULL), 0), COALESCE(SUM(ignored = 1 AND excluded = 0), 0), COALESCE(SUM(excluded), 0)"
-        " FROM emails"
-    ).fetchone()
+    counts = {v: db.execute(f"SELECT COUNT(*) FROM emails e WHERE {where}").fetchone()[0] for v, where in VIEWS.items()}
     # unread: the same tabs, counting only what has not been opened yet
-    unread = {v: db.execute(f"SELECT COUNT(*) FROM emails e WHERE ({where}) AND e.unread = 1").fetchone()[0]
-              for v, where in VIEWS.items()}
-    return {"all": r[0], "unassigned": r[1], "assigned": r[2], "ignored": r[3], "excluded": r[4], "unread": unread}
+    counts["unread"] = {v: db.execute(f"SELECT COUNT(*) FROM emails e WHERE ({where}) AND e.unread = 1").fetchone()[0]
+                        for v, where in VIEWS.items()}
+    return counts
 
 
 def offer_mails(db: sqlite3.Connection, offer_id: int) -> list[dict]:
@@ -134,8 +138,9 @@ def apply_exclusions(db: sqlite3.Connection) -> dict:
     Returns how many mails were flagged / unflagged. The caller commits."""
     patterns = excluded_patterns(db)
     flag, unflag = [], []
-    for r in db.execute("SELECT id, sender_addr, excluded, offer_id, assigned_by FROM emails"):
-        covered = is_excluded(r["sender_addr"], patterns) and not (r["offer_id"] is not None and r["assigned_by"] == "manual")
+    for r in db.execute("SELECT id, sender_addr, excluded, offer_id, assigned_by, sent FROM emails"):
+        covered = is_excluded(r["sender_addr"], patterns) and not r["sent"] \
+            and not (r["offer_id"] is not None and r["assigned_by"] == "manual")
         if covered and not r["excluded"]:
             flag.append(r["id"])
         elif not covered and r["excluded"]:
@@ -228,8 +233,9 @@ class MailFetch:
                 fetched = now_iso()
                 for m in mails:
                     added += db.execute(
-                        "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, subject, body, sent_at, fetched_at, excluded, unread)"
-                        " VALUES (:message_id, :sender_name, :sender_addr, :subject, :body, :sent_at, :fetched_at, :excluded, :unread)",
+                        "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, to_addr, cc_addr, subject, body, attachments,"
+                        " sent_at, fetched_at, excluded, unread) VALUES (:message_id, :sender_name, :sender_addr, :to_addr, :cc_addr,"
+                        " :subject, :body, :attachments, :sent_at, :fetched_at, :excluded, :unread)",
                         # a mail of an excluded sender is stored too, flagged, so that 已剔除 is complete and taking the sender
                         # off the list brings every mail back, the ones that arrived meanwhile included
                         {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)),
@@ -370,6 +376,104 @@ def remove_excluded(pattern: str, db: sqlite3.Connection = Depends(get_db)):
     return {**excluded_info(db), "restored": restored, "counts": mail_counts(db)}
 
 
+# ---------- writing ----------
+
+def address_list(value: str) -> str:
+    """'a@b; Name <c@d>' -> 'a@b, Name <c@d>' ('' when empty); 422 naming the first entry that is not an address."""
+    # one comma between entries: the strict parser of newer Pythons refuses the whole list for a stray one (a@b, , c@d,)
+    value = re.sub(r"\s*[,;\n][\s,;]*", ", ", value).strip(" ,")
+    out = []
+    for name, addr in getaddresses([value]):
+        name, addr = name.strip(), addr.strip()
+        if not name and not addr:
+            if value:  # the parser gives ('', '') for a list it cannot read
+                raise HTTPException(422, detail={"code": "errors.mail_bad_address", "params": {"addr": value}})
+            continue
+        try:
+            if not ADDRESS_RE.match(addr):
+                raise ValueError(addr)
+            out.append(str(Address(display_name=name, addr_spec=addr)) if name else addr)
+        except (ValueError, IndexError):  # Address refuses what the pattern lets through, like a@b..c
+            raise HTTPException(422, detail={"code": "errors.mail_bad_address", "params": {"addr": addr or name}})
+    return ", ".join(out)
+
+
+@router.get("/contacts")
+def contacts(db: sqlite3.Connection = Depends(get_db)):
+    """Addresses to suggest while a receiver is typed: who wrote (excluded senders and no-reply senders left out) and who
+    was written to, the most used first."""
+    mine = (get_login(db, SOURCE).get("email") or "").strip().lower()
+    found: dict[str, dict] = {}
+
+    def add(name: str, addr: str, weight: int) -> None:
+        addr = addr.strip().lower()
+        if not ADDRESS_RE.match(addr) or addr == mine or NO_REPLY_RE.search(addr):
+            return
+        c = found.setdefault(addr, {"name": "", "addr": addr, "n": 0})
+        c["name"] = c["name"] or name.strip()
+        c["n"] += weight
+
+    for r in db.execute("SELECT sender_name, sender_addr FROM emails WHERE sent = 0 AND excluded = 0 ORDER BY sent_at DESC"):
+        add(r["sender_name"], r["sender_addr"], 1)
+    for r in db.execute("SELECT to_addr, cc_addr, bcc_addr FROM emails WHERE sent = 1 ORDER BY sent_at DESC"):
+        for name, addr in getaddresses([v for v in (r["to_addr"], r["cc_addr"], r["bcc_addr"]) if v]):
+            add(name, addr, 3)  # someone written to is more likely to be written to again
+    return sorted(found.values(), key=lambda c: -c["n"])[:1000]
+
+
+@router.post("/send", status_code=201)
+def send(payload: MailSendIn, db: sqlite3.Connection = Depends(get_db)):
+    """Sends a mail at once through Gmail SMTP: a new one, a reply (threaded under ref_id) or a forward of ref_id. The sent
+    mail is stored (已发送) and joins its company: offer_id, else the one the matcher finds from the receiver / subject;
+    with a company, its timeline notes the mail and the AI 分析 reads it."""
+    login = require_login(db)
+    to, cc, bcc = address_list(payload.to), address_list(payload.cc), address_list(payload.bcc)
+    if not (to or cc or bcc):
+        raise HTTPException(422, detail={"code": "errors.mail_no_receiver"})
+    subject = payload.subject.strip()
+    if not (subject or payload.body.strip() or payload.attachments):
+        raise HTTPException(422, detail={"code": "errors.mail_empty"})
+    ref = fetch_mail(db, payload.ref_id) if payload.ref_id is not None else None
+    if payload.offer_id is not None and db.execute("SELECT 1 FROM offers WHERE id = ?", (payload.offer_id,)).fetchone() is None:
+        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
+    files = []
+    for a in payload.attachments:
+        try:
+            data = base64.b64decode(a.data, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, detail={"code": "errors.mail_attachment_invalid", "params": {"name": a.name}})
+        files.append((a.name, a.type or mimetypes.guess_type(a.name)[0] or "application/octet-stream", data))
+    if sum(len(f[2]) for f in files) > ATTACH_LIMIT:
+        raise HTTPException(422, detail={"code": "errors.mail_attachments_too_big", "params": {"mb": ATTACH_LIMIT // 1024 // 1024}})
+    # a mail stored without a Message-ID got a made-up one (uid-…): nothing to thread under
+    in_reply_to = ref["message_id"] if ref and payload.mode == "reply" and not ref["message_id"].startswith("uid-") else ""
+    try:
+        message_id = send_mail(login["email"], login["password"], to, subject, payload.body, in_reply_to,
+                               cc=cc, bcc=bcc, attachments=files)
+    except MailError as e:
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+
+    now = now_iso()
+    attached = json.dumps([{"name": n, "size": len(d)} for n, _, d in files], ensure_ascii=False) if files else ""
+    mail_id = db.execute(
+        "INSERT INTO emails (message_id, offer_id, assigned_by, sent, sender_addr, to_addr, cc_addr, bcc_addr, subject, body,"
+        " attachments, sent_at, fetched_at, unread) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
+        (message_id, payload.offer_id, "manual" if payload.offer_id is not None else "", login["email"].strip().lower(),
+         to, cc, bcc, subject, payload.body, attached, now, now),
+    ).lastrowid
+    if payload.offer_id is None:
+        auto_assign(db)
+    offer_id = db.execute("SELECT offer_id FROM emails WHERE id = ?", (mail_id,)).fetchone()["offer_id"]
+    if offer_id is not None:
+        code = "events.reply_sent_mail" if payload.mode == "reply" and ref else "events.sent_mail"
+        add_coded_event(db, offer_id, "message", code, now, {"to": to or cc or bcc}, note=payload.body[:300])
+    db.commit()
+    if offer_id is not None:
+        from .outbox import analyze_after_send  # outbox imports this module
+        threading.Thread(target=analyze_after_send, args=(offer_id,), daemon=True).start()
+    return {"mail": fetch_mail(db, mail_id), "counts": mail_counts(db)}
+
+
 # ---------- the mails ----------
 
 @router.get("")
@@ -388,8 +492,9 @@ def list_mail(
         where.append("e.offer_id = ?")
         params.append(offer_id)
     if q:
-        where.append("(e.subject LIKE ? OR e.sender_name LIKE ? OR e.sender_addr LIKE ? OR e.body LIKE ?)")
-        params += [f"%{q}%"] * 4
+        where.append("(e.subject LIKE ? OR e.sender_name LIKE ? OR e.sender_addr LIKE ? OR e.to_addr LIKE ? OR e.cc_addr LIKE ?"
+                     " OR e.body LIKE ?)")
+        params += [f"%{q}%"] * 6
     clause = " AND ".join(where)
     total = db.execute(f"SELECT COUNT(*) {FROM} WHERE {clause}", params).fetchone()[0]
     rows = db.execute(

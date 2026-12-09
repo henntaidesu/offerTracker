@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue'
 
-// The dashed "add" card at the bottom of a section that holds cards (学歴, 自己PR・志望動機): the whole card is the
+// The dashed "add" card at the bottom of a section that holds cards (学歴, その他の内容): the whole card is the
 // button, and clicking it turns it into a name field. Nothing is preset; the user writes the name.
 // `add(kind, name)` does the work and resolves true on success.
 const props = defineProps({

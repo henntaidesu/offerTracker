@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import MailCompose from '../components/MailCompose.vue'
 import MailRow from '../components/MailRow.vue'
 import Modal from '../components/Modal.vue'
 
@@ -12,21 +13,23 @@ const router = useRouter()
 const { t, te } = useI18n()
 
 const PAGE = 50
-const VIEWS = ['unassigned', 'assigned', 'ignored', 'excluded', 'all']
+const VIEWS = ['unassigned', 'assigned', 'ignored', 'excluded', 'all', 'sent']
+const COMPANY_VIEWS = ['assigned', 'all', 'sent'] // the tabs that can be narrowed to one company
 
 // ?view= picks the tab, ?offer= narrows the assigned ones to one company
 const view = computed(() => (VIEWS.includes(route.query.view) ? route.query.view : 'unassigned'))
 const offerFilter = computed(() => (route.query.offer ? Number(route.query.offer) : null))
 const setQuery = (patch) => router.replace({ query: { ...route.query, ...patch } })
-const setView = (v) => setQuery({ view: v === 'unassigned' ? undefined : v, offer: ['assigned', 'all'].includes(v) ? route.query.offer : undefined })
-const setOffer = (id) => setQuery({ offer: id || undefined, ...(id && { view: 'assigned' }) })
+const setView = (v) => setQuery({ view: v === 'unassigned' ? undefined : v, offer: COMPANY_VIEWS.includes(v) ? route.query.offer : undefined })
+const setOffer = (id) => setQuery({ offer: id || undefined, ...(id && view.value !== 'sent' && { view: 'assigned' }) })
 
 const items = ref(null) // null until the first load
 const total = ref(0)
-const counts = ref({ all: 0, unassigned: 0, assigned: 0, ignored: 0, excluded: 0, unread: {} }) // unread: the same per tab
+const counts = ref({ all: 0, unassigned: 0, assigned: 0, ignored: 0, excluded: 0, sent: 0, unread: {} }) // unread: the same per tab
 const offers = ref([])
 const search = ref('')
 const configured = ref(true)
+const myAddr = ref('') // the Gmail address mail is sent from
 
 const params = () => ({ view: view.value, offer_id: offerFilter.value, q: search.value.trim() })
 
@@ -74,6 +77,7 @@ onMounted(async () => {
     excluded.value = ex
     const login = settings.logins?.gmail
     configured.value = !!(login?.email && login.has_password)
+    myAddr.value = login?.email ?? ''
     followFetch(await api.mailFetchStatus())
   } catch (e) {
     toast(e.message, 'err')
@@ -106,6 +110,20 @@ async function readAll() {
   } catch (e) {
     toast(e.message, 'err')
   }
+}
+
+// ---- writing: a new mail, or a reply / reply to all / forward of an opened one ----
+
+const composing = ref(null) // {mode, mail} while the dialog is open; mail = null for a new one
+
+function compose(mode = 'new', mail = null) {
+  if (!configured.value) return toast(t('backend.errors.mail_not_configured'), 'err')
+  composing.value = { mode, mail }
+}
+
+function onSent(res) {
+  Object.assign(counts.value, res.counts)
+  reload()
 }
 
 // ---- assigning ----
@@ -286,13 +304,14 @@ async function cancelFetch() {
     </div>
 
     <div class="toolbar">
+      <button class="btn primary compose" :title="configured ? '' : $t('mail.notConfigured')" @click="compose()">✎ {{ $t('mail.compose.button') }}</button>
       <div class="seg">
         <button v-for="v in VIEWS" :key="v" :class="{ on: view === v }" @click="setView(v)">
           {{ $t('mail.tabs.' + v) }} <span class="num cnt">{{ counts[v] }}</span>
           <span v-if="counts.unread?.[v]" class="num new" :title="$t('mail.unreadTip')">{{ counts.unread[v] }}</span>
         </button>
       </div>
-      <select v-if="view === 'assigned' || view === 'all'" class="select co" :value="offerFilter ?? ''" @change="setOffer($event.target.value)">
+      <select v-if="COMPANY_VIEWS.includes(view)" class="select co" :value="offerFilter ?? ''" @change="setOffer($event.target.value)">
         <option value="">{{ $t('mail.allCompanies') }}</option>
         <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.company }}{{ o.position ? ` · ${o.position}` : '' }}</option>
       </select>
@@ -315,7 +334,12 @@ async function cancelFetch() {
       </div>
     </div>
 
-    <Modal v-if="excludeTarget" :title="$t('mail.exclude.title')" width="520px" @close="excludeTarget = null">
+    <MailCompose
+      v-if="composing" :mode="composing.mode" :source="composing.mail" :from="myAddr" :offers="offers"
+      @sent="onSent" @close="composing = null"
+    />
+
+    <Modal v-if="excludeTarget":title="$t('mail.exclude.title')" width="520px" @close="excludeTarget = null">
       <p class="muted small hint">{{ $t('mail.exclude.hint') }}</p>
       <div class="scopes">
         <label class="opt" :class="{ on: excludeScope === 'address' }">
@@ -352,7 +376,11 @@ async function cancelFetch() {
     <div v-if="!items" class="empty">{{ $t('common.loading') }}</div>
     <div v-else-if="!items.length" class="card">
       <div class="empty">
-        {{ counts.all + counts.excluded === 0 ? $t('mail.empty') : view === 'unassigned' && !search.trim() ? $t('mail.emptyUnassigned') : $t('mail.noMatch') }}
+        {{ view === 'sent' && !search.trim() && !offerFilter ? $t('mail.emptySent')
+          : counts.all + counts.excluded === 0 ? $t('mail.empty') : view === 'unassigned' && !search.trim() ? $t('mail.emptyUnassigned') : $t('mail.noMatch') }}
+        <div v-if="view === 'sent' && !search.trim() && !offerFilter" class="empty-act">
+          <button class="btn primary sm" @click="compose()">✎ {{ $t('mail.compose.button') }}</button>
+        </div>
       </div>
     </div>
     <div v-else class="card">
@@ -360,6 +388,7 @@ async function cancelFetch() {
         <MailRow
           v-for="m in items" :key="m.id" :mail="m" :offers="offers"
           @assign="assign(m, $event)" @ignore="ignore(m, $event)" @exclude="openExclude" @unexclude="unexclude(m)" @read="markRead(m)"
+          @compose="compose($event.mode, $event.mail)"
         />
       </ul>
       <div v-if="items.length < total" class="card-body more">
@@ -386,6 +415,8 @@ async function cancelFetch() {
 .cnt { margin-left: 4px; font-size: 11px; color: var(--muted); }
 .seg button.on .cnt { color: var(--text-2); }
 .new { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; background: var(--accent); color: #fff; }
+.compose { flex: none; }
+.empty-act { margin-top: 12px; }
 .co { width: 240px; }
 .search { width: 260px; }
 .count { margin-left: auto; }

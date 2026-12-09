@@ -7,7 +7,7 @@ export default {
     es: {
       basicInfo: '基本信息',
       education: '学历',
-      prSection: '自我 PR 与志望动机',
+      prSection: '其他内容',
       fullName: '姓名',
       schoolName: '学校名称',
       faculty: '院系 / 专业',
@@ -102,7 +102,7 @@ export default {
     es: {
       basicInfo: 'Basic information',
       education: 'Education',
-      prSection: 'Self-PR & motivation',
+      prSection: 'Other content',
       fullName: 'Full name',
       schoolName: 'School',
       faculty: 'Faculty / department',
@@ -194,7 +194,7 @@ export default {
     es: {
       basicInfo: '基本情報',
       education: '学歴',
-      prSection: '自己PR・志望動機',
+      prSection: 'その他の内容',
       fullName: '氏名',
       schoolName: '学校名',
       faculty: '学部・学科',

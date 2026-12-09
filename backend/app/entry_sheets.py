@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/entry-sheets")
 SHEET_FIELDS = {"title"}
 # the built-in "学歴" section heading: the 学歴 cards are listed right after it
 EDUCATION_HEADING = next(q["std"] for q in STANDARD_QUESTIONS if q["kind"] == "section" and q["question"] == "学歴")
-# ... and the other cards come right after the 自己PR・志望動機 heading
+# ... and the other cards come right after the その他の内容 heading
 PR_HEADING = next(q["std"] for q in STANDARD_QUESTIONS if q["kind"] == "section" and q["question"] == PR_SECTION)
 VERSION_SELECT = (
     "SELECT v.*, o.company AS offer_company, o.position AS offer_position"
@@ -56,7 +56,7 @@ def version_detail(db: sqlite3.Connection, sheet_id: int, version_id: int) -> di
 
 def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
     """All questions of a sheet in display order. The fields of the cards follow their anchor question (学歴 cards the
-    学歴 heading, 自己PR cards the 自己PR・志望動機 heading), cards in their own order, so reordering cards never touches
+    学歴 heading, the other cards the その他の内容 heading), cards in their own order, so reordering cards never touches
     the positions of the other questions. A card of one version only carries card_version (its version's id); the page
     shows it with that version alone."""
     rows = [
@@ -117,7 +117,7 @@ def add_card(
 
 
 def seed_cards(db: sqlite3.Connection, sheet_id: int) -> None:
-    """What a new sheet starts with: the 学歴 cards and the 自己PR・志望動機 cards. Never put back once deleted."""
+    """What a new sheet starts with: the 学歴 cards and the その他の内容 cards. Never put back once deleted."""
     position = 0
     for name, fields in DEFAULT_EDUCATION:
         add_card(db, sheet_id, name, "education", [(field, "text") for field in fields], position)
@@ -283,7 +283,7 @@ def delete_sheet(sheet_id: int, db: sqlite3.Connection = Depends(get_db)):
     return Response(status_code=204)
 
 
-# ---------- cards: 学歴 entries and the 自己PR・志望動機 modules ----------
+# ---------- cards: 学歴 entries and the その他の内容 modules ----------
 
 def get_card(db: sqlite3.Connection, sheet_id: int, card_id: int) -> dict:
     row = db.execute("SELECT * FROM es_cards WHERE id = ? AND sheet_id = ?", (card_id, sheet_id)).fetchone()
@@ -414,7 +414,7 @@ def save_answer(
     return {"question_id": question_id, "text": payload.text, "saved_at": now}
 
 
-# ---------- AI: one 自己PR・志望動機 box written for the version's company and position ----------
+# ---------- AI: one その他の内容 box written for the version's company and position ----------
 
 GENERATE_PROMPT = """你在帮一名在日本求职的应届生，为公司「{company}」{position}写エントリーシート（ES）里的一栏：{label}。
 要求：
@@ -469,7 +469,7 @@ def _profile(db: sqlite3.Connection, sheet_id: int, version_id: int, skip: int) 
 def generate_answer(
     sheet_id: int, version_id: int, question_id: int, payload: EsGenerateIn, db: sqlite3.Connection = Depends(get_db)
 ):
-    """A text for one box of a 自己PR・志望動機 card, written for the company (and position) the version is linked to,
+    """A text for one box of a その他の内容 card, written for the company (and position) the version is linked to,
     from the base version's answers, the offer's 募集要項 and its 公司背调. Nothing is saved: the page shows it to adopt."""
     from .research import ResearchError, _chat, model_name
 

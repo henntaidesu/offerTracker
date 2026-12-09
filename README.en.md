@@ -274,7 +274,7 @@ Recordings such as info sessions uploaded to the "Images / Videos" tab are trans
 
 - A **base version** holds the common answers, and a **specialized version** per company starts from the base's current content. A specialized version has a status (Draft / Submitted / Passed / Failed), a deadline and a linked offer
 - Comes with **standard items** modeled on forms such as Sony's (basic information, education, languages, self-PR / research / motivation, programming and certifications, remarks). All are optional with no length limit (defined in [`backend/app/es_standard.py`](backend/app/es_standard.py))
-- The education and self-PR / motivation sections are made of cards that can be added, renamed, deleted and reordered by dragging
+- The education and "Other content" sections are made of cards that can be added, renamed, deleted and reordered by dragging
 - Input is **saved automatically** (with a character count)
 
 ### Questions to ask

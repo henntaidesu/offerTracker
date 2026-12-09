@@ -10,7 +10,8 @@ const props = defineProps({
   mail: { type: Object, required: true },
   offers: { type: Array, default: null },
 })
-const emit = defineEmits(['assign', 'ignore', 'exclude', 'unexclude', 'read'])
+// compose: {mode: 'reply' | 'replyAll' | 'forward', mail: the mail with its text} — the page opens the writing dialog
+const emit = defineEmits(['assign', 'ignore', 'exclude', 'unexclude', 'read', 'compose'])
 
 const open = ref(false)
 const full = ref(null) // the mail with its text, read when the row is first opened
@@ -37,18 +38,33 @@ const parts = computed(() => (full.value?.body ?? '').split(URL_RE))
 
 const offerLabel = (o) => (o.position ? `${o.company} · ${o.position}` : o.company)
 const onPick = (e) => emit('assign', e.target.value ? Number(e.target.value) : null)
+
+// a sent mail is listed by whom it went to: the first receiver's name (or address)
+const firstTo = computed(() => {
+  const first = (props.mail.to_addr || '').match(/("[^"]*"|<[^>]*>|[^,])+/)?.[0]?.trim() ?? ''
+  return first.includes('<') ? first.slice(0, first.indexOf('<')).trim().replace(/^"|"$/g, '') || first : first
+})
+const moreTo = computed(() => Math.max(0, ((props.mail.to_addr || '').match(/@/g)?.length ?? 0) - 1))
+const size = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
 </script>
 
 <template>
   <li class="mail" :class="{ open, unread: mail.unread, ignored: mail.ignored, excluded: mail.excluded }">
     <div class="row" @click="toggle">
       <div class="main">
-        <div class="from">
+        <div v-if="mail.sent" class="from">
+          <span class="tag sent">{{ $t('mail.row.sentTag') }}</span>
+          <span class="name">{{ $t('mail.row.toPrefix') }}{{ firstTo || '—' }}</span>
+          <span v-if="moreTo" class="addr muted">{{ $t('mail.row.moreTo', { n: moreTo }) }}</span>
+        </div>
+        <div v-else class="from">
           <span v-if="mail.unread" class="udot" :title="$t('mail.unreadTip')" />
           <span class="name">{{ mail.sender_name || mail.sender_addr }}</span>
           <span v-if="mail.sender_name" class="addr muted">{{ mail.sender_addr }}</span>
         </div>
-        <div class="subject">{{ mail.subject || $t('mail.row.noSubject') }}</div>
+        <div class="subject">
+          <span v-if="mail.attachments?.length" class="clip" :title="$t('mail.row.attachments')">📎</span>{{ mail.subject || $t('mail.row.noSubject') }}
+        </div>
         <div v-if="!open" class="snippet muted">{{ mail.snippet }}</div>
       </div>
       <div class="side" @click.stop>
@@ -66,10 +82,10 @@ const onPick = (e) => emit('assign', e.target.value ? Number(e.target.value) : n
               <option v-for="o in offers" :key="o.id" :value="o.id">{{ offerLabel(o) }}</option>
             </select>
             <RouterLink v-if="mail.offer_id" :to="`/offers/${mail.offer_id}/mail`" class="btn ghost sm" :title="$t('mail.row.openCompany')">↗</RouterLink>
-            <button v-if="!mail.offer_id" class="btn ghost sm" @click="emit('ignore', !mail.ignored)">
+            <button v-if="!mail.offer_id && !mail.sent" class="btn ghost sm" @click="emit('ignore', !mail.ignored)">
               {{ mail.ignored ? $t('mail.row.restore') : $t('mail.row.ignore') }}
             </button>
-            <button v-if="!mail.offer_id && mail.sender_addr" class="btn ghost sm" @click="emit('exclude', mail)">
+            <button v-if="!mail.offer_id && !mail.sent && mail.sender_addr" class="btn ghost sm" @click="emit('exclude', mail)">
               {{ $t('mail.exclude.button') }}
             </button>
           </template>
@@ -80,10 +96,29 @@ const onPick = (e) => emit('assign', e.target.value ? Number(e.target.value) : n
 
     <div v-if="open" class="detail">
       <div v-if="loading" class="muted">{{ $t('mail.row.loading') }}</div>
-      <div v-else-if="full" class="body">
-        <template v-if="full.body"><template v-for="(p, i) in parts" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></template>
-        <span v-else class="muted">{{ $t('mail.row.noBody') }}</span>
-      </div>
+      <template v-else-if="full">
+        <dl class="heads">
+          <dt>{{ $t('mail.compose.from') }}</dt>
+          <dd>{{ full.sender_name ? `${full.sender_name} <${full.sender_addr}>` : full.sender_addr || '—' }}</dd>
+          <template v-if="full.to_addr"><dt>{{ $t('mail.compose.to') }}</dt><dd>{{ full.to_addr }}</dd></template>
+          <template v-if="full.cc_addr"><dt>{{ $t('mail.compose.cc') }}</dt><dd>{{ full.cc_addr }}</dd></template>
+          <template v-if="full.bcc_addr"><dt>{{ $t('mail.compose.bcc') }}</dt><dd>{{ full.bcc_addr }}</dd></template>
+          <dt>{{ $t('mail.compose.date') }}</dt>
+          <dd class="num">{{ formatDateTime(full.sent_at) }}</dd>
+        </dl>
+        <div class="body">
+          <template v-if="full.body"><template v-for="(p, i) in parts" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template></template>
+          <span v-else class="muted">{{ $t('mail.row.noBody') }}</span>
+        </div>
+        <ul v-if="full.attachments.length" class="files" :title="full.sent ? '' : $t('mail.row.attachmentsHint')">
+          <li v-for="(f, i) in full.attachments" :key="i" class="file">📎 <span class="fname">{{ f.name || '—' }}</span> <span class="muted num">{{ size(f.size) }}</span></li>
+        </ul>
+        <div class="actions">
+          <button class="btn sm" @click="emit('compose', { mode: 'reply', mail: full })">↩ {{ $t('mail.row.reply') }}</button>
+          <button class="btn sm" @click="emit('compose', { mode: 'replyAll', mail: full })">↩↩ {{ $t('mail.row.replyAll') }}</button>
+          <button class="btn sm" @click="emit('compose', { mode: 'forward', mail: full })">↪ {{ $t('mail.row.forward') }}</button>
+        </div>
+      </template>
     </div>
   </li>
 </template>
@@ -114,6 +149,15 @@ const onPick = (e) => emit('assign', e.target.value ? Number(e.target.value) : n
   background: var(--surface-2); border-radius: var(--radius-sm); padding: 12px 14px; }
 .body a { color: var(--accent); }
 .body a:hover { text-decoration: underline; }
+.sent { flex: none; background: var(--accent-soft); color: var(--accent); }
+.clip { margin-right: 4px; font-size: 12px; }
+.heads { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 10px; font-size: 12.5px; }
+.heads dt { color: var(--muted); }
+.heads dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.files { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.file { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: 12.5px; }
+.fname { overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 @media (max-width: 760px) {
   .row { flex-direction: column; }

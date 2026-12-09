@@ -14,5 +14,5 @@ export async function loadBaseSheet() {
   return detail
 }
 
-/** A box AI can write for a company: the fields of the 自己PR・志望動機 cards (not 学歴, not choices). */
+/** A box AI can write for a company: the fields of the その他の内容 cards (not 学歴, not choices). */
 export const canGenerate = (q) => !!q.card_id && q.card_kind !== 'education' && (q.kind === 'text' || q.kind === 'textarea')
