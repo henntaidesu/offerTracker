@@ -1,5 +1,6 @@
-"""邮件: reads the Gmail inbox (IMAP + an app password), lets every mail be assigned to a company (offer), and sends mail
-(new ones, replies, forwards) through Gmail SMTP."""
+"""邮件: reads the Gmail inbox (IMAP + an app password), lets every mail be assigned to a company (offer), sends mail (new
+ones, replies, forwards; the queue is outbox.py) through Gmail SMTP, and keeps 已读 / 归档 / 删除 in step with Gmail
+(gmail_sync.py)."""
 import base64
 import binascii
 import json
@@ -7,17 +8,23 @@ import mimetypes
 import re
 import sqlite3
 import threading
+import traceback
 from email.headerregistry import Address
 from email.utils import getaddresses, parseaddr
 from typing import Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
-from .database import add_coded_event, connect, get_db, now_iso, save_settings
+from .database import connect, get_db, now_iso, save_settings
+from .gmail_sync import active as gmail_active
+from .gmail_sync import before_change, kick, pull
 from .mail_match import auto_assign
-from .mailbox import MailError, fetch_new, open_inbox, send_mail
+from .mail_reply import compose, draft_of, from_name, real_id, references, with_headers
+from .mailbox import (MailError, fetch_new, find_message, inbox_state, open_all_mail, open_inbox, read_attachments,
+                      scan_reply_headers, send_mail)
 from .mailbox import connect as imap_connect
-from .schemas import MailExcludeIn, MailPatch, MailSendIn
+from .schemas import MailExcludeIn, MailPatch
 from .sync.base import get_login
 
 router = APIRouter(prefix="/api/mail")
@@ -27,24 +34,28 @@ SOURCE = "gmail"  # the login lives in the settings table as login_gmail_email /
 # when it finished). Without it the first fetch has not been done; a stopped or failed fetch does not move it.
 CURSOR = "mail_cursor"
 LAST_ERROR = "mail_last_error"  # why the last fetch failed ({code, params, at}); removed once a fetch goes through
-LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sent, e.sender_name,"
+# true once the mails stored before Reply-To / References / Gmail's id were kept got them from the inbox (MailFetch._backfill)
+HEADERS_DONE = "mail_gm_scan_done"
+LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sent, e.archived, e.sender_name,"
              " e.sender_addr, e.to_addr, e.attachments, e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
 FROM = "FROM emails e LEFT JOIN offers o ON o.id = e.offer_id"
-VIEWS = {  # the tabs of the mail page; a mail of an excluded sender is only in 已剔除, one sent from here only in 已发送 / 已分配 / 全部
-    "unassigned": "e.offer_id IS NULL AND e.ignored = 0 AND e.excluded = 0 AND e.sent = 0",
+VIEWS = {  # the tabs of the mail page; a mail of an excluded sender is only in 已剔除, one sent from here only in 已发送 / 已分配 / 全部;
+    # an archived one (归档, here or in Gmail) is dealt with: not among those waiting to be assigned
+    "unassigned": "e.offer_id IS NULL AND e.ignored = 0 AND e.excluded = 0 AND e.sent = 0 AND e.archived = 0",
     "assigned": "e.offer_id IS NOT NULL",
     "ignored": "e.ignored = 1 AND e.excluded = 0",
     "excluded": "e.excluded = 1",
     "all": "e.excluded = 0",
     "sent": "e.sent = 1",
 }
+OUTBOX_VIEWS = {"drafts": ("draft", "failed"), "scheduled": ("pending", "sending")}  # outbox statuses of the 草稿 / 定时 tabs
 ATTACH_LIMIT = 25 * 1024 * 1024  # Gmail's limit for the files of one mail
 NO_REPLY_RE = re.compile(r"no-?reply|do-?not-?reply|mailer-daemon|postmaster", re.I)
 
 
 def mail_dict(row) -> dict:
     out = dict(row)
-    for key in ("ignored", "excluded", "unread", "sent"):
+    for key in ("ignored", "excluded", "unread", "sent", "archived"):
         out[key] = bool(out[key])
     out["attachments"] = json.loads(out["attachments"]) if out.get("attachments") else []
     return out
@@ -55,6 +66,10 @@ def mail_counts(db: sqlite3.Connection) -> dict:
     # unread: the same tabs, counting only what has not been opened yet
     counts["unread"] = {v: db.execute(f"SELECT COUNT(*) FROM emails e WHERE ({where}) AND e.unread = 1").fetchone()[0]
                         for v, where in VIEWS.items()}
+    # 草稿 / 定时: mails of the outbox (outbox.py), the AI replies of the company pages included
+    for view, statuses in OUTBOX_VIEWS.items():
+        counts[view] = db.execute(f"SELECT COUNT(*) FROM outbox WHERE kind = 'mail' AND status IN ({','.join('?' * len(statuses))})",
+                                  statuses).fetchone()[0]
     return counts
 
 
@@ -170,6 +185,11 @@ def read_cursor(db: sqlite3.Connection) -> dict | None:
     return json.loads(row["value"]) if row else None
 
 
+def read_flag(db: sqlite3.Connection, key: str) -> bool:
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return bool(row and json.loads(row["value"]))
+
+
 class MailFetch:
     """Background run: connect, read the mails of the inbox, store the new ones, then assign what can be.
 
@@ -208,6 +228,25 @@ class MailFetch:
         except sqlite3.Error:
             pass
 
+    def _backfill(self, db: sqlite3.Connection, imap, top: int) -> int | None:
+        """Once: Gmail's id, Reply-To / References / To / Cc of the mails stored before they were kept, read from the inbox
+        (headers only). What is not in the inbox any more is looked up in Gmail when it is first answered or changed
+        (mail_reply.with_headers, gmail_sync.locate). Returns top, or None when cancelled."""
+        wanted = {r[0] for r in db.execute("SELECT message_id FROM emails WHERE gm_id IS NULL AND sent = 0")}
+        if wanted:
+            found = scan_reply_headers(imap, wanted, cancelled=self._cancel.is_set,
+                                       on_scan=lambda done, total: self._set(code="mail.headers", params={"done": done, "total": total}))
+            if found is None:
+                return None
+            for mid, h in found.items():
+                db.execute("UPDATE emails SET gm_id = ?, reply_to = COALESCE(reply_to, ?), refs = COALESCE(refs, ?),"
+                           " to_addr = CASE WHEN to_addr = '' THEN ? ELSE to_addr END,"
+                           " cc_addr = CASE WHEN cc_addr = '' THEN ? ELSE cc_addr END WHERE message_id = ?",
+                           (h["gm_id"], h["reply_to"], h["refs"], h["to_addr"], h["cc_addr"], mid))
+        save_settings(db, {HEADERS_DONE: True})
+        db.commit()
+        return top
+
     def _run(self, mode: str) -> None:
         db = connect()
         imap = None
@@ -219,7 +258,9 @@ class MailFetch:
             cursor = read_cursor(db)
             if mode == "new" and cursor is None:
                 raise MailError("errors.mail_first_required")
-            known = {r[0] for r in db.execute("SELECT message_id FROM emails")}
+            # a mail deleted here that is still on its way to the Gmail trash is not stored again
+            known = {r[0] for r in db.execute("SELECT message_id FROM emails UNION SELECT message_id FROM gmail_trash")}
+            synced = gmail_active(db)
             patterns = excluded_patterns(db)
             imap = imap_connect(login["email"], login["password"])
             validity = open_inbox(imap)
@@ -228,19 +269,25 @@ class MailFetch:
             after = cursor["uid"] if mode == "new" and cursor["validity"] == validity else None
             self._set(code="mail.reading_all" if after is None else "mail.reading")
 
+            def read_state(m: dict) -> dict:
+                if synced:  # 已读 as in Gmail; the mail is in the inbox
+                    return {"unread": int(not m["seen"]), "gm_seen": int(m["seen"]), "gm_inbox": 1}
+                # without sync: what the first fetch stores is read; afterwards, a mail above the last fetch's highest UID is new
+                return {"unread": int(cursor is not None and cursor["validity"] == validity and m["uid"] > cursor["uid"]),
+                        "gm_seen": None, "gm_inbox": None}
+
             def save(mails: list[dict]) -> None:
                 nonlocal added
                 fetched = now_iso()
                 for m in mails:
                     added += db.execute(
-                        "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, to_addr, cc_addr, subject, body, attachments,"
-                        " sent_at, fetched_at, excluded, unread) VALUES (:message_id, :sender_name, :sender_addr, :to_addr, :cc_addr,"
-                        " :subject, :body, :attachments, :sent_at, :fetched_at, :excluded, :unread)",
+                        "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, to_addr, cc_addr, reply_to, refs, subject,"
+                        " body, attachments, sent_at, fetched_at, excluded, unread, gm_id, gm_seen, gm_inbox) VALUES (:message_id,"
+                        " :sender_name, :sender_addr, :to_addr, :cc_addr, :reply_to, :refs, :subject, :body, :attachments, :sent_at,"
+                        " :fetched_at, :excluded, :unread, :gm_id, :gm_seen, :gm_inbox)",
                         # a mail of an excluded sender is stored too, flagged, so that 已剔除 is complete and taking the sender
                         # off the list brings every mail back, the ones that arrived meanwhile included
-                        {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)),
-                         # what the first fetch stores is read; afterwards, a mail above the last fetch's highest UID is new
-                         "unread": int(cursor is not None and cursor["validity"] == validity and m["uid"] > cursor["uid"])},
+                        {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)), **read_state(m)},
                     ).rowcount
                 db.commit()  # each batch is kept even if a later one fails or the run is cancelled
 
@@ -250,8 +297,14 @@ class MailFetch:
                 cancelled=self._cancel.is_set,
                 on_scan=lambda done, total: self._set(code="mail.scanning", params={"done": done, "total": total}),
             )
+            if top is not None and not read_flag(db, HEADERS_DONE):
+                top = self._backfill(db, imap, top)
+            if top is not None and synced:  # 已读 / 归档 done in Gmail since the last fetch come here
+                self._set(code="mail.syncing", params={})
+                pull(db, inbox_state(imap))
             assigned = auto_assign(db)
             db.commit()
+            kick()  # labels of the mails just assigned, changes made here while Gmail could not be reached
             result = {"added": added, "assigned": assigned}
             if top is None:  # stopped: the cursor stays, so the next fetch starts from the same place and carries on
                 self._set(state="cancelled", code="mail.cancelled", params=result, result=result, finished_at=now_iso())
@@ -330,6 +383,7 @@ def match_all(db: sqlite3.Connection = Depends(get_db)):
     """Assigns the mails nobody has decided about again, e.g. after new offers were added."""
     assigned = auto_assign(db)
     db.commit()
+    kick()  # their company labels
     return {"assigned": assigned, "counts": mail_counts(db)}
 
 
@@ -341,8 +395,11 @@ def read_all(view: str = "all", offer_id: int | None = None, db: sqlite3.Connect
     if offer_id is not None:
         where.append("e.offer_id = ?")
         params.append(offer_id)
-    marked = db.execute(f"UPDATE emails SET unread = 0 WHERE id IN (SELECT e.id {FROM} WHERE {' AND '.join(where)})", params).rowcount
+    ids = f"id IN (SELECT e.id {FROM} WHERE {' AND '.join(where)})"
+    before_change(db, ids, params)
+    marked = db.execute(f"UPDATE emails SET unread = 0 WHERE {ids}", params).rowcount
     db.commit()
+    kick()  # read in Gmail too
     return {"marked": marked, "counts": mail_counts(db)}
 
 
@@ -361,6 +418,7 @@ def add_excluded(payload: MailExcludeIn, db: sqlite3.Connection = Depends(get_db
     db.execute("INSERT OR IGNORE INTO mail_excluded (pattern, created_at) VALUES (?, ?)", (pattern, now_iso()))
     moved = apply_exclusions(db)["flagged"]
     db.commit()
+    kick()  # an excluded mail leaves its company: its label goes
     return {**excluded_info(db), "pattern": pattern, "moved": moved, "counts": mail_counts(db)}
 
 
@@ -373,6 +431,7 @@ def remove_excluded(pattern: str, db: sqlite3.Connection = Depends(get_db)):
     restored = apply_exclusions(db)["unflagged"]
     auto_assign(db)
     db.commit()
+    kick()
     return {**excluded_info(db), "restored": restored, "counts": mail_counts(db)}
 
 
@@ -421,57 +480,78 @@ def contacts(db: sqlite3.Connection = Depends(get_db)):
     return sorted(found.values(), key=lambda c: -c["n"])[:1000]
 
 
-@router.post("/send", status_code=201)
-def send(payload: MailSendIn, db: sqlite3.Connection = Depends(get_db)):
-    """Sends a mail at once through Gmail SMTP: a new one, a reply (threaded under ref_id) or a forward of ref_id. The sent
-    mail is stored (已发送) and joins its company: offer_id, else the one the matcher finds from the receiver / subject;
-    with a company, its timeline notes the mail and the AI 分析 reads it."""
-    login = require_login(db)
-    to, cc, bcc = address_list(payload.to), address_list(payload.cc), address_list(payload.bcc)
-    if not (to or cc or bcc):
-        raise HTTPException(422, detail={"code": "errors.mail_no_receiver"})
-    subject = payload.subject.strip()
-    if not (subject or payload.body.strip() or payload.attachments):
-        raise HTTPException(422, detail={"code": "errors.mail_empty"})
-    ref = fetch_mail(db, payload.ref_id) if payload.ref_id is not None else None
-    if payload.offer_id is not None and db.execute("SELECT 1 FROM offers WHERE id = ?", (payload.offer_id,)).fetchone() is None:
-        raise HTTPException(404, detail={"code": "errors.offer_not_found"})
+def decode_files(attachments) -> list[tuple[str, str, bytes]]:
+    """[{name, type, data (base64)}] as sent by a page -> (file name, MIME type, content); 422 for one that is not base64."""
     files = []
-    for a in payload.attachments:
+    for a in attachments:
         try:
             data = base64.b64decode(a.data, validate=True)
         except (binascii.Error, ValueError):
             raise HTTPException(422, detail={"code": "errors.mail_attachment_invalid", "params": {"name": a.name}})
         files.append((a.name, a.type or mimetypes.guess_type(a.name)[0] or "application/octet-stream", data))
+    return files
+
+
+def check_size(files: list[tuple[str, str, bytes]]) -> None:
     if sum(len(f[2]) for f in files) > ATTACH_LIMIT:
         raise HTTPException(422, detail={"code": "errors.mail_attachments_too_big", "params": {"mb": ATTACH_LIMIT // 1024 // 1024}})
-    # a mail stored without a Message-ID got a made-up one (uid-…): nothing to thread under
-    in_reply_to = ref["message_id"] if ref and payload.mode == "reply" and not ref["message_id"].startswith("uid-") else ""
-    try:
-        message_id = send_mail(login["email"], login["password"], to, subject, payload.body, in_reply_to,
-                               cc=cc, bcc=bcc, attachments=files)
-    except MailError as e:
-        raise HTTPException(502, detail={"code": e.code, "params": e.params})
 
+
+def send_and_store(db: sqlite3.Connection, login: dict, *, to: str, cc: str, bcc: str, subject: str, body: str,
+                   ref: dict | None, kind: str, quote: bool, files: list, offer_id: int | None,
+                   html: str = "") -> tuple[int | None, int | None]:
+    """Sends a mail as Gmail's web client does (mail_reply.py): kind 'reply' answers ref (threaded, ref quoted under the
+    text when quote), 'forward' forwards it, 'new' is a mail of its own; html = the text as rich text. Raises MailError
+    when it did not go out. The sent mail is stored (已发送) in offer_id's company, else the one the matcher finds; returns
+    (its id, its company). The caller commits."""
+    mine = login["email"].strip().lower()
+    name = from_name(db)
+    if ref is not None:
+        ref = with_headers(db, ref)
+    text, html_ = compose(body, ref if ref is not None and quote and kind in ("reply", "forward") else None, kind, mine, name,
+                          own_html=html)
+    in_reply_to = real_id(ref["message_id"]) if ref is not None and kind == "reply" else ""
+    refs = references(ref) if in_reply_to else ""
+    message_id = send_mail(login["email"], login["password"], to, subject, text, in_reply_to, cc=cc, bcc=bcc,
+                           attachments=files, references=refs, html=html_, from_name=name)
     now = now_iso()
     attached = json.dumps([{"name": n, "size": len(d)} for n, _, d in files], ensure_ascii=False) if files else ""
-    mail_id = db.execute(
-        "INSERT INTO emails (message_id, offer_id, assigned_by, sent, sender_addr, to_addr, cc_addr, bcc_addr, subject, body,"
-        " attachments, sent_at, fetched_at, unread) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
-        (message_id, payload.offer_id, "manual" if payload.offer_id is not None else "", login["email"].strip().lower(),
-         to, cc, bcc, subject, payload.body, attached, now, now),
-    ).lastrowid
-    if payload.offer_id is None:
-        auto_assign(db)
-    offer_id = db.execute("SELECT offer_id FROM emails WHERE id = ?", (mail_id,)).fetchone()["offer_id"]
-    if offer_id is not None:
-        code = "events.reply_sent_mail" if payload.mode == "reply" and ref else "events.sent_mail"
-        add_coded_event(db, offer_id, "message", code, now, {"to": to or cc or bcc}, note=payload.body[:300])
-    db.commit()
-    if offer_id is not None:
-        from .outbox import analyze_after_send  # outbox imports this module
-        threading.Thread(target=analyze_after_send, args=(offer_id,), daemon=True).start()
-    return {"mail": fetch_mail(db, mail_id), "counts": mail_counts(db)}
+    try:  # the mail is out by now: failing to keep the copy must not make it look unsent
+        mail_id = db.execute(
+            "INSERT OR IGNORE INTO emails (message_id, offer_id, assigned_by, sent, sender_name, sender_addr, to_addr, cc_addr,"
+            " bcc_addr, reply_to, refs, subject, body, attachments, sent_at, fetched_at, unread)"
+            " VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 0)",
+            (message_id, offer_id, "manual" if offer_id is not None else "", name, mine, to, cc, bcc, refs, subject, text,
+             attached, now, now),
+        ).lastrowid
+        if offer_id is None:
+            auto_assign(db)
+        return mail_id, db.execute("SELECT offer_id FROM emails WHERE id = ?", (mail_id,)).fetchone()["offer_id"]
+    except sqlite3.Error:
+        traceback.print_exc()
+        return None, offer_id
+
+
+def original_files(db: sqlite3.Connection, login: dict, mail: dict) -> list[tuple[str, str, bytes]]:
+    """The files attached to a stored mail, read from Gmail (they are not kept here); 502 when Gmail no longer has it."""
+    imap = None
+    try:
+        imap = imap_connect(login["email"], login["password"])
+        open_all_mail(imap)
+        uid = find_message(imap, real_id(mail["message_id"])) if real_id(mail["message_id"]) else None
+        if uid is None:
+            raise MailError("errors.mail_gone")
+        return read_attachments(imap, uid)
+    except MailError as e:
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+    except Exception as e:  # noqa: BLE001  a dropped connection, a refused command
+        raise HTTPException(502, detail={"code": "errors.mail_fetch_failed", "params": {"error": str(e)}})
+    finally:
+        if imap is not None:
+            try:
+                imap.logout()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 # ---------- the mails ----------
@@ -509,6 +589,25 @@ def get_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
     return fetch_mail(db, mail_id)
 
 
+@router.get("/{mail_id}/compose")
+def compose_info(mail_id: int, mode: Literal["reply", "replyAll", "forward"] = "reply", db: sqlite3.Connection = Depends(get_db)):
+    """What the writing dialog opens with to answer / forward a mail, worked out as Gmail does (mail_reply.draft_of):
+    to, cc, subject, the quote that goes under the text, whether 全部回复 reaches more people, from."""
+    return draft_of(db, with_headers(db, fetch_mail(db, mail_id)), mode)
+
+
+@router.get("/{mail_id}/attachments/{index}")
+def download_attachment(mail_id: int, index: int, db: sqlite3.Connection = Depends(get_db)):
+    """One file attached to a mail (index in its attachments list), read from Gmail: only the names are kept here."""
+    mail = fetch_mail(db, mail_id)
+    files = original_files(db, require_login(db), mail)
+    if not 0 <= index < len(files):
+        raise HTTPException(404, detail={"code": "errors.mail_attachment_not_found"})
+    name, mime, data = files[index]
+    disposition = f"attachment; filename*=UTF-8''{quote(name or f'attachment-{index + 1}')}"
+    return Response(content=data, media_type=mime or "application/octet-stream", headers={"Content-Disposition": disposition})
+
+
 @router.post("/{mail_id}/unexclude")
 def unexclude_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
     """Takes the sender of a mail off the excluded list (every entry that covers it, the address and its domain alike):
@@ -519,18 +618,23 @@ def unexclude_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
     restored = apply_exclusions(db)["unflagged"]
     auto_assign(db)
     db.commit()
+    kick()
     return {**excluded_info(db), "patterns": covering, "restored": restored, "counts": mail_counts(db)}
 
 
 @router.patch("/{mail_id}")
 def update_mail(mail_id: int, payload: MailPatch, db: sqlite3.Connection = Depends(get_db)):
-    """Assign to a company (offer_id), take out of one (offer_id null), ignore, or mark read / unread. A decision made here
-    is final: the matcher never touches the mail again, and a mail decided on counts as read.
+    """Assign to a company (offer_id), take out of one (offer_id null), ignore, mark read / unread, archive (归档: out of the
+    Gmail inbox) or back to the inbox. A decision made here is final: the matcher never touches the mail again, and a mail
+    decided on counts as read. 已读 / 归档 / the company label reach Gmail (gmail_sync.py).
     `matched` = other mails the new assignment let the matcher place."""
     fetch_mail(db, mail_id)
     changes = payload.model_dump(exclude_unset=True)
+    before_change(db, "id = ?", (mail_id,))
     if changes.get("read") is not None:
         db.execute("UPDATE emails SET unread = ? WHERE id = ?", (0 if changes["read"] else 1, mail_id))
+    if changes.get("archived") is not None:
+        db.execute("UPDATE emails SET archived = ? WHERE id = ?", (int(changes["archived"]), mail_id))
     if changes.get("ignored"):
         offer_id, ignored, by = None, 1, "manual"
     elif "offer_id" in changes:
@@ -539,12 +643,27 @@ def update_mail(mail_id: int, payload: MailPatch, db: sqlite3.Connection = Depen
             raise HTTPException(404, detail={"code": "errors.offer_not_found"})
     elif "ignored" in changes:  # un-ignored: back among the undecided
         offer_id, ignored, by = None, 0, ""
-    else:  # only read / unread
+    else:  # only read / unread / archived
         db.commit()
+        kick()
         return {"mail": fetch_mail(db, mail_id), "matched": 0, "counts": mail_counts(db)}
     # putting a mail into a company by hand lifts it out of 已剔除 (a decision of the user beats the sender's exclusion)
     db.execute("UPDATE emails SET offer_id = ?, ignored = ?, assigned_by = ?, unread = 0,"
                " excluded = CASE WHEN ? IS NULL THEN excluded ELSE 0 END WHERE id = ?", (offer_id, ignored, by, offer_id, mail_id))
     matched = auto_assign(db) if offer_id is not None else 0  # mails from the same address follow
     db.commit()
+    kick()
     return {"mail": fetch_mail(db, mail_id), "matched": matched, "counts": mail_counts(db)}
+
+
+@router.delete("/{mail_id}")
+def delete_mail(mail_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """删除: the mail goes to the Gmail trash (with sync on; gmail_sync.py) and is removed here, from its company too."""
+    mail = fetch_mail(db, mail_id)
+    if gmail_active(db):
+        db.execute("INSERT OR IGNORE INTO gmail_trash (message_id, gm_id, created_at) VALUES (?, ?, ?)",
+                   (mail["message_id"], mail["gm_id"], now_iso()))
+    db.execute("DELETE FROM emails WHERE id = ?", (mail_id,))
+    db.commit()
+    kick()
+    return {"counts": mail_counts(db)}

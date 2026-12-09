@@ -113,7 +113,10 @@ function onCreated(offer) {
 
     <div class="toasts">
       <TransitionGroup name="toast">
-        <div v-for="t in toasts" :key="t.id" class="toast" :class="t.type">{{ t.message }}</div>
+        <div v-for="t in toasts" :key="t.id" class="toast" :class="t.type">
+          <span>{{ t.message }}</span>
+          <button v-if="t.action" type="button" class="toast-act" @click="t.action.run()">{{ t.action.label }}</button>
+        </div>
       </TransitionGroup>
     </div>
   </div>
@@ -186,6 +189,12 @@ nav { display: flex; flex-direction: column; gap: 2px; }
   border-left: 3px solid var(--ok); border-radius: var(--radius-sm);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .5); font-size: 13px;
 }
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast > span { flex: 1; }
+.toast-act {
+  flex: none; padding: 2px 4px; border: 0; background: none; color: var(--accent); font: 600 13px var(--font); cursor: pointer;
+}
+.toast-act:hover { text-decoration: underline; }
 .toast.err { border-left-color: var(--danger); }
 .toast.remind { border-left-color: var(--warn); }
 .toast-enter-from, .toast-leave-to { opacity: 0; transform: translateY(8px); }

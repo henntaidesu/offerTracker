@@ -50,6 +50,19 @@ async function request(method, url, body, { keepalive = false } = {}) {
   return res.status === 204 ? null : res.json()
 }
 
+// a file the server sends back (not JSON): the Blob, or the error as request() gives it
+async function download(url) {
+  const res = await fetch('/api' + url, { headers: { 'Accept-Language': currentLocale() } })
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`
+    try {
+      msg = errorMessage(res, await res.json())
+    } catch {}
+    throw new Error(msg)
+  }
+  return res.blob()
+}
+
 // a file upload through XHR, since fetch cannot tell how far the upload is: onProgress(loaded, total) while it is sent
 function uploadFile(url, file, onProgress) {
   return new Promise((resolve, reject) => {
@@ -162,16 +175,22 @@ export const api = {
   generateQuestions: (offerId) => request('POST', `/offers/${offerId}/questions/generate`),
   replyDraft: (offerId, data) => request('POST', `/offers/${offerId}/reply/draft`, data), // AI answer to a mail / message, nothing is sent
   listOutbox: (offerId) => request('GET', `/offers/${offerId}/outbox`),
-  createOutbox: (offerId, data) => request('POST', `/offers/${offerId}/outbox`, data), // a confirmed reply: sent at once or at send_at
+  createOutbox: (offerId, data) => request('POST', `/offers/${offerId}/outbox`, data), // a confirmed reply: sent at send_at, or now after the 撤销发送 wait (undo_seconds)
   saveDraft: (offerId, data) => request('POST', `/offers/${offerId}/outbox/drafts`, data), // 保存草稿: kept, never sent by itself
   updateDraft: (id, data) => request('PUT', `/outbox/drafts/${id}`, data),
   retryOutbox: (id) => request('POST', `/outbox/${id}/retry`), // a failed reply goes back in the queue, to go out at once
   deleteOutbox: (id) => request('DELETE', `/outbox/${id}`), // cancels a waiting reply / clears a finished one
+  unsendOutbox: (id) => request('POST', `/outbox/${id}/unsend`), // 撤销发送 / 取消定时: back to the drafts, unless it started to go out
+  // the mail page: its mails need no company (offer_id in data; null = the matcher decides once it is sent)
+  listMailOutbox: (view) => request('GET', '/outbox' + query({ view })), // 'drafts' (drafts + failed) | 'scheduled'
+  queueMail: (data) => request('POST', '/outbox', data),
+  saveMailDraft: (data) => request('POST', '/outbox/drafts', data),
   getSiteAction: (offerId) => request('GET', `/offers/${offerId}/site-action`), // 承認 / 辞退 on the offer's site: reasons + last action
   createSiteAction: (offerId, data) => request('POST', `/offers/${offerId}/site-action`, data), // queued, done by Chrome in the background
   listMail: (params) => request('GET', '/mail' + query(params)),
   getMail: (id) => request('GET', `/mail/${id}`),
-  updateMail: (id, data) => request('PATCH', `/mail/${id}`, data),
+  updateMail: (id, data) => request('PATCH', `/mail/${id}`, data), // {offer_id, ignored, read, archived}; read / archived reach Gmail
+  deleteMail: (id) => request('DELETE', `/mail/${id}`), // to the Gmail trash, and gone here
   matchMail: () => request('POST', '/mail/match'),
   readMail: (params) => request('POST', '/mail/read' + query(params)), // marks the unread mails of a tab (or company) as read
   testMail: () => request('POST', '/mail/test'),
@@ -179,8 +198,10 @@ export const api = {
   addExcluded: (pattern) => request('POST', '/mail/excluded', { pattern }),
   removeExcluded: (pattern) => request('DELETE', '/mail/excluded' + query({ pattern })),
   unexcludeMail: (id) => request('POST', `/mail/${id}/unexclude`),
-  sendMail: (data) => request('POST', '/mail/send', data), // {to, cc, bcc, subject, body, mode, ref_id, offer_id, attachments: [{name, type, data (base64)}]}; sent at once
   mailContacts: () => request('GET', '/mail/contacts'), // [{name, addr, n}] to suggest receivers, the most used first
+  // what answering / forwarding a mail starts with, as Gmail does it: {to, cc, subject, quote, reply_all, from, attachments}
+  mailCompose: (id, mode) => request('GET', `/mail/${id}/compose` + query({ mode })),
+  mailAttachment: (id, index) => download(`/mail/${id}/attachments/${index}`), // a file of a mail, read from Gmail: a Blob
   mailFetchStatus: () => request('GET', '/mail/fetch'),
   mailFetchStart: (mode) => request('POST', '/mail/fetch' + query({ mode })), // 'first' = whole inbox, 'new' = since the last fetch
   mailFetchCancel: () => request('DELETE', '/mail/fetch'),

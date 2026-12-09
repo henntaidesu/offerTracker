@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import { confirmDialog } from '../confirm'
 import MailCompose from '../components/MailCompose.vue'
+import MailOutboxList from '../components/MailOutboxList.vue'
 import MailRow from '../components/MailRow.vue'
 import Modal from '../components/Modal.vue'
 
@@ -13,8 +15,9 @@ const router = useRouter()
 const { t, te } = useI18n()
 
 const PAGE = 50
-const VIEWS = ['unassigned', 'assigned', 'ignored', 'excluded', 'all', 'sent']
+const VIEWS = ['unassigned', 'assigned', 'ignored', 'excluded', 'all', 'sent', 'drafts', 'scheduled']
 const COMPANY_VIEWS = ['assigned', 'all', 'sent'] // the tabs that can be narrowed to one company
+const OUTBOX_VIEWS = ['drafts', 'scheduled'] // the tabs that list mails being written / waiting to go out (the outbox)
 
 // ?view= picks the tab, ?offer= narrows the assigned ones to one company
 const view = computed(() => (VIEWS.includes(route.query.view) ? route.query.view : 'unassigned'))
@@ -25,11 +28,13 @@ const setOffer = (id) => setQuery({ offer: id || undefined, ...(id && view.value
 
 const items = ref(null) // null until the first load
 const total = ref(0)
-const counts = ref({ all: 0, unassigned: 0, assigned: 0, ignored: 0, excluded: 0, sent: 0, unread: {} }) // unread: the same per tab
+const counts = ref({ all: 0, unassigned: 0, assigned: 0, ignored: 0, excluded: 0, sent: 0, drafts: 0, scheduled: 0, unread: {} }) // unread: the same per tab
+const outboxItems = ref([]) // the rows of 草稿 / 定时
 const offers = ref([])
 const search = ref('')
 const configured = ref(true)
 const myAddr = ref('') // the Gmail address mail is sent from
+const signature = ref('') // 签名 (settings), put under the text of a new mail
 
 const params = () => ({ view: view.value, offer_id: offerFilter.value, q: search.value.trim() })
 
@@ -37,6 +42,16 @@ let seq = 0 // a slow answer must not overwrite a newer one
 async function load(limit = PAGE) {
   const mine = ++seq
   try {
+    if (OUTBOX_VIEWS.includes(view.value)) {
+      // the counts come with any list of mails: one row is enough
+      const [rows, res] = await Promise.all([api.listMailOutbox(view.value), api.listMail({ view: 'all', limit: 1 })])
+      if (mine !== seq) return
+      Object.assign(counts.value, res.counts)
+      outboxItems.value = rows
+      items.value = []
+      total.value = rows.length
+      return
+    }
     const res = await api.listMail({ ...params(), limit })
     if (mine !== seq) return
     Object.assign(counts.value, res.counts)
@@ -78,6 +93,7 @@ onMounted(async () => {
     const login = settings.logins?.gmail
     configured.value = !!(login?.email && login.has_password)
     myAddr.value = login?.email ?? ''
+    signature.value = settings.mail_signature ?? ''
     followFetch(await api.mailFetchStatus())
   } catch (e) {
     toast(e.message, 'err')
@@ -86,9 +102,17 @@ onMounted(async () => {
 onUnmounted(() => {
   clearTimeout(searchTimer)
   clearTimeout(poller)
+  clearTimeout(outboxTimer)
 })
 
-// ---- read / unread: a mail stored by a fetch after the first one is unread until it is opened ----
+// while mails wait to go out (撤销发送 wait, 定时), the counts and lists follow them: a sent one moves to 已发送
+let outboxTimer
+watch(counts, () => {
+  clearTimeout(outboxTimer)
+  if (counts.value.scheduled) outboxTimer = setTimeout(reload, 5000)
+}, { deep: true })
+
+// ---- read / unread / archive / delete: they reach Gmail too (gmail_sync.py) ----
 
 async function markRead(mail) {
   if (!mail.unread) return
@@ -99,6 +123,37 @@ async function markRead(mail) {
     mail.unread = true
     toast(e.message, 'err')
   }
+}
+
+async function setUnread(mail) {
+  try {
+    Object.assign(counts.value, (await api.updateMail(mail.id, { read: false })).counts)
+    mail.unread = true
+    toast(t('mail.row.markedUnread'))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function archive(mail, flag) {
+  try {
+    Object.assign(counts.value, (await api.updateMail(mail.id, { archived: flag })).counts)
+    toast(flag ? t('mail.row.archived') : t('mail.row.unarchived'))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+  reload()
+}
+
+async function remove(mail) {
+  if (!(await confirmDialog(t('mail.row.deleteConfirm'), { title: t('mail.row.deleteTitle'), okText: t('common.delete'), danger: true }))) return
+  try {
+    Object.assign(counts.value, (await api.deleteMail(mail.id)).counts)
+    toast(t('mail.row.deleted'))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+  reload()
 }
 
 async function readAll() {
@@ -114,16 +169,17 @@ async function readAll() {
 
 // ---- writing: a new mail, or a reply / reply to all / forward of an opened one ----
 
-const composing = ref(null) // {mode, mail} while the dialog is open; mail = null for a new one
+const composing = ref(null) // {mode, mail, saved} while the dialog is open; mail = null for a new one, saved = a draft
 
-function compose(mode = 'new', mail = null) {
+function compose(mode = 'new', mail = null, saved = null) {
   if (!configured.value) return toast(t('backend.errors.mail_not_configured'), 'err')
-  composing.value = { mode, mail }
+  composing.value = { mode, mail, saved }
 }
 
-function onSent(res) {
-  Object.assign(counts.value, res.counts)
+// 撤销发送 puts the mail back among the drafts: it opens again, as Gmail does
+const reopen = (draft) => {
   reload()
+  compose('new', null, draft)
 }
 
 // ---- assigning ----
@@ -315,7 +371,7 @@ async function cancelFetch() {
         <option value="">{{ $t('mail.allCompanies') }}</option>
         <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.company }}{{ o.position ? ` · ${o.position}` : '' }}</option>
       </select>
-      <input v-model="search" class="input search" :placeholder="$t('mail.search')" />
+      <input v-if="!OUTBOX_VIEWS.includes(view)" v-model="search" class="input search" :placeholder="$t('mail.search')" />
       <button v-if="counts.unread?.[view]" class="btn ghost sm" @click="readAll">{{ $t('mail.readAll') }}</button>
       <button class="btn ghost sm" @click="showExcluded = true">{{ $t('mail.excluded.button', { n: excluded.items.length }) }}</button>
       <span class="muted small count">{{ $t('mail.count', { n: total }) }}</span>
@@ -335,8 +391,9 @@ async function cancelFetch() {
     </div>
 
     <MailCompose
-      v-if="composing" :mode="composing.mode" :source="composing.mail" :from="myAddr" :offers="offers"
-      @sent="onSent" @close="composing = null"
+      v-if="composing" :key="composing.saved?.id ?? composing.mail?.id ?? 'new'" :mode="composing.mode" :source="composing.mail"
+      :saved="composing.saved" :from="myAddr" :offers="offers" :signature="signature"
+      @sent="reload" @changed="reload" @reopen="reopen" @close="composing = null"
     />
 
     <Modal v-if="excludeTarget":title="$t('mail.exclude.title')" width="520px" @close="excludeTarget = null">
@@ -374,6 +431,10 @@ async function cancelFetch() {
     </Modal>
 
     <div v-if="!items" class="empty">{{ $t('common.loading') }}</div>
+    <div v-else-if="OUTBOX_VIEWS.includes(view)" class="card">
+      <MailOutboxList v-if="outboxItems.length" :items="outboxItems" @edit="compose('new', null, $event)" @changed="reload" />
+      <div v-else class="empty">{{ $t(`mail.outbox.empty.${view}`) }}</div>
+    </div>
     <div v-else-if="!items.length" class="card">
       <div class="empty">
         {{ view === 'sent' && !search.trim() && !offerFilter ? $t('mail.emptySent')
@@ -388,7 +449,7 @@ async function cancelFetch() {
         <MailRow
           v-for="m in items" :key="m.id" :mail="m" :offers="offers"
           @assign="assign(m, $event)" @ignore="ignore(m, $event)" @exclude="openExclude" @unexclude="unexclude(m)" @read="markRead(m)"
-          @compose="compose($event.mode, $event.mail)"
+          @compose="compose($event.mode, $event.mail)" @unread="setUnread(m)" @archive="archive(m, $event)" @delete="remove(m)"
         />
       </ul>
       <div v-if="items.length < total" class="card-body more">

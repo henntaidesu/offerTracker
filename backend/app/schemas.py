@@ -118,6 +118,11 @@ class SettingsPatch(BaseModel):
     auto_research: bool | None = None
     update_check: Literal[0, 1440, 4320, 10080] | None = None  # minutes between update checks (1, 3, 7 days), 0 = off (system.py)
     auto_update: bool | None = None  # install a new version as soon as it is found (system.py)
+    mail_from_name: str | None = Field(None, max_length=100)  # '' = the 氏名 of the エントリーシート
+    mail_signature: str | None = Field(None, max_length=5000)
+    undo_seconds: Literal[0, 5, 10, 20, 30] | None = None  # database.UNDO_CHOICES
+    gmail_sync: bool | None = None
+    gmail_labels: bool | None = None
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 
@@ -240,10 +245,11 @@ class QuestionPatch(BaseModel):
 
 
 class MailPatch(BaseModel):
-    """Only the fields that are sent change: offer_id (null = take it out of its company), ignored and read."""
+    """Only the fields that are sent change: offer_id (null = take it out of its company), ignored, read and archived."""
     offer_id: int | None = None
     ignored: bool | None = None
     read: bool | None = None
+    archived: bool | None = None  # 归档 (out of the Gmail inbox) / back to the inbox
 
 
 class MessagePatch(BaseModel):
@@ -254,21 +260,6 @@ class MailAttachmentIn(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     type: str = Field("", max_length=255)  # MIME type; '' = application/octet-stream
     data: str  # base64 of the file
-
-
-class MailSendIn(BaseModel):
-    """A mail written on the mail page: a new one, a reply (ref_id + mode reply, threaded under that mail) or a forward.
-    to / cc / bcc are address lists ('Name <a@b>, c@d'); at least one receiver. offer_id = the company it is about
-    (null = let the matcher decide)."""
-    to: str = Field("", max_length=5000)
-    cc: str = Field("", max_length=5000)
-    bcc: str = Field("", max_length=5000)
-    subject: str = Field("", max_length=998)
-    body: str = Field("", max_length=100000)
-    mode: Literal["new", "reply", "forward"] = "new"
-    ref_id: int | None = None
-    offer_id: int | None = None
-    attachments: list[MailAttachmentIn] = Field(default_factory=list, max_length=50)
 
 
 class MailExcludeIn(BaseModel):
@@ -329,20 +320,38 @@ class OutboxIn(BaseModel):
     """A reply the user confirmed. send_at None (or a time already past) = send now."""
     kind: Literal["mail", "message"]
     ref_id: int | None = None
-    to_addr: str = Field("", max_length=320)  # mail only
-    subject: str = Field("", max_length=998)  # mail only
-    body: str = Field(min_length=1, max_length=20000)
-    send_at: datetime | None = None
-    draft_id: int | None = None  # the saved draft this one was written from: it is removed once this is queued
+    to_addr: str = Field("", max_length=5000)  # mail only, as are the next six: address lists ('Name <a@b>, c@d')
+    cc_addr: str = Field("", max_length=5000)
+    bcc_addr: str = Field("", max_length=5000)
+    subject: str = Field("", max_length=998)
+    quote: bool = True  # the mail answered goes under the text, as Gmail does
+    attachments: list[MailAttachmentIn] = Field(default_factory=list, max_length=50)  # files added now
+    keep_files: list[str] = Field(default_factory=list, max_length=50)  # ids of the files draft_id has that stay
+    body: str = Field("", max_length=100000)  # a message needs one; a mail needs a subject, text, a file or a mail it forwards
+    html: str = Field("", max_length=500000)  # the text as rich text (the mail page's editor)
+    mode: Literal["reply", "forward", "new"] | None = None  # mail: what is done with ref_id (None = reply when there is one)
+    forward_files: bool = True  # a forward carries the files of the mail forwarded (read from Gmail when it goes out)
+    offer_id: int | None = None  # POST /outbox (the mail page) only: the company it is about, None = the matcher decides
+    send_at: datetime | None = None  # None = now (after the 撤销发送 wait)
+    draft_id: int | None = None  # the saved draft (or failed reply) this one was written from: it becomes this one
 
 
 class OutboxDraftIn(BaseModel):
     """A mail / message saved as a draft (保存草稿): nothing is checked or sent; it is opened again to go on writing."""
     kind: Literal["mail", "message"]
     ref_id: int | None = None
-    to_addr: str = Field("", max_length=320)
+    to_addr: str = Field("", max_length=5000)
+    cc_addr: str = Field("", max_length=5000)
+    bcc_addr: str = Field("", max_length=5000)
     subject: str = Field("", max_length=998)
-    body: str = Field("", max_length=20000)
+    quote: bool = True
+    attachments: list[MailAttachmentIn] = Field(default_factory=list, max_length=50)
+    keep_files: list[str] = Field(default_factory=list, max_length=50)  # ids of the files the saved draft has that stay
+    body: str = Field("", max_length=100000)
+    html: str = Field("", max_length=500000)
+    mode: Literal["reply", "forward", "new"] | None = None
+    forward_files: bool = True
+    offer_id: int | None = None  # POST /outbox/drafts (the mail page) only
     instruction: str = Field("", max_length=2000)
     action_id: str | None = Field(None, max_length=40)
 

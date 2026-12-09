@@ -288,8 +288,8 @@ function scheduleHint(sc) {
                 <SourceIcon :source="o.source" icon-only />
                 <div class="co-text">
                   <span class="company">{{ o.company }}</span>
-                  <div v-if="o.unread_messages || o.unread_mails" class="co-tags">
-                    <UnreadTags :id="o.id" :messages="o.unread_messages" :mails="o.unread_mails" />
+                  <div v-if="o.unread_messages || o.unread_mails || o.pending_todos" class="co-tags">
+                    <UnreadTags :id="o.id" :messages="o.unread_messages" :mails="o.unread_mails" :todos="o.pending_todos" />
                   </div>
                 </div>
               </div>

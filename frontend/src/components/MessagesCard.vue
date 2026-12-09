@@ -57,7 +57,8 @@ async function markRead(m) {
   }
 }
 
-// a message is folded to what the AI 分析 says about it (or the start of its text, when it says nothing); 展开原文 shows it all
+// a message is folded to what the AI 分析 says about it (or the start of its text, when it says nothing); 展开原文 (or a
+// click anywhere on the folded AI box but its own buttons) shows it all
 const expanded = reactive({}) // message id -> true while its text is shown
 watch(() => props.offer.id, ensureAnalysis, { immediate: true })
 
@@ -65,6 +66,11 @@ function toggle(m) {
   expanded[m.id] = !expanded[m.id]
   if (expanded[m.id]) markRead(m)
   else if (active.value.msg === m.id) active.value = {}
+}
+function peek(m, e) {
+  if (expanded[m.id]) return
+  e.stopPropagation()
+  toggle(m)
 }
 
 // what the AI says about each message, and its text with the passages its to-dos and 日程 rest on marked; a click on one of
@@ -165,15 +171,20 @@ async function readAll() {
                 {{ $t('offerCards.messages.unread') }}
               </button>
               <span class="spacer" />
+              <button type="button" class="btn sm fold" :class="{ on: expanded[m.id] }" @click.stop="toggle(m)">
+                {{ expanded[m.id] ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}
+              </button>
               <ReplyButton v-if="!mine(m)" :offer-id="offer.id" :company="offer.company" kind="message" :ref-id="m.id" />
             </header>
-            <AiDigest
-              v-if="ais[m.id]" :ai="ais[m.id]" :offer-id="offer.id" :marked="bodies[m.id].found"
-              :active="expanded[m.id] && active.msg === m.id ? active.id : ''" @pick="pick(m, $event)"
-            />
+            <!-- folded, the AI box's items and its link keep their own clicks (they stop it); a click on the rest opens it -->
+            <div :class="{ peek: !expanded[m.id] }" :title="expanded[m.id] ? '' : $t('analyze.showOriginal')" @click="peek(m, $event)">
+              <AiDigest
+                v-if="ais[m.id]" :ai="ais[m.id]" :offer-id="offer.id" :marked="bodies[m.id].found"
+                :active="expanded[m.id] && active.msg === m.id ? active.id : ''" @pick="pick(m, $event)"
+              />
+              <div v-if="!expanded[m.id] && !ais[m.id]" class="text preview">{{ m.body }}</div>
+            </div>
             <MarkedText v-if="expanded[m.id]" class="text" :parts="bodies[m.id].parts" :active="active.msg === m.id ? active.id : ''" />
-            <div v-else-if="!ais[m.id]" class="text preview">{{ m.body }}</div>
-            <button type="button" class="fold" @click.stop="toggle(m)">{{ expanded[m.id] ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}</button>
           </article>
         </li>
       </template>
@@ -230,8 +241,7 @@ async function readAll() {
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* folded with nothing from the AI: the first lines of the text */
 .preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.fold { display: block; margin: 6px 0 -4px auto; padding: 2px 0; border: 0; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
-.fold:hover { color: var(--accent); }
+.peek { cursor: pointer; }
 
 @media (max-width: 760px) {
   .tl { padding-left: 22px; }

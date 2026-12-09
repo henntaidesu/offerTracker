@@ -205,7 +205,6 @@ async function decline() {
     </Modal>
 
     <Modal v-if="declineForm.open" :title="$t('siteAction.declineDialog', { company: offer.company })" width="560px" @close="declineForm.open = false">
-      <p class="muted small warn">{{ $t('siteAction.declineWarn', { site: info.site }) }}</p>
       <fieldset class="reasons" :class="{ multi: cfg.multi }">
         <legend>{{ cfg.multi ? $t('siteAction.reasonMulti') : $t('siteAction.reason') }}<em>*</em></legend>
         <div v-for="r in cfg.items" :key="r.value" class="reason-block" :class="{ on: isPicked(r) && r.details.length }">
@@ -252,7 +251,6 @@ async function decline() {
 .sent .state { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .failed .state { background: var(--danger-soft); color: var(--danger); }
 .err { flex-basis: 100%; font-size: 12px; line-height: 1.6; color: var(--danger); overflow-wrap: anywhere; }
-.warn { margin: 0 0 12px; }
 .reasons { border: 0; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
 .reasons.multi { grid-template-columns: 1fr; gap: 6px; }
 .reason-block.on { padding: 6px 10px 8px; border: 1px solid var(--border); border-radius: var(--radius); }

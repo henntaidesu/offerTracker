@@ -8,20 +8,25 @@ marked failed, because it may have gone out already.
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import uuid
 from datetime import date, datetime, timedelta
-from email.utils import parseaddr
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .database import DATA_DIR, add_coded_event, connect, get_db, now_iso
-from .mail import require_login
-from .mailbox import MailError, send_mail
+from .database import DATA_DIR, add_coded_event, connect, get_db, get_settings, now_iso
+from .gmail_sync import kick as gmail_kick
+from .mail import (ATTACH_LIMIT, OUTBOX_VIEWS, address_list, check_size, decode_files, fetch_mail, original_files, require_login,
+                   send_and_store)
+from .mail_reply import draft_of, entries, fmt, from_name, signature_block, with_headers
+from .mailbox import MailError
 from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis
 from .research import ResearchError, _chat, model_name
 from .schemas import OutboxDraftIn, OutboxIn, ReplyDraftIn
@@ -40,6 +45,7 @@ OTHER_ITEMS = 4  # the newest items of the other channel (messages for a mail, m
 OTHER_CHARS = 1200
 ITEM_CHARS = 3000
 ANALYZE_WAIT = 5 * 60  # seconds the AI 分析 after a send waits for one of the company that is under way
+FILES_DIR = DATA_DIR / "outbox_files"  # <outbox id>/<file id>: the attachments of a reply until it went out
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 
@@ -96,7 +102,9 @@ REVISE_PART_PROMPT = """你是求职者的代笔助手。下面是求职者准�
 只输出一个 JSON 对象：{{"text": "替换选中部分的新文字"}}"""
 MAIL_HINT = "保留宛名、开头问候、结尾敬语和署名的格式。"
 MESSAGE_HINT = "保持站内消息的简短格式。"
-QUOTE_START = re.compile(r"^\s*(-{2,}\s*(original message|元のメッセージ)|on .{5,100} wrote:|.{0,60}(wrote|書きました)\s*[:：]\s*$|_{10,}\s*$)", re.I)
+QUOTE_START = re.compile(r"^\s*(-{2,}\s*(original message|元のメッセージ|forwarded message)|on .{5,100} wrote:"
+                         r"|.{0,100}(wrote|書きました|写道|のメッセージ)\s*[:：]\s*$|\d{4}年\d{1,2}月\d{1,2}日.{0,100}<[^<>\s]+@[^<>\s]+>\s*[:：]\s*$"
+                         r"|_{10,}\s*$)", re.I)
 
 
 def own_text(body: str) -> str:
@@ -108,10 +116,6 @@ def own_text(body: str) -> str:
         if not line.lstrip().startswith(">"):
             out.append(line)
     return "\n".join(out).strip()
-
-
-def reply_subject(subject: str) -> str:
-    return subject if re.match(r"\s*(re|返信)\s*[:：]", subject, re.I) else f"Re: {subject}".strip()
 
 
 # what a reply is signed with, from the 基本情報 of the エントリーシート: item -> key of the built-in question (es_standard.py)
@@ -233,10 +237,12 @@ def company_address(db: sqlite3.Connection, offer, mine: set[str]) -> str:
     """Where a new mail to the company goes: the address of its newest mail that is not mine (no no-reply sender), else the
     contact on file or an address the company's mails give. The user checks it before sending."""
     mine = {a.lower() for a in mine if a}
-    for row in db.execute("SELECT sender_addr FROM emails WHERE offer_id = ? AND excluded = 0 AND sender_addr != ''"
+    for row in db.execute("SELECT sender_addr, reply_to FROM emails WHERE offer_id = ? AND excluded = 0 AND sent = 0 AND sender_addr != ''"
                           " ORDER BY sent_at DESC, id DESC LIMIT 30", (offer["id"],)):
-        if row["sender_addr"].lower() not in mine and not NO_REPLY.search(row["sender_addr"]):
-            return row["sender_addr"]
+        # where the company wants answers: its Reply-To, else the sender
+        for addr in [a for _, a in entries(row["reply_to"])] + [row["sender_addr"]]:
+            if addr.lower() not in mine and not NO_REPLY.search(addr):
+                return addr
     texts = [offer["contact"] or ""] + [own_text(r["body"]) for r in db.execute(
         "SELECT body FROM emails WHERE offer_id = ? AND excluded = 0 ORDER BY sent_at DESC, id DESC LIMIT 10", (offer["id"],))]
     for text in texts:  # the contact on file, else an address the company's mails give to write to
@@ -335,6 +341,9 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
     ctx = reply_context(db, offer, kind, payload.ref_id, "" if current.strip() else instruction, action)
     me, mine, target = ctx["me"], ctx["mine"], ctx["target"]
     subject = ""
+    # with a signature set (签名), Gmail puts it under the text: the AI leaves the signature out and it is added here
+    signature = signature_block(db) if kind == "mail" and not current.strip() else ""
+    no_sign = "\n- 不要写署名（姓名、学校、联系方式等）：发送时会自动附上求职者设置的签名。" if signature else ""
     if current.strip():
         body = revise(offer, kind, ctx, current, payload.selection, instruction)
     elif target is None:  # a new mail / message: the mail also gets a subject
@@ -345,7 +354,7 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
             subject_rule="和主题" if kind == "mail" else "",
             no_subject="" if kind == "mail" else "，不要写主题行",
             json_shape='{"subject": "邮件主题（简短，带上求职者姓名，如「〇〇の件（氏名）」的格式）", "body": "正文"}' if kind == "mail" else '{"body": "正文"}')
-        result = ask(system, ctx["context"], 0.4)
+        result = ask(system + no_sign, ctx["context"], 0.4)
         body = str(result.get("body") or "").strip()
         subject = str(result.get("subject") or "").strip()
         if not body:
@@ -356,14 +365,19 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
             form=(MAIL_FORM if kind == "mail" else MESSAGE_FORM).format(company=offer["company"], name=me["name"] or "〇〇"))
         if not instruction:
             system += "\n- 求职者这次没有给出指示：根据往来判断对方要求求职者做什么，写出最合适的回复；需要求职者自己决定的内容（如选哪个日期）用「〇〇」占位。"
-        body = str(ask(system, ctx["context"], 0.4).get("body") or "").strip()
+        body = str(ask(system + no_sign, ctx["context"], 0.4).get("body") or "").strip()
         if not body:
             raise HTTPException(502, detail={"code": "reply.empty_draft"})
-    missing = [item for item in SIGN_ITEMS if not me[item]]  # the page points the user to the エントリーシート for these
+    body += signature
+    # the page points the user to the エントリーシート for these; a set signature stands in for them
+    missing = [] if signature else [item for item in SIGN_ITEMS if not me[item]]
     if kind == "mail":
-        to = target["sender_addr"] if target else (action or {}).get("contact") or company_address(db, offer, {mine, me["email"]})
-        return {"kind": kind, "to": to, "from": mine,
-                "subject": reply_subject(target["subject"]) if target else subject, "body": body, "profile_missing": missing}
+        if target:  # To / Cc / subject / quote as Gmail's 回复 makes them (Reply-To first; 全部回复 is offered when it adds people)
+            info = draft_of(db, with_headers(db, fetch_mail(db, target["id"])), "reply")
+            return {"kind": kind, **info, "body": body, "profile_missing": missing}
+        to = (action or {}).get("contact") or company_address(db, offer, {mine, me["email"]})
+        return {"kind": kind, "to": to, "cc": "", "from": fmt(from_name(db), mine), "subject": subject, "body": body,
+                "reply_all": False, "quote": "", "attachments": [], "profile_missing": missing}
     return {"kind": kind, "to": "", "from": "", "subject": "", "body": body, "site": JOBS[offer["external_source"]].label,
             "profile_missing": missing}
 
@@ -389,7 +403,150 @@ def outbox_dict(row) -> dict:
     out = dict(row)
     out["error"] = json.loads(out["error"]) if out["error"] else None
     out["draft"] = json.loads(out["draft"]) if out.get("draft") else None
+    out["attachments"] = [{k: f[k] for k in ("id", "name", "type", "size")} for f in files_of(row)]
+    out["quote"] = bool(out.get("quote"))
+    out["forward_files"] = bool(out.get("forward_files"))
     return out
+
+
+def outbox_row(db: sqlite3.Connection, outbox_id: int) -> dict:
+    return outbox_dict(db.execute("SELECT x.*, o.company FROM outbox x LEFT JOIN offers o ON o.id = x.offer_id WHERE x.id = ?",
+                                  (outbox_id,)).fetchone())
+
+
+# ---------- the files of a mail: kept on disk until it went out (a timed one is sent long after the page sent them) ----------
+
+def files_of(row) -> list[dict]:
+    return json.loads(row["attachments"]) if row is not None and row["attachments"] else []
+
+
+def store_files(db: sqlite3.Connection, outbox_id: int, before: list[dict], keep: list[str], new: list[tuple[str, str, bytes]]) -> None:
+    """The files of a mail become the ones of before that are in keep (their ids) plus new; the others are deleted."""
+    folder = FILES_DIR / str(outbox_id)
+    kept = [f for f in before if f["id"] in keep]
+    for f in before:
+        if f not in kept:
+            (folder / f["id"]).unlink(missing_ok=True)
+    if new:
+        folder.mkdir(parents=True, exist_ok=True)
+    for name, mime, data in new:
+        fid = uuid.uuid4().hex
+        (folder / fid).write_bytes(data)
+        kept.append({"id": fid, "name": name, "type": mime, "size": len(data)})
+    db.execute("UPDATE outbox SET attachments = ? WHERE id = ?", (json.dumps(kept, ensure_ascii=False) if kept else "", outbox_id))
+
+
+def load_files(row) -> list[tuple[str, str, bytes]]:
+    folder = FILES_DIR / str(row["id"])
+    try:
+        return [(f["name"], f["type"], (folder / f["id"]).read_bytes()) for f in files_of(row)]
+    except OSError as e:
+        raise SendError("reply.files_missing", error=str(e)) from e
+
+
+def drop_files(outbox_id: int) -> None:
+    shutil.rmtree(FILES_DIR / str(outbox_id), ignore_errors=True)
+
+
+def mail_fields(payload, before: list[dict], strict: bool) -> tuple[str, str, str, list]:
+    """(to, cc, bcc, new files) of a mail being queued (strict: the addresses must be right and there must be one) or
+    saved as a draft (kept as typed). A message has none of them."""
+    if payload.kind != "mail":
+        return "", "", "", []
+    if strict:
+        to, cc, bcc = address_list(payload.to_addr), address_list(payload.cc_addr), address_list(payload.bcc_addr)
+        if not (to or cc or bcc):
+            raise HTTPException(422, detail={"code": "reply.bad_address"})
+    else:
+        to, cc, bcc = payload.to_addr.strip(), payload.cc_addr.strip(), payload.bcc_addr.strip()
+    new = decode_files(payload.attachments)
+    kept = sum(f["size"] for f in before if f["id"] in payload.keep_files)
+    if kept + sum(len(f[2]) for f in new) > ATTACH_LIMIT:
+        check_size([("", "", b"\0" * (ATTACH_LIMIT + 1))])  # raises errors.mail_attachments_too_big
+    return to, cc, bcc, new
+
+
+def mail_mode(payload) -> str:
+    """'' (an answer to ref_id), 'forward' or 'new'."""
+    if payload.kind != "mail" or payload.ref_id is None:
+        return "new" if payload.kind == "mail" else ""
+    return "forward" if payload.mode == "forward" else "new" if payload.mode == "new" else ""
+
+
+def check_offer(db: sqlite3.Connection, offer_id: int | None) -> None:
+    if offer_id is not None:
+        get_offer_row(db, offer_id)
+
+
+def queue(db: sqlite3.Connection, offer_id: int | None, payload: OutboxIn) -> dict:
+    """Queues a confirmed mail / message: it goes out at send_at, or now — after the 撤销发送 wait (setting undo_seconds),
+    in which POST /outbox/{id}/unsend still takes it back. The send itself happens in the background. The saved draft (or
+    failed one opened again) it was written from becomes this one, its files included."""
+    offer = get_offer_row(db, offer_id) if offer_id is not None else None
+    body = payload.body.strip()
+    if payload.kind == "message" and not body:
+        raise HTTPException(422, detail={"code": "reply.empty_body"})
+    if payload.kind == "mail" and not (body or payload.subject.strip() or payload.attachments or payload.keep_files
+                                       or payload.ref_id is not None):
+        raise HTTPException(422, detail={"code": "errors.mail_empty"})
+    now = datetime.now()
+    send_at = payload.send_at.replace(tzinfo=None) if payload.send_at else now
+    later = send_at > now + timedelta(seconds=NOW_GRACE)
+    undo = 0 if later else get_settings(db)["undo_seconds"]
+    draft = None
+    if payload.draft_id is not None:
+        draft = db.execute("SELECT * FROM outbox WHERE id = ? AND status IN ('draft', 'failed')", (payload.draft_id,)).fetchone()
+    before = files_of(draft)
+    subject = in_reply_to = ""
+    if payload.kind == "mail":
+        require_login(db)
+        subject = payload.subject.strip()
+        if payload.ref_id is not None:
+            row = db.execute("SELECT message_id FROM emails WHERE id = ?", (payload.ref_id,)).fetchone()
+            in_reply_to = row["message_id"] if row else ""
+    else:
+        source = check_message_site(offer)
+        if later and not all(get_login(db, source).get(k) for k in ("email", "password")):
+            # a timed send runs without anybody to log in by hand
+            raise HTTPException(400, detail={"code": "reply.needs_login", "params": {"site": JOBS[source].label}})
+    to_addr, cc_addr, bcc_addr, new = mail_fields(payload, before, strict=True)
+    due = (send_at if later else now + timedelta(seconds=undo)).isoformat(timespec="seconds")
+    values = (offer_id, payload.kind, payload.ref_id, mail_mode(payload), to_addr, cc_addr, bcc_addr, int(payload.quote),
+              int(payload.forward_files), subject, in_reply_to, payload.html if payload.kind == "mail" else "", body, due)
+    if draft is not None:
+        outbox_id = draft["id"]
+        db.execute("UPDATE outbox SET offer_id = ?, kind = ?, ref_id = ?, mode = ?, to_addr = ?, cc_addr = ?, bcc_addr = ?, quote = ?,"
+                   " forward_files = ?, subject = ?, in_reply_to = ?, html = ?, body = ?, send_at = ?, status = 'pending',"
+                   " error = NULL WHERE id = ?", (*values, outbox_id))
+    else:
+        outbox_id = db.execute(
+            "INSERT INTO outbox (offer_id, kind, ref_id, mode, to_addr, cc_addr, bcc_addr, quote, forward_files, subject, in_reply_to,"
+            " html, body, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*values, now_iso())).lastrowid
+    store_files(db, outbox_id, before, payload.keep_files if payload.kind == "mail" else [], new)
+    db.commit()
+    if not later:
+        timer = threading.Timer(undo + 0.5, dispatch_due)
+        timer.daemon = True
+        timer.start()
+    return {**outbox_row(db, outbox_id), "undo_seconds": undo}
+
+
+def draft_meta(payload: OutboxDraftIn) -> str:
+    return json.dumps({"instruction": payload.instruction, "action_id": payload.action_id}, ensure_ascii=False)
+
+
+def save_new_draft(db: sqlite3.Connection, offer_id: int | None, payload: OutboxDraftIn) -> dict:
+    check_offer(db, offer_id)
+    to_addr, cc_addr, bcc_addr, new = mail_fields(payload, [], strict=False)
+    outbox_id = db.execute(
+        "INSERT INTO outbox (offer_id, kind, ref_id, mode, to_addr, cc_addr, bcc_addr, quote, forward_files, subject, html, body,"
+        " send_at, status, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
+        (offer_id, payload.kind, payload.ref_id, mail_mode(payload), to_addr, cc_addr, bcc_addr, int(payload.quote),
+         int(payload.forward_files), payload.subject.strip(), payload.html, payload.body, now_iso(), draft_meta(payload),
+         now_iso())).lastrowid
+    store_files(db, outbox_id, [], [], new)
+    db.commit()
+    return outbox_row(db, outbox_id)
 
 
 @router.get("/offers/{offer_id}/outbox")
@@ -399,72 +556,71 @@ def list_outbox(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
 
 @router.post("/offers/{offer_id}/outbox", status_code=201)
 def create_outbox(offer_id: int, payload: OutboxIn, db: sqlite3.Connection = Depends(get_db)):
-    """Queues a confirmed reply: it goes out at send_at, or at once without one. The send itself happens in the background."""
-    offer = get_offer_row(db, offer_id)
-    body = payload.body.strip()
-    if not body:
-        raise HTTPException(422, detail={"code": "reply.empty_body"})
-    now = datetime.now()
-    send_at = payload.send_at.replace(tzinfo=None) if payload.send_at else now
-    later = send_at > now + timedelta(seconds=NOW_GRACE)
-    to_addr = subject = in_reply_to = ""
-    if payload.kind == "mail":
-        require_login(db)
-        to_addr = parseaddr(payload.to_addr)[1]
-        if "@" not in to_addr:
-            raise HTTPException(422, detail={"code": "reply.bad_address"})
-        subject = payload.subject.strip()
-        if payload.ref_id is not None:
-            row = db.execute("SELECT message_id FROM emails WHERE id = ? AND offer_id = ?", (payload.ref_id, offer_id)).fetchone()
-            in_reply_to = row["message_id"] if row else ""
-    else:
-        source = check_message_site(offer)
-        if later and not all(get_login(db, source).get(k) for k in ("email", "password")):
-            # a timed send runs without anybody to log in by hand
-            raise HTTPException(400, detail={"code": "reply.needs_login", "params": {"site": JOBS[source].label}})
-    outbox_id = db.execute(
-        "INSERT INTO outbox (offer_id, kind, ref_id, to_addr, subject, in_reply_to, body, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (offer_id, payload.kind, payload.ref_id, to_addr, subject, in_reply_to, body,
-         send_at.isoformat(timespec="seconds") if later else now_iso(), now_iso()),
-    ).lastrowid
-    if payload.draft_id is not None:
-        # the draft, or the failed reply that was opened again and changed, is replaced by the one queued now
-        db.execute("DELETE FROM outbox WHERE id = ? AND offer_id = ? AND status IN ('draft', 'failed')", (payload.draft_id, offer_id))
-    db.commit()
-    if not later:
-        threading.Thread(target=dispatch_due, daemon=True).start()
-    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
-
-
-def draft_values(payload: OutboxDraftIn) -> tuple:
-    meta = json.dumps({"instruction": payload.instruction, "action_id": payload.action_id}, ensure_ascii=False)
-    return payload.to_addr.strip(), payload.subject.strip(), payload.body, meta
+    """Queues a reply of the company page (AI 回复): see queue."""
+    return queue(db, offer_id, payload)
 
 
 @router.post("/offers/{offer_id}/outbox/drafts", status_code=201)
 def save_draft(offer_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
-    """保存草稿: keeps a mail / message the user is writing (status 'draft', never sent by itself). Returns it."""
-    get_offer_row(db, offer_id)
-    to_addr, subject, body, meta = draft_values(payload)
-    outbox_id = db.execute(
-        "INSERT INTO outbox (offer_id, kind, ref_id, to_addr, subject, body, send_at, status, draft, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)",
-        (offer_id, payload.kind, payload.ref_id, to_addr, subject, body, now_iso(), meta, now_iso())).lastrowid
-    db.commit()
-    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
+    """保存草稿: keeps a mail / message the user is writing (status 'draft', never sent by itself), files included. Returns it."""
+    return save_new_draft(db, offer_id, payload)
+
+
+# the mail page: its mails need no company (offer_id in the body; None = the matcher decides once it is sent)
+
+@router.get("/outbox")
+def list_mail_outbox(view: Literal["drafts", "scheduled"] = "drafts", db: sqlite3.Connection = Depends(get_db)):
+    """The 草稿 (drafts, and mails that failed) or 定时 (waiting to go out) tab of the mail page: the mails of every company."""
+    statuses = OUTBOX_VIEWS[view]
+    rows = db.execute(f"SELECT x.*, o.company FROM outbox x LEFT JOIN offers o ON o.id = x.offer_id WHERE x.kind = 'mail'"
+                      f" AND x.status IN ({','.join('?' * len(statuses))}) ORDER BY x.send_at {'DESC' if view == 'drafts' else 'ASC'}, x.id DESC",
+                      statuses)
+    return [outbox_dict(r) for r in rows]
+
+
+@router.post("/outbox", status_code=201)
+def create_mail_outbox(payload: OutboxIn, db: sqlite3.Connection = Depends(get_db)):
+    """Sends a mail written on the mail page (now, after the 撤销发送 wait, or at send_at): see queue."""
+    if payload.kind != "mail":
+        raise HTTPException(422, detail={"code": "reply.message_unsupported"})
+    return queue(db, payload.offer_id, payload)
+
+
+@router.post("/outbox/drafts", status_code=201)
+def save_mail_draft(payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
+    """A draft of the mail page (saved by itself while it is written, as Gmail does)."""
+    return save_new_draft(db, payload.offer_id, payload)
 
 
 @router.put("/outbox/drafts/{outbox_id}")
 def update_draft(outbox_id: int, payload: OutboxDraftIn, db: sqlite3.Connection = Depends(get_db)):
     """Saves a draft again as it stands now (its time is the time of this save). Returns it. A failed reply that was opened
     to be changed becomes a draft this way."""
-    to_addr, subject, body, meta = draft_values(payload)
-    if not db.execute("UPDATE outbox SET to_addr = ?, subject = ?, body = ?, draft = ?, send_at = ?, status = 'draft', error = NULL"
-                      " WHERE id = ? AND status IN ('draft', 'failed')",
-                      (to_addr, subject, body, meta, now_iso(), outbox_id)).rowcount:
+    row = db.execute("SELECT * FROM outbox WHERE id = ? AND status IN ('draft', 'failed')", (outbox_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "reply.not_found"})
+    to_addr, cc_addr, bcc_addr, new = mail_fields(payload, files_of(row), strict=False)
+    offer_id = row["offer_id"] if "offer_id" not in payload.model_fields_set else payload.offer_id
+    check_offer(db, offer_id)
+    db.execute("UPDATE outbox SET offer_id = ?, mode = ?, to_addr = ?, cc_addr = ?, bcc_addr = ?, quote = ?, forward_files = ?,"
+               " subject = ?, html = ?, body = ?, draft = ?, send_at = ?, status = 'draft', error = NULL WHERE id = ?",
+               (offer_id, mail_mode(payload), to_addr, cc_addr, bcc_addr, int(payload.quote), int(payload.forward_files),
+                payload.subject.strip(), payload.html, payload.body, draft_meta(payload), now_iso(), outbox_id))
+    store_files(db, outbox_id, files_of(row), payload.keep_files, new)
+    db.commit()
+    return outbox_row(db, outbox_id)
+
+
+@router.post("/outbox/{outbox_id}/unsend")
+def unsend_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """撤销发送 / 取消定时: a mail that has not started to go out goes back to the drafts, as it was written. Returns it."""
+    if not db.execute("UPDATE outbox SET status = 'draft', send_at = ? WHERE id = ? AND status = 'pending'",
+                      (now_iso(), outbox_id)).rowcount:
+        if db.execute("SELECT 1 FROM outbox WHERE id = ?", (outbox_id,)).fetchone():
+            raise HTTPException(409, detail={"code": "reply.too_late"})
         raise HTTPException(404, detail={"code": "reply.not_found"})
     db.commit()
-    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
+    return outbox_row(db, outbox_id)
 
 
 @router.delete("/outbox/{outbox_id}", status_code=204)
@@ -475,6 +631,7 @@ def delete_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
             raise HTTPException(409, detail={"code": "reply.sending"})
         raise HTTPException(404, detail={"code": "reply.not_found"})
     db.commit()
+    drop_files(outbox_id)
     return Response(status_code=204)
 
 
@@ -492,26 +649,41 @@ def retry_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
                (now_iso(), outbox_id))
     db.commit()
     threading.Thread(target=dispatch_due, daemon=True).start()
-    return outbox_dict(db.execute("SELECT * FROM outbox WHERE id = ?", (outbox_id,)).fetchone())
+    return outbox_row(db, outbox_id)
 
 
 # ---------- sending ----------
 
-def deliver_mail(db: sqlite3.Connection, row) -> None:
+def deliver_mail(db: sqlite3.Connection, row) -> int | None:
+    """Sends a queued mail as Gmail does (mail.send_and_store: Reply-To, the thread, the quote, the files, the rich text);
+    a forward carries the files of the mail forwarded, read from Gmail now. The sent mail joins its company (the inbox
+    fetch never sees it). Returns that company."""
     login = get_login(db, "gmail")
     if not (login.get("email") and login.get("password")):
         raise SendError("errors.mail_not_configured")
+    ref = None
+    if row["ref_id"] is not None:
+        try:
+            ref = fetch_mail(db, row["ref_id"])
+        except HTTPException:  # the mail answered was deleted meanwhile: it goes out as a mail of its own
+            ref = None
+    kind = "new" if ref is None or row["mode"] == "new" else "forward" if row["mode"] == "forward" else "reply"
+    files = load_files(row)
+    if kind == "forward" and row["forward_files"] and (ref["attachments"] or ref["refs"] is None):
+        try:  # a mail stored before attachment names were kept (refs NULL) may have files all the same
+            files = original_files(db, login, ref) + files
+        except HTTPException as e:
+            if ref["attachments"]:
+                raise SendError(e.detail["code"], **e.detail.get("params", {})) from e
     try:
-        message_id = send_mail(login["email"], login["password"], row["to_addr"], row["subject"], row["body"], row["in_reply_to"])
+        _, offer_id = send_and_store(db, login, to=row["to_addr"], cc=row["cc_addr"], bcc=row["bcc_addr"], subject=row["subject"],
+                                     body=row["body"], ref=ref, kind=kind, quote=True, files=files,  # always, as Gmail
+                                     offer_id=row["offer_id"], html=row["html"])
     except MailError as e:
         raise SendError(e.code, **e.params) from e
-    try:  # the sent mail joins the company's others (the inbox fetch never sees it); the send itself is done by now
-        db.execute(
-            "INSERT OR IGNORE INTO emails (message_id, offer_id, assigned_by, sent, sender_addr, to_addr, subject, body, sent_at, fetched_at, unread)"
-            " VALUES (?, ?, 'manual', 1, ?, ?, ?, ?, ?, ?, 0)",
-            (message_id, row["offer_id"], login["email"].lower(), row["to_addr"], row["subject"], row["body"], now_iso(), now_iso()))
-    except sqlite3.Error:
-        traceback.print_exc()
+    drop_files(row["id"])
+    gmail_kick()  # the company label of the sent mail
+    return offer_id
 
 
 def run_sender(db: sqlite3.Connection, source: str, external_id: str, text: str) -> None:
@@ -612,12 +784,15 @@ def deliver(outbox_id: int) -> None:
         if row is None:
             return
         error = None
+        offer_id = row["offer_id"]
         try:
             if row["kind"] in SITE_ACTIONS:
                 from .site_action import deliver_site_action  # imports this module
                 deliver_site_action(db, row)
+            elif row["kind"] == "mail":
+                offer_id = deliver_mail(db, row)
             else:
-                (deliver_mail if row["kind"] == "mail" else deliver_message)(db, row)
+                deliver_message(db, row)
         except Busy:
             db.execute("UPDATE outbox SET status = 'pending' WHERE id = ?", (outbox_id,))
             db.commit()
@@ -634,14 +809,18 @@ def deliver(outbox_id: int) -> None:
             if row["kind"] in SITE_ACTIONS:
                 pass  # deliver_site_action wrote the offer's new status and its timeline entry
             elif row["kind"] == "mail":
-                code = "events.reply_sent_mail" if row["ref_id"] is not None else "events.sent_mail"
-                add_coded_event(db, row["offer_id"], "message", code, now_iso(), {"to": row["to_addr"]}, note=row["body"][:300])
+                # a mail of the mail page found its company only now (the matcher): the company page lists it from now on
+                db.execute("UPDATE outbox SET offer_id = ? WHERE id = ?", (offer_id, outbox_id))
+                if offer_id is not None:
+                    code = "events.reply_sent_mail" if row["ref_id"] is not None and row["mode"] == "" else "events.sent_mail"
+                    add_coded_event(db, offer_id, "message", code, now_iso(), {"to": row["to_addr"] or row["cc_addr"] or row["bcc_addr"]},
+                                    note=row["body"][:300])
             else:
                 code = "events.reply_sent_message" if row["ref_id"] is not None else "events.sent_message"
                 add_coded_event(db, row["offer_id"], "message", code, now_iso(), {}, note=row["body"][:300])
         db.commit()
-        if not error and row["kind"] not in SITE_ACTIONS:
-            threading.Thread(target=analyze_after_send, args=(row["offer_id"],), daemon=True).start()
+        if not error and row["kind"] not in SITE_ACTIONS and offer_id is not None:
+            threading.Thread(target=analyze_after_send, args=(offer_id,), daemon=True).start()
     finally:
         db.close()
 

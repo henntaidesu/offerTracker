@@ -6,6 +6,7 @@ import { formatDateTime, localNow } from '../constants'
 import { te } from '../i18n'
 import { outbox, refreshOutbox } from '../outbox'
 import { toast } from '../toast'
+import MailCompose from './MailCompose.vue'
 import ReplyDialog from './ReplyDialog.vue'
 
 // The replies of this offer (mails or messages) saved as drafts (opened again to go on writing), that wait for their time, are being sent or just were: a waiting one can be
@@ -39,6 +40,16 @@ function state(item) {
   if (item.status === 'sending') return t('reply.panel.sending')
   if (item.status === 'sent') return t('reply.panel.sent', { time: formatDateTime(item.sent_at) })
   return t('reply.panel.failed')
+}
+
+// 取消发送: a waiting one goes back to the drafts (also within the 撤销发送 wait)
+async function unsend(item) {
+  try {
+    await api.unsendOutbox(item.id)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+  refreshOutbox(props.offerId)
 }
 
 async function remove(item) {
@@ -108,9 +119,14 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
       <li v-for="i in shown" :key="i.id" :class="i.status">
         <div class="row">
           <span class="state">{{ state(i) }}</span>
-          <span class="to muted">{{ i.kind === 'mail' ? $t('reply.panel.toMail', { to: i.to_addr }) : $t('reply.panel.toMessage') }}</span>
+          <span class="to muted">
+            {{ i.kind === 'mail' ? $t('reply.panel.toMail', { to: i.to_addr || i.cc_addr || i.bcc_addr }) : $t('reply.panel.toMessage') }}
+            <template v-if="i.cc_addr && i.to_addr"> · {{ $t('mail.compose.cc') }} {{ i.cc_addr }}</template>
+            <template v-if="i.attachments?.length"> · 📎 {{ i.attachments.length }}</template>
+          </span>
           <button v-if="i.status === 'draft' || i.status === 'failed'" type="button" class="btn sm" @click="editing = i">{{ i.status === 'failed' ? $t('reply.panel.editFailed') : $t('reply.panel.edit') }}</button>
           <button v-if="i.status === 'failed'" type="button" class="btn sm" :disabled="retrying.has(i.id)" @click="retry(i)">{{ $t('reply.panel.retry') }}</button>
+          <button v-if="i.status === 'pending'" type="button" class="btn sm" @click="unsend(i)">{{ $t('mail.outbox.cancel') }}</button>
           <button v-if="i.status !== 'sending'" type="button" class="btn ghost sm" @click="remove(i)">
             {{ i.status === 'pending' ? $t('reply.panel.cancel') : i.status === 'draft' ? $t('reply.panel.deleteDraft') : $t('reply.panel.clear') }}
           </button>
@@ -123,8 +139,13 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
         <div v-if="i.status === 'failed'" class="err">{{ errorText(i) }}</div>
       </li>
     </ul>
+    <!-- a mail written on the mail page (rich text) goes on there; an AI reply in its own dialog -->
+    <MailCompose
+      v-if="editing?.html" :saved="editing" :offers="[{ id: offerId, company }]"
+      @changed="refreshOutbox(offerId)" @sent="refreshOutbox(offerId)" @reopen="refreshOutbox(offerId)" @close="editing = null"
+    />
     <ReplyDialog
-      v-if="editing" :offer-id="offerId" :company="company" :kind="editing.kind" :ref-id="editing.ref_id" :saved="editing"
+      v-else-if="editing" :offer-id="offerId" :company="company" :kind="editing.kind" :ref-id="editing.ref_id" :saved="editing"
       @close="editing = null"
     />
   </section>

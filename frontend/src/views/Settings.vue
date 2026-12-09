@@ -365,6 +365,18 @@ const UPDATE_CHECKS = [0, 1440, 4320, 10080] // minutes between automatic checks
 const system = computed(() => updateState.system)
 
 // 自动更新: what 自动检查更新 finds is installed at once (and the backend restarts); the page follows (systemUpdate.js)
+// a text setting saved when the field is left (签名); a failed save puts back what is stored
+async function saveText(key, input) {
+  if (input.value === (settings.value[key] ?? '')) return
+  if (!(await save({ [key]: input.value }))) input.value = settings.value[key] ?? ''
+}
+
+async function saveFromName(input) {
+  const value = input.value.trim()
+  if (value === (settings.value.mail_from_name ?? '')) return
+  if (!(await save({ mail_from_name: value }))) input.value = settings.value.mail_from_name ?? ''
+}
+
 async function saveAutoUpdate(on) {
   if (await save({ auto_update: on })) setAutoUpdate(on)
 }
@@ -494,6 +506,40 @@ async function openSystem() {
                 <label class="field-label" for="login-gmail-password">{{ $t('settings.loginPassword') }}</label>
                 <PasswordInput id="login-gmail-password" :model-value="loginField('gmail', 'password')"
                   @update:model-value="loginInputs.gmail.password = $event" @change="saveLogin('gmail')" />
+
+                <!-- the name sent mail shows with the address ("山田 太郎 <…@gmail.com>"), as Gmail sends the account name -->
+                <label class="field-label" for="mail-from-name">{{ $t('settings.mailFromName') }}</label>
+                <input id="mail-from-name" :value="settings.mail_from_name" class="input" autocomplete="off"
+                  :placeholder="settings.mail_from_default || $t('settings.mailFromNameEmpty')"
+                  @change="saveFromName($event.target)" @keyup.enter="$event.target.blur()" />
+                <p class="note">{{ $t('settings.mailFromNameHint') }}</p>
+
+                <!-- 签名, 撤销发送 and the sync with Gmail: how mail written here behaves, as in Gmail's own settings -->
+                <label class="field-label" for="mail-signature">{{ $t('settings.mailSignature') }}</label>
+                <textarea id="mail-signature" :value="settings.mail_signature" class="textarea" rows="4"
+                  :placeholder="$t('settings.mailSignatureEmpty')" @change="saveText('mail_signature', $event.target)" />
+                <p class="note">{{ $t('settings.mailSignatureHint') }}</p>
+                <label class="field-label" for="undo-seconds">{{ $t('settings.undoSend') }}</label>
+                <select id="undo-seconds" class="input" :value="settings.undo_seconds" @change="save({ undo_seconds: Number($event.target.value) })">
+                  <option v-for="n in [0, 5, 10, 20, 30]" :key="n" :value="n">{{ n ? $t('settings.undoSeconds', { n }) : $t('settings.taskOff') }}</option>
+                </select>
+                <span class="field-label">{{ $t('settings.gmailSync') }}</span>
+                <div class="seg">
+                  <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.gmail_sync === on }"
+                    :aria-pressed="settings.gmail_sync === on"
+                    @click="settings.gmail_sync !== on && save({ gmail_sync: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                </div>
+                <p class="note">{{ $t('settings.gmailSyncHint') }}</p>
+                <span class="field-label">{{ $t('settings.gmailLabels') }}</span>
+                <div class="seg">
+                  <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.gmail_labels === on }"
+                    :aria-pressed="settings.gmail_labels === on" :disabled="!settings.gmail_sync"
+                    @click="settings.gmail_labels !== on && save({ gmail_labels: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                </div>
+                <p class="note">{{ $t('settings.gmailLabelsHint') }}</p>
+                <p v-if="settings.gmail_sync && settings.gmail_sync_error" class="note err">
+                  {{ $t('settings.gmailSyncError', { time: clock(settings.gmail_sync_error.at), error: backendText(settings.gmail_sync_error.code, settings.gmail_sync_error.params) }) }}
+                </p>
 
                 <!-- how to get the app password, right under the field it goes into -->
                 <details class="help" :open="gmailHelpOpen" @toggle="gmailHelpOpen = $event.target.open">
@@ -718,7 +764,8 @@ async function openSystem() {
 /* one fixed label column, so the inputs of every site (and Gmail) start at the same place */
 .fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 .field-label { font-size: 13px; color: var(--text-2); line-height: 1.3; }
-.fields > .input, .fields > .pw { max-width: 380px; }
+.fields > .input, .fields > .pw, .fields > .textarea { max-width: 380px; }
+.fields > .seg { justify-self: start; }
 .fields > .note { grid-column: 2; margin: 0; }
 .fields > .help, .fields > .links { grid-column: 2; }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }

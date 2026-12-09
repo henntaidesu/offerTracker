@@ -10,6 +10,32 @@ DATA_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", Fals
 DB_PATH = Path(os.environ.get("OFFER_DB", DATA_DIR / "offers.db"))
 IMAGES_DIR = DB_PATH.parent / "images"  # uploaded offer images; the DB only keeps their file names
 
+OUTBOX_TABLE = """
+CREATE TABLE IF NOT EXISTS outbox (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id      INTEGER REFERENCES offers(id) ON DELETE CASCADE,  -- NULL: a mail of the mail page about no company (yet)
+    kind          TEXT    NOT NULL,                  -- 'mail' | 'message' | 'approve' | 'decline' (site_action.py)
+    ref_id        INTEGER,                           -- the mail / message that is answered (or forwarded)
+    mode          TEXT    NOT NULL DEFAULT '',       -- mail only, as are the next ten: 'forward' | 'new' | '' = an answer to ref_id
+    to_addr       TEXT    NOT NULL DEFAULT '',       -- 'Name <a@b>, c@d'
+    cc_addr       TEXT    NOT NULL DEFAULT '',
+    bcc_addr      TEXT    NOT NULL DEFAULT '',
+    quote         INTEGER NOT NULL DEFAULT 0,        -- 1 = the mail answered / forwarded goes under the text, as Gmail does (mail_reply.py)
+    forward_files INTEGER NOT NULL DEFAULT 1,        -- a forward carries the files of the mail forwarded
+    attachments   TEXT    NOT NULL DEFAULT '',       -- JSON [{id, name, type, size}]; the files are in DATA_DIR/outbox_files/<id>/
+    subject       TEXT    NOT NULL DEFAULT '',
+    in_reply_to   TEXT    NOT NULL DEFAULT '',       -- Message-ID of the mail that is answered
+    html          TEXT    NOT NULL DEFAULT '',       -- the text as rich text (the mail page's editor); '' = plain body only
+    body          TEXT    NOT NULL,
+    send_at       TEXT    NOT NULL,                  -- local time, YYYY-MM-DDTHH:MM:SS: due from then on (also after a restart)
+    status        TEXT    NOT NULL DEFAULT 'pending', -- draft | pending | sending | sent | failed
+    error         TEXT,                              -- JSON {code, params} of a failure
+    sent_at       TEXT,
+    draft         TEXT,                              -- a saved draft: JSON {instruction, action_id} the AI dialog wrote it from
+    created_at    TEXT    NOT NULL
+);
+"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS offers (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,24 +218,9 @@ CREATE TABLE IF NOT EXISTS schedules (
     updated_at     TEXT    NOT NULL
 );
 
--- 回复: replies the user confirmed (usually an AI draft) that wait for their time, are being sent, or are done. A mail goes out
--- through Gmail SMTP, a message through the site's own chat (Chrome). Deleting a waiting row cancels it.
-CREATE TABLE IF NOT EXISTS outbox (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    offer_id    INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
-    kind        TEXT    NOT NULL,                  -- 'mail' | 'message' | 'approve' | 'decline' (site_action.py)
-    ref_id      INTEGER,                           -- the mail / message that is answered
-    to_addr     TEXT    NOT NULL DEFAULT '',       -- mail only
-    subject     TEXT    NOT NULL DEFAULT '',       -- mail only
-    in_reply_to TEXT    NOT NULL DEFAULT '',       -- mail only: Message-ID of the mail that is answered
-    body        TEXT    NOT NULL,
-    send_at     TEXT    NOT NULL,                  -- local time, YYYY-MM-DDTHH:MM:SS: due from then on (also after a restart)
-    status      TEXT    NOT NULL DEFAULT 'pending', -- draft | pending | sending | sent | failed
-    error       TEXT,                              -- JSON {code, params} of a failure
-    sent_at     TEXT,
-    created_at  TEXT    NOT NULL
-);
-
+-- 回复 / 写邮件: mails and messages the user confirmed (an AI reply, or a mail written on the mail page) that wait for their
+-- time, are being sent, or are done; and saved drafts. A mail goes out through Gmail SMTP, a message through the site's own
+-- chat (Chrome). Deleting a waiting row cancels it. The table is OUTBOX_TABLE (rebuilt by init_db when offer_id was NOT NULL).
 -- AI 分析 of an offer's messages and mails (the 消息 and 邮件 tabs show the same one): the latest one of each offer (a new analysis
 -- replaces it). result is JSON, see analyze.py; confirmed_at is when the user ticked 已确认 (NULL = not yet), which folds it on the page
 CREATE TABLE IF NOT EXISTS message_analyses (
@@ -275,16 +286,30 @@ CREATE TABLE IF NOT EXISTS emails (
     excluded    INTEGER NOT NULL DEFAULT 0,    -- 1 = from an excluded sender (mail_excluded): only the 已剔除 tab shows it; always without a company
     unread      INTEGER NOT NULL DEFAULT 0,    -- 1 = stored by a fetch after the first one and not opened yet; what the first fetch stored is read
     sent        INTEGER NOT NULL DEFAULT 0,    -- 1 = sent from this app (the 已发送 tab); never excluded
+    archived    INTEGER NOT NULL DEFAULT 0,    -- 1 = out of the Gmail inbox (归档 here or in Gmail); kept in step by gmail_sync.py
+    gm_id       TEXT,                          -- Gmail's own id of the mail (X-GM-MSGID), the same in every folder; NULL = not known yet
+    gm_seen     INTEGER,                       -- 已读 in Gmail at the last sync (NULL = not known): unread differing from it is sent to Gmail
+    gm_inbox    INTEGER,                       -- in the Gmail inbox at the last sync (NULL = not known): the same for archived
+    gm_label    TEXT    NOT NULL DEFAULT '',   -- the company label put on it in Gmail ('OfferManager/<company>')
     sender_name TEXT    NOT NULL DEFAULT '',
     sender_addr TEXT    NOT NULL DEFAULT '',   -- lower case
     to_addr     TEXT    NOT NULL DEFAULT '',   -- To / Cc / Bcc headers as written ('Name <a@b>, c@d'); Bcc only of a sent mail
     cc_addr     TEXT    NOT NULL DEFAULT '',
     bcc_addr    TEXT    NOT NULL DEFAULT '',
-    attachments TEXT    NOT NULL DEFAULT '',   -- JSON [{name, size}] of the attached files ('' = none); the files are not kept
+    attachments TEXT    NOT NULL DEFAULT '',   -- JSON [{name, size}] of the attached files ('' = none); the files stay in Gmail
+    reply_to    TEXT,                          -- Reply-To header ('' = none): where an answer goes; NULL = not read yet (mail_reply.with_headers)
+    refs        TEXT,                          -- References (else In-Reply-To) header: the thread a reply continues; NULL = not read yet
     subject     TEXT    NOT NULL DEFAULT '',
     body        TEXT    NOT NULL DEFAULT '',   -- plain text (HTML mails are converted)
     sent_at     TEXT,                          -- local time, YYYY-MM-DDTHH:MM:SS
     fetched_at  TEXT    NOT NULL
+);
+
+-- mails deleted here that still have to be moved to the Gmail trash (gmail_sync.py), and are not fetched again meanwhile
+CREATE TABLE IF NOT EXISTS gmail_trash (
+    message_id TEXT PRIMARY KEY,
+    gm_id      TEXT,
+    created_at TEXT NOT NULL
 );
 
 -- 剔除的发件人: their mails (stored ones and later ones) are flagged emails.excluded and shown only under 已剔除; removing the
@@ -420,7 +445,13 @@ DEFAULT_SETTINGS = {
     "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git (1, 3 or 7 days), 0 = off (system.py);
     # it only tells, the update itself waits for the user — unless auto_update is on
     "auto_update": False,  # 自动更新: what 自动检查更新 finds is installed at once, and the backend restarts (system.py)
+    "mail_from_name": "",  # the name sent mail shows with the Gmail address; '' = the 氏名 of the エントリーシート (mail_reply.py)
+    "mail_signature": "",  # 签名: put under the text of every mail written here, as Gmail does ('' = none)
+    "undo_seconds": 5,  # 撤销发送: a mail sent "now" waits this long, so it can still be taken back (Gmail: 5 / 10 / 20 / 30)
+    "gmail_sync": True,  # 已读 / 归档 / 删除 done here reach Gmail, and the ones done in Gmail come here (gmail_sync.py)
+    "gmail_labels": True,  # a mail assigned to a company gets the Gmail label 'OfferManager/<company>'
 }
+UNDO_CHOICES = (0, 5, 10, 20, 30)
 
 
 def get_settings(db: sqlite3.Connection) -> dict:
@@ -487,12 +518,28 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+
+def rebuild_outbox(conn: sqlite3.Connection) -> None:
+    """Brings an outbox table of an earlier release to OUTBOX_TABLE: SQLite cannot drop the NOT NULL of offer_id (a mail of
+    the mail page has no company) nor add columns in place of the old order, so the rows move to a new table."""
+    cols = {r["name"]: r for r in conn.execute("PRAGMA table_info(outbox)")}
+    want = {line.split()[0] for line in OUTBOX_TABLE.splitlines()[2:] if line.startswith("    ")}
+    if not cols["offer_id"]["notnull"] and want <= set(cols):
+        return
+    conn.execute("ALTER TABLE outbox RENAME TO outbox_old")
+    conn.executescript(OUTBOX_TABLE)
+    common = ", ".join(c for c in cols if c in want)
+    conn.execute(f"INSERT INTO outbox ({common}) SELECT {common} FROM outbox_old")
+    conn.execute("DROP TABLE outbox_old")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, send_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_outbox_offer ON outbox(offer_id, id)")
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
         legacy = read_legacy_entry_sheets(conn)
         had_answers = bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'es_answers'").fetchone())
-        conn.executescript(SCHEMA)
+        conn.executescript(OUTBOX_TABLE + SCHEMA)  # the outbox first: SCHEMA indexes it
         if not had_answers and conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'es_iterations'").fetchone():
             # the previous design appended an iteration per saved box: its newest row is now the current answer.
             # The old table is left in place, unused, so no history is destroyed.
@@ -531,9 +578,7 @@ def init_db() -> None:
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:
                 conn.execute(f"ALTER TABLE events ADD COLUMN {name} {definition}")
-        if "draft" not in {r["name"] for r in conn.execute("PRAGMA table_info(outbox)")}:
-            # a saved draft (status 'draft'): JSON {instruction, action_id} the dialog was writing it from
-            conn.execute("ALTER TABLE outbox ADD COLUMN draft TEXT")
+        rebuild_outbox(conn)
         if "excluded" not in {r["name"] for r in conn.execute("PRAGMA table_info(emails)")}:
             conn.execute("ALTER TABLE emails ADD COLUMN excluded INTEGER NOT NULL DEFAULT 0")
         if "due" not in {r["name"] for r in conn.execute("PRAGMA table_info(schedules)")}:
@@ -547,6 +592,13 @@ def init_db() -> None:
         for name in ("to_addr", "cc_addr", "bcc_addr", "attachments"):
             if name not in existing:
                 conn.execute(f"ALTER TABLE emails ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+        # NULL: not known yet (reply_to / refs: read from Gmail when first answered; gm_*: at the next fetch, gmail_sync.py)
+        for name, definition in (("reply_to", "TEXT"), ("refs", "TEXT"), ("gm_id", "TEXT"), ("gm_seen", "INTEGER"),
+                                 ("gm_inbox", "INTEGER"), ("gm_label", "TEXT NOT NULL DEFAULT ''"),
+                                 ("archived", "INTEGER NOT NULL DEFAULT 0")):
+            if name not in existing:
+                conn.execute(f"ALTER TABLE emails ADD COLUMN {name} {definition}")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_emails_gm ON emails(gm_id)")
         if "sent" not in existing:
             conn.execute("ALTER TABLE emails ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
             # the replies sent so far were stored with the Gmail address as their sender

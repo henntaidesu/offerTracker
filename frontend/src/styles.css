@@ -87,6 +87,11 @@ h2 { font-size: 15px; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
 .btn.ghost:hover { background: var(--surface-2); color: var(--text); }
 .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+/* 展开原文 / 收起原文 of a mail or message, left of AI 回复: tinted teal so it reads apart from the filled reply button */
+.btn.fold { flex: none; color: #5eead4; border-color: rgba(45, 212, 191, .45); background: rgba(45, 212, 191, .14); }
+.btn.fold:hover { background: rgba(45, 212, 191, .24); }
+.btn.fold.on { color: var(--text-2); border-color: var(--border-strong); background: var(--surface-2); }
+.btn.fold.on:hover { background: var(--surface-3); color: var(--text); }
 
 .input, .select, .textarea {
   width: 100%;

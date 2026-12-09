@@ -1,22 +1,27 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AddressInput from './AddressInput.vue'
 import DatePicker from './DatePicker.vue'
+import MailFiles from './MailFiles.vue'
+import MailQuote from './MailQuote.vue'
 import Modal from './Modal.vue'
 import { api } from '../api'
 import { analyses, confirmAction, loadAnalysis } from '../analysis'
 import { confirmDialog } from '../confirm'
-import { isoDate, localNow } from '../constants'
+import { formatDateTime, isoDate, localNow } from '../constants'
 import { currentLocale } from '../i18n'
 import { jaLabel } from '../jaLabels'
-import { refreshOutbox } from '../outbox'
+import { useMailFiles } from '../mailFiles'
+import { announceQueued, refreshOutbox } from '../outbox'
 import { toast } from '../toast'
 
 // An AI reply in two steps. First the user says what they want to answer (optional: without points the AI works out the
 // answer from the conversation, both channels and the company's AI 分析). Then the draft can be edited by hand, fine-tuned by
 // the AI as the user asks (the whole of it, or only the part selected in it; each change can be undone), or written again from
 // changed points. Nothing goes out until the user confirms, at once or at a time they pick. 保存草稿 keeps it (the 回复发送 list
-// opens it again with saved), and queuing it removes that draft
+// opens it again with saved), and queuing it removes that draft. A mail is answered as Gmail's 回复 does it (mail_reply.py):
+// to the Reply-To of the mail, 全部回复 when it went to more people, Cc / Bcc, files, the mail answered quoted under the text
 const props = defineProps({
   offerId: { type: Number, required: true },
   company: { type: String, default: '' },
@@ -35,8 +40,25 @@ const todos = computed(() => (analyses[props.offerId]?.actions ?? []).filter((a)
 const draft = ref(props.saved ? { from: '', site: '', profile_missing: [] } : null)
 const instruction = ref(props.saved?.draft?.instruction ?? '') // what the user wants to reply
 const used = ref(instruction.value) // the points the current draft was written from
-const form = reactive({ to: props.saved?.to_addr ?? '', subject: props.saved?.subject ?? '', body: props.saved?.body ?? '' })
+const form = reactive({
+  to: props.saved?.to_addr ?? '', cc: props.saved?.cc_addr ?? '', bcc: props.saved?.bcc_addr ?? '',
+  subject: props.saved?.subject ?? '', body: props.saved?.body ?? '',
+})
 const draftId = ref(props.saved?.id ?? null) // the saved draft this is (保存草稿 updates it)
+// what Gmail's 回复 starts with for the mail answered (GET /mail/{id}/compose, or the draft's own answer): the quote, whether
+// 全部回复 reaches more people, From with the name
+const info = ref(null)
+const replyMode = ref('reply') // 'reply' | 'replyAll'
+// the mail answered: the one this dialog was opened for, or (写邮件) one the user links to it — the mail then goes out in that
+// mail's thread with it quoted under the text, as an answer to it
+const answering = ref(props.refId)
+const companyMails = ref([]) // what 写邮件 can link to
+const showCc = ref(!!form.cc)
+const showBcc = ref(!!form.bcc)
+const contacts = ref([])
+const { files, total, tooBig, add, remove, payload, dragging, drop } = useMailFiles(props.saved?.attachments ?? [])
+const fileEl = ref(null)
+const sentAs = ref({ cc: form.cc, bcc: form.bcc, files: files.value.length }) // as last saved, to tell whether there is work to lose
 const saving = ref(false)
 const regenerating = ref(false)
 const submitting = ref(false)
@@ -55,9 +77,11 @@ const when = reactive({ date: isoDate(new Date(Date.now() + 86400000)), time: '0
 const sendAt = computed(() => `${when.date}T${when.time}:00`)
 const past = computed(() => mode.value === 'later' && (!when.date || !when.time || sendAt.value.slice(0, 16) <= localNow()))
 const leftover = computed(() => /〇〇|○○/.test(form.body)) // a blank the AI left for the user to fill
-const ready = computed(() => !!form.body.trim() && (props.kind !== 'mail' || (!!form.to.trim() && !!form.subject.trim())) && !past.value)
+const ready = computed(() => !!form.body.trim() && !past.value
+  && (props.kind !== 'mail' || ([form.to, form.cc, form.bcc].some((v) => v.trim()) && !!form.subject.trim() && !tooBig.value)))
 const hasPoints = computed(() => !!instruction.value.trim())
 const compose = computed(() => props.refId == null)
+const mailLabel = (m) => `${formatDateTime(m.sent_at)}  ${m.sent ? t('mail.card.mine') : m.sender_name || m.sender_addr} · ${m.subject || t('mail.row.noSubject')}`
 // the texts that differ between a reply and a new mail / message (reply.compose.*)
 const tx = (key, params) => t(compose.value ? `reply.compose.${props.kind}.${key}` : `reply.${key}`, params)
 const shownSelection = computed(() => (selection.value.length > 60 ? `${selection.value.slice(0, 60)}…` : selection.value))
@@ -73,7 +97,36 @@ const profileMissing = computed(() =>
 onMounted(() => {
   asking.value?.focus()
   if (!(props.offerId in analyses)) loadAnalysis(props.offerId)
+  if (props.kind !== 'mail') return
+  api.mailContacts().then((c) => (contacts.value = c)).catch(() => {}) // no suggestions: the fields still work
+  // a saved draft keeps its receivers; only the quote and the 全部回复 switch are looked up again
+  if (props.saved && answering.value != null) api.mailCompose(answering.value, 'reply').then((r) => (info.value = r)).catch(() => {})
+  if (compose.value) {
+    api.listMail({ view: 'assigned', offer_id: props.offerId, limit: 100 }).then((r) => (companyMails.value = r.items)).catch(() => {})
+  }
 })
+
+// 回复 ⇄ 全部回复, as Gmail's arrow menu in the answer: only the receivers change
+const switching = ref(false)
+async function setReplyMode(next) {
+  if (next === replyMode.value || switching.value) return
+  switching.value = true
+  try {
+    const r = await api.mailCompose(answering.value, next)
+    Object.assign(form, { to: r.to, cc: r.cc })
+    showCc.value = showCc.value || !!r.cc
+    replyMode.value = next
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    switching.value = false
+  }
+}
+
+const onPick = (e) => {
+  add(e.target.files)
+  e.target.value = '' // the same file can be picked again after it was removed
+}
 
 // the first call opens the draft; later ones write the body again from the points as they stand now
 async function generate() {
@@ -81,10 +134,14 @@ async function generate() {
   regenerating.value = true
   try {
     const next = await api.replyDraft(props.offerId, {
-      kind: props.kind, ref_id: props.refId, instruction: instruction.value.trim(), action_id: linked.value || null,
+      kind: props.kind, ref_id: answering.value, instruction: instruction.value.trim(), action_id: linked.value || null,
     })
-    if (!draft.value) Object.assign(form, { to: next.to, subject: next.subject })
-    else if (form.body !== next.body) history.value.push(form.body)
+    if (!draft.value) {
+      Object.assign(form, { to: next.to, cc: next.cc ?? '', subject: next.subject })
+      showCc.value = !!form.cc
+      sentAs.value.cc = form.cc
+    } else if (form.body !== next.body) history.value.push(form.body)
+    if (props.kind === 'mail' && (next.quote || next.from)) info.value = next
     draft.value = next
     form.body = written.value = next.body
     used.value = instruction.value
@@ -111,7 +168,7 @@ async function fineTune(preset) {
   tweaking.value = true
   try {
     const next = await api.replyDraft(props.offerId, {
-      kind: props.kind, ref_id: props.refId, instruction: ask, current: form.body, selection: part, action_id: linked.value || null,
+      kind: props.kind, ref_id: answering.value, instruction: ask, current: form.body, selection: part, action_id: linked.value || null,
     })
     if (next.body !== form.body) {
       history.value.push(form.body)
@@ -136,13 +193,15 @@ function undo() {
 // 保存草稿: kept as it stands (the points and the linked to-do too); the dialog stays open
 async function saveDraft() {
   saving.value = true
-  const data = {
-    kind: props.kind, ref_id: props.refId, to_addr: form.to, subject: form.subject, body: form.body,
-    instruction: instruction.value, action_id: linked.value || null,
-  }
   try {
+    const data = {
+      kind: props.kind, ref_id: answering.value, to_addr: form.to, cc_addr: form.cc, bcc_addr: form.bcc, subject: form.subject,
+      body: form.body, ...(await payload()), instruction: instruction.value, action_id: linked.value || null,
+    }
     const row = draftId.value ? await api.updateDraft(draftId.value, data) : await api.saveDraft(props.offerId, data)
     draftId.value = row.id
+    files.value = row.attachments.map((f) => ({ ...f, saved: true })) // kept by the server now: not sent again
+    sentAs.value = { cc: form.cc, bcc: form.bcc, files: files.value.length }
     written.value = form.body
     used.value = instruction.value
     toast(t('reply.draftSaved'))
@@ -157,16 +216,21 @@ async function saveDraft() {
 async function submit() {
   submitting.value = true
   try {
-    await api.createOutbox(props.offerId, {
+    const row = await api.createOutbox(props.offerId, {
       kind: props.kind,
-      ref_id: props.refId,
+      ref_id: answering.value,
       to_addr: form.to.trim(),
+      cc_addr: form.cc.trim(),
+      bcc_addr: form.bcc.trim(),
       subject: form.subject.trim(),
+      ...(props.kind === 'mail' ? await payload() : {}),
       body: form.body,
       send_at: mode.value === 'later' ? sendAt.value : null,
       draft_id: draftId.value,
     })
-    toast(mode.value === 'later' ? t('reply.queuedLater', { time: `${when.date} ${when.time}` }) : t('reply.queuedNow'))
+    // sent now: it waits the 撤销发送 time first, and 撤销 puts it back on the list as a draft
+    if (mode.value === 'later') toast(t('reply.queuedLater', { time: `${when.date} ${when.time}` }))
+    else announceQueued(row, t('reply.queuedNow'), () => refreshOutbox(props.offerId))
     if (linked.value) await confirmAction(props.offerId, linked.value)
     await refreshOutbox(props.offerId)
     emit('close')
@@ -179,7 +243,10 @@ async function submit() {
 
 // a click beside the dialog or Esc must not throw away typed points or an edited draft
 async function close() {
-  const work = draft.value ? form.body !== written.value || instruction.value !== used.value : hasPoints.value
+  const work = draft.value
+    ? form.body !== written.value || instruction.value !== used.value || form.cc !== sentAs.value.cc || form.bcc !== sentAs.value.bcc
+      || files.value.some((f) => !f.saved) || files.value.length !== sentAs.value.files
+    : hasPoints.value
   if (work) {
     if (!(await confirmDialog(t('reply.discardConfirm'), { title: t('reply.discardTitle'), okText: t('reply.discardOk'), danger: true }))) return
   }
@@ -191,6 +258,14 @@ async function close() {
   <Modal :title="tx('title', { company })" width="700px" @close="close">
     <!-- step 1: what the user wants to reply -->
     <div v-if="!draft" class="form">
+      <!-- 写邮件 can be about one of the company's mails: it then goes out in that mail's thread, the mail quoted under it -->
+      <label v-if="compose && kind === 'mail' && companyMails.length" class="field">
+        <span>{{ $t('reply.linkMail') }}</span>
+        <select v-model="answering" class="select">
+          <option :value="null">{{ $t('reply.noLinkMail') }}</option>
+          <option v-for="m in companyMails" :key="m.id" :value="m.id">{{ mailLabel(m) }}</option>
+        </select>
+      </label>
       <label v-if="todos.length || linked" class="field">
         <span>{{ $t('reply.linkAction') }}</span>
         <select v-model="linked" class="select">
@@ -208,9 +283,25 @@ async function close() {
     </div>
 
     <!-- step 2: the draft -->
-    <div v-else class="form">
+    <div v-else class="form" v-on="kind === 'mail' ? drop : {}">
       <template v-if="kind === 'mail'">
-        <label class="field"><span>{{ $t('reply.to') }}</span><input v-model="form.to" class="input" placeholder="name@example.co.jp" /></label>
+        <!-- Gmail's arrow menu in an answer: 回复 ⇄ 全部回复, when the mail went to more people than its sender -->
+        <div v-if="answering != null && info?.reply_all" class="seg modes">
+          <button type="button" :class="{ on: replyMode === 'reply' }" :disabled="switching" @click="setReplyMode('reply')">↩ {{ $t('mail.row.reply') }}</button>
+          <button type="button" :class="{ on: replyMode === 'replyAll' }" :disabled="switching" @click="setReplyMode('replyAll')">↩↩ {{ $t('mail.row.replyAll') }}</button>
+        </div>
+        <div class="field">
+          <span class="head-row">
+            {{ $t('reply.to') }}
+            <span class="toggles">
+              <button v-if="!showCc" type="button" class="link" @click="showCc = true">{{ $t('mail.compose.cc') }}</button>
+              <button v-if="!showBcc" type="button" class="link" @click="showBcc = true">{{ $t('mail.compose.bcc') }}</button>
+            </span>
+          </span>
+          <AddressInput v-model="form.to" :contacts="contacts" placeholder="name@example.co.jp" />
+        </div>
+        <div v-if="showCc" class="field"><span>{{ $t('mail.compose.cc') }}</span><AddressInput v-model="form.cc" :contacts="contacts" /></div>
+        <div v-if="showBcc" class="field"><span>{{ $t('mail.compose.bcc') }}</span><AddressInput v-model="form.bcc" :contacts="contacts" /></div>
         <label class="field"><span>{{ $t('reply.subject') }}</span><input v-model="form.subject" class="input" /></label>
       </template>
 
@@ -224,6 +315,10 @@ async function close() {
           @select="trackSelection" @mouseup="trackSelection" @keyup="trackSelection"
         />
       </div>
+      <template v-if="kind === 'mail'">
+        <MailQuote v-if="answering != null && info?.quote" :quote="info.quote" />
+        <MailFiles :files="files" :total="total" :too-big="tooBig" :dragging="dragging" @remove="remove" />
+      </template>
       <p v-if="leftover" class="warn">{{ $t('reply.placeholderLeft') }}</p>
       <p v-if="profileMissing" class="warn">
         {{ $t('reply.profileMissing', { items: profileMissing }) }}
@@ -281,12 +376,17 @@ async function close() {
       </div>
 
       <p class="muted route">
-        <template v-if="kind === 'mail'">{{ draft.from ? $t('reply.fromMail', { from: draft.from }) : '' }}</template>
+        <template v-if="kind === 'mail'">{{ info?.from || draft.from ? $t('reply.fromMail', { from: info?.from || draft.from }) : '' }}</template>
         <template v-else-if="draft.site">{{ $t('reply.viaSite', { site: draft.site, company }) }}</template>
       </p>
     </div>
 
     <template #footer>
+      <template v-if="draft && kind === 'mail'">
+        <input ref="fileEl" type="file" multiple hidden @change="onPick" />
+        <button type="button" class="btn ghost" :disabled="submitting" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
+        <span class="spacer" />
+      </template>
       <button type="button" class="btn ghost" @click="close">{{ $t('common.cancel') }}</button>
       <button v-if="!draft" type="button" class="btn primary" :disabled="regenerating" @click="generate">
         {{ regenerating ? $t('reply.drafting') : hasPoints || linked ? tx('generate') : tx('generateAuto') }}
@@ -302,7 +402,12 @@ async function close() {
 </template>
 
 <style scoped>
-.form { display: flex; flex-direction: column; gap: 14px; }
+.form { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.modes { align-self: flex-start; }
+.head-row { display: flex; align-items: center; justify-content: space-between; }
+.toggles { display: flex; gap: 10px; }
+.toggles .link { padding: 0; }
+.spacer { flex: 1; }
 .warn { margin: -6px 0 0; font-size: 12px; color: var(--warn); }
 .warn .goto { margin-left: 6px; color: var(--accent); }
 .warn .goto:hover { text-decoration: underline; }

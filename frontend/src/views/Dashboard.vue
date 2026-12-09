@@ -67,11 +67,11 @@ function dueLabel(d) {
     <div v-if="!stats" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
-      <!-- companies that wrote to me since I last looked: shown only when there is something unread -->
+      <!-- companies that wrote to me since I last looked, or whose AI 分析 still asks for something: shown only when there is one -->
       <section v-if="stats.unread.companies" class="card unread">
         <div class="card-head">
           <h2>{{ $t('dashboard.unreadTitle') }}</h2>
-          <span class="muted">{{ $t('dashboard.unreadSummary', { companies: stats.unread.companies, messages: stats.unread.messages, mails: stats.unread.mails }) }}</span>
+          <span class="muted">{{ $t('dashboard.unreadSummary', { companies: stats.unread.companies, messages: stats.unread.messages, mails: stats.unread.mails, todos: stats.unread.todos }) }}</span>
         </div>
         <div class="card-body">
           <div class="ucards">
@@ -87,11 +87,7 @@ function dueLabel(d) {
               </div>
               <div class="uside">
                 <span class="utags">
-                  <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" />
-                  <!-- the to-dos of its AI 分析 not confirmed yet -->
-                  <span v-if="o.todos?.length" class="utodo" :title="$t('dashboard.todoTip', { n: o.todos.length })">
-                    {{ $t('dashboard.todo') }} <b class="num">{{ o.todos.length }}</b>
-                  </span>
+                  <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" :todos="o.pending" />
                 </span>
                 <span v-if="o.latest_at" class="num muted">{{ formatDateTime(o.latest_at) }}</span>
               </div>
@@ -231,12 +227,6 @@ function dueLabel(d) {
 .upos { font-size: 12px; }
 .uside { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font-size: 12px; }
 .utags { display: flex; gap: 4px; }
-/* a pill like the unread ones next to it, in the colour of the to-dos */
-.utodo {
-  flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; line-height: 18px; white-space: nowrap;
-  background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn);
-}
-.utodo b { font-weight: 600; }
 /* narrow two-column cards: tighter padding, smaller logo gap, date under the tags stays */
 @container (max-width: 900px) {
   .ucard { gap: 8px; padding: 8px 10px; }

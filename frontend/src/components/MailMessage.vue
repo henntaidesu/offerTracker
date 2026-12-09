@@ -3,6 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { formatDateTime } from '../constants'
 import { linkParts, markText, ownSubject } from '../mailThread'
 import { aiOf, marksOf } from '../analysis'
+import { fileSize, saveAttachment } from '../mailFiles'
+import { toast } from '../toast'
 import AiDigest from './AiDigest.vue'
 import MarkedText from './MarkedText.vue'
 import ReplyButton from './ReplyButton.vue'
@@ -33,7 +35,8 @@ const clock = computed(() => {
 const refTime = computed(() => (props.node.ref?.at ?? '').replace('T', ' ').slice(0, 16))
 
 // a stored mail is folded to what the AI 分析 says about it (or the start of its text, when it says nothing), its quoted
-// conversation with it; 展开原文 shows it all. A jump to it (or to a message quoted in it) opens it
+// conversation with it; 展开原文 (or a click anywhere on the folded card but its own buttons) shows it all. A jump to it (or
+// to a message quoted in it) opens it
 const expanded = ref(false)
 const folded = computed(() => !props.node.derived && !expanded.value)
 const ai = computed(() => (props.node.derived ? null : aiOf(props.node.mail.offer_id, 'mail', props.node.mailId)))
@@ -48,6 +51,19 @@ function toggle() {
 // the passages its to-dos and 日程 rest on are marked in the opened text; a click on one of them in the AI box opens the
 // mail and scrolls to its passage
 const body = computed(() => markText(props.node.text, marksOf(ai.value)))
+
+// its files are not kept here: the server reads them from Gmail on the click
+const fetching = ref(null)
+async function download(index, name) {
+  fetching.value = index
+  try {
+    await saveAttachment(props.node.mailId, index, name)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    fetching.value = null
+  }
+}
 const active = ref('')
 const box = ref(null)
 async function pick(id) {
@@ -89,16 +105,20 @@ async function pick(id) {
           <span class="tag kind lv" :title="$t('mail.card.quotedTip')">{{ $t('mail.card.quoted', { n: node.level }) }}</span>
           <span class="when num muted">{{ clock || $t('mail.card.noTime') }}</span>
         </template>
+        <button v-if="!node.derived" type="button" class="btn sm fold" :class="{ on: expanded }" @click.stop="toggle">
+          {{ expanded ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}<template v-if="!expanded && node.children?.length"> · {{ $t('mail.card.threads', { n: node.children.length }) }}</template>
+        </button>
         <ReplyButton
           v-if="!node.derived && !node.mine" :offer-id="node.mail.offer_id" :company="node.mail.company" kind="mail" :ref-id="node.mailId"
         />
       </header>
 
-      <template v-if="folded">
+      <!-- the AI box's items and its link keep their own clicks (they stop it); a click on the rest opens the mail -->
+      <div v-if="folded" class="peek" :title="$t('analyze.showOriginal')" @click.stop="toggle">
         <div v-if="subject" class="subject">{{ subject }}</div>
         <AiDigest v-if="ai" :ai="ai" :offer-id="node.mail.offer_id" :marked="body.found" @pick="pick" />
         <div v-else class="text preview">{{ node.text || node.raw }}</div>
-      </template>
+      </div>
       <button v-else-if="node.ref" type="button" class="link same" @click="emit('goto', node.ref.key)">
         {{ $t('mail.card.same', { time: refTime }) }}
       </button>
@@ -108,6 +128,15 @@ async function pick(id) {
         <MarkedText v-if="node.text" class="text" :parts="body.parts" :active="active" />
         <div v-else-if="!node.derived" class="text muted">{{ $t('mail.row.noBody') }}</div>
       </template>
+
+      <ul v-if="!node.derived && node.mail.attachments?.length" class="files" @click.stop>
+        <li v-for="(f, i) in node.mail.attachments" :key="i">
+          <button type="button" class="file" :disabled="fetching === i" :title="$t('mail.row.download')" @click="download(i, f.name)">
+            📎 <span class="fname">{{ f.name || '—' }}</span>
+            <span class="muted num">{{ fetching === i ? $t('mail.row.downloading') : fileSize(f.size) }}</span>
+          </button>
+        </li>
+      </ul>
 
       <footer v-if="!folded && !node.derived && node.threadCount" class="foot">
         <span class="muted">{{ $t('mail.card.threads', { n: node.threadCount }) }}</span>
@@ -119,9 +148,6 @@ async function pick(id) {
       <div v-if="showRaw && !folded" class="raw">
         <template v-for="(p, i) in raw" :key="i"><a v-if="i % 2" :href="p" target="_blank" rel="noopener noreferrer">{{ p }}</a><template v-else>{{ p }}</template></template>
       </div>
-      <button v-if="!node.derived" type="button" class="fold" @click.stop="toggle">
-        {{ expanded ? `▴ ${$t('analyze.hideOriginal')}` : `▾ ${$t('analyze.showOriginal')}` }}<template v-if="!expanded && node.children?.length"> · {{ $t('mail.card.threads', { n: node.children.length }) }}</template>
-      </button>
     </article>
 
     <ul v-if="!folded && node.children?.length" class="thread">
@@ -181,8 +207,7 @@ async function pick(id) {
 
 /* folded with nothing from the AI: the first lines of the text */
 .preview { color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.fold { display: block; margin: 6px 0 -4px auto; padding: 2px 0; border: 0; background: none; font: 12px var(--font); color: var(--muted); cursor: pointer; }
-.fold:hover { color: var(--accent); }
+.peek { cursor: pointer; }
 
 .subject { margin-top: 8px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .text { margin-top: 8px; font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -191,6 +216,14 @@ async function pick(id) {
 
 .foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin: 6px 0 -4px; font-size: 12px; min-height: 28px; }
 .foot .muted { margin-right: auto; }
+.files { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.file {
+  display: inline-block; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text); font: 12.5px var(--font); cursor: pointer; text-align: left;
+}
+.file:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.file:disabled { cursor: progress; opacity: .7; }
+.fname { overflow-wrap: anywhere; }
 .link { padding: 0; border: 0; background: none; color: var(--muted); font: 12px var(--font); cursor: pointer; }
 .link:hover { color: var(--accent); text-decoration: underline; }
 .same { display: block; margin-top: 8px; font-style: italic; }

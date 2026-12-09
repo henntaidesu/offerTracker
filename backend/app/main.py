@@ -31,6 +31,10 @@ from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
+from .mail_reply import default_from_name
+from .gmail_sync import kick as gmail_kick
+from .gmail_sync import last_error as gmail_sync_error
+from .gmail_sync import start_gmail_sync, stop_gmail_sync
 from .media import MEDIA_MAX_BYTES, MEDIA_TYPES
 from .media import cancel as cancel_media
 from .media import router as media_router
@@ -69,9 +73,11 @@ async def lifespan(_: FastAPI):
         apply_exclusions(conn)  # the stored mails agree with the list of excluded senders (also after an upgrade)
     start_scheduler()  # scheduled site syncs (settings page)
     start_outbox()  # replies waiting for their time (also the ones that fell due while the app was closed)
+    start_gmail_sync()  # 已读 / 归档 / 删除 / company labels done here go to Gmail
     start_update_checker()  # 自动检查更新 / 自动更新 (settings page → 系统管理)
     yield
     stop_outbox()
+    stop_gmail_sync()
     stop_scheduler()
     stop_update_checker()
     exit_if_restarting()  # 更新系统: backend/serve.py starts the backend again with the new code
@@ -166,6 +172,19 @@ UNREAD_MESSAGES = "(SELECT COUNT(*) FROM messages m WHERE m.offer_id = o.id AND 
 UNREAD_MAILS = "(SELECT COUNT(*) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1)"
 
 
+def open_analysis(db: sqlite3.Connection) -> dict[int, dict]:
+    """What the AI 分析 of each company still asks for (offer id -> {todos: the to-dos not confirmed yet, pending: those plus
+    the 日程 not decided on, the same count as the badge of the AI 分析 tab}); a company not analyzed yet is left out."""
+    out = {}
+    for row in db.execute("SELECT * FROM message_analyses"):
+        a = analysis_dict(row)
+        todos = [{k: x.get(k) for k in ("id", "title", "kind", "priority", "due", "created_at")}
+                 for x in a["actions"] if not x["confirmed_at"]]
+        undecided = sum(1 for c in a.get("schedules", []) if not c.get("state") and not c.get("duplicate"))
+        out[row["offer_id"]] = {"todos": todos, "pending": len(todos) + undecided}
+    return out
+
+
 @app.get("/api/offers")
 def list_offers(
     status: str | None = None,
@@ -212,7 +231,9 @@ def list_offers(
     sql += f" ORDER BY {SORTS.get(sort, SORTS['received'])}"
     rows = [dict(r) for r in db.execute(sql, params)]
     bench = benchmark(db)
+    opened = open_analysis(db)
     for r in rows:
+        r["pending_todos"] = opened.get(r["id"], {}).get("pending", 0)
         r["latest_event"] = json.loads(r["latest_event"]) if r["latest_event"] else None
         r["upcoming_schedules"] = json.loads(r["upcoming_schedules"])
         r["research_relative"] = relative_score(r["research_score"], bench)
@@ -279,6 +300,8 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
     elif not nxt and current["next_action"]:
         add_coded_event(db, offer_id, "next", "events.next_done", changes["updated_at"], {"text": current["next_action"]})
     db.commit()
+    if "company" in changes:
+        gmail_kick()  # its mails' Gmail label follows the new name
     return offer_detail(db, offer_id)
 
 
@@ -289,6 +312,7 @@ def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     db.execute("DELETE FROM offers WHERE id = ?", (offer_id,))
     db.commit()
     schedules_changed()  # its schedules went with it
+    gmail_kick()  # its mails lost their company: their Gmail label goes
     for name in files:  # the rows went with the offer (cascade); the files have to be removed by hand
         (IMAGES_DIR / name).unlink(missing_ok=True)
     forget_logo(offer_id)
@@ -472,7 +496,7 @@ def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
     return {**get_settings(db), **key_status(db), **login_status(db, [*JOBS, "gmail"]), "ai": ai_status(db),
-            "benchmark": benchmark(db)}
+            "benchmark": benchmark(db), "mail_from_default": default_from_name(db), "gmail_sync_error": gmail_sync_error(db)}
 
 
 @app.post("/api/setup")
@@ -496,12 +520,17 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
         save_api_key(db, key)
     for source, login in (values.pop("logins", None) or {}).items():
         save_login(db, source, login.get("email"), login.get("password"))
-    if "benchmark_company" in values:
-        values["benchmark_company"] = values["benchmark_company"].strip()
+    for key in ("benchmark_company", "mail_from_name"):
+        if key in values:
+            values[key] = values[key].strip()
+    if "mail_signature" in values:
+        values["mail_signature"] = values["mail_signature"].rstrip()
     save_settings(db, values)
     # the automatic AI runs write in the AI language: the one just picked, else the saved one (i18n.get_lang)
     settings_saved(db, before, values.get("locale") or lang)
     db.commit()
+    if {"gmail_sync", "gmail_labels"} & values.keys():
+        gmail_kick()
     return read_settings(db)
 
 
@@ -742,35 +771,31 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         "SELECT COUNT(*) FROM offers WHERE COALESCE(received_at, substr(created_at, 1, 10)) >= ?", (week_ago,)
     ).fetchone()[0]
 
-    # companies with something unread, the one written last first; the list shows a few, the totals count them all
-    unread_rows = [
+    # companies with something unread (the one written last first), then the open ones whose AI 分析 still asks for something;
+    # the list shows a few, the totals count them all
+    rows = [
         dict(r)
         for r in db.execute(
-            f"""SELECT * FROM (
-                    SELECT o.id, o.company, o.position, o.status, o.source, o.logo,
-                           {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
-                           max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
-                               COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
-                    FROM offers o)
-                WHERE unread_messages + unread_mails > 0 ORDER BY latest_at DESC, id"""
+            f"""SELECT o.id, o.company, o.position, o.status, o.source, o.logo,
+                       {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
+                       max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
+                           COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
+                FROM offers o ORDER BY latest_at DESC, id"""
         )
     ]
-    # each one's open to-dos of the AI 分析 (todos None: not analyzed yet); the overview sorts them by when they are due
-    ids = [r["id"] for r in unread_rows]
-    found = {
-        r["offer_id"]: analysis_dict(r)
-        for r in db.execute(f"SELECT * FROM message_analyses WHERE offer_id IN ({','.join('?' * len(ids))})", ids)
-    } if ids else {}
-    for r in unread_rows:
-        a = found.get(r["id"])
-        r["todos"] = None if a is None else [
-            {k: x.get(k) for k in ("id", "title", "kind", "priority", "due", "created_at")}
-            for x in a["actions"] if not x["confirmed_at"]
-        ]
+    opened = open_analysis(db)
+    unread_rows = []
+    for r in rows:
+        a = opened.get(r["id"])
+        r["todos"] = None if a is None else a["todos"]  # None: not analyzed yet
+        r["pending"] = a["pending"] if a else 0
+        if r["unread_messages"] + r["unread_mails"] or (r["pending"] and r["status"] in ACTIVE_STATUSES):
+            unread_rows.append(r)
     unread = {
         "companies": len(unread_rows),
         "messages": sum(r["unread_messages"] for r in unread_rows),
         "mails": sum(r["unread_mails"] for r in unread_rows),
+        "todos": sum(r["pending"] for r in unread_rows),
         "items": unread_rows,
     }
 
