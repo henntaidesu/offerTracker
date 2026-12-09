@@ -191,7 +191,6 @@ export const api = {
   getMail: (id) => request('GET', `/mail/${id}`),
   updateMail: (id, data) => request('PATCH', `/mail/${id}`, data), // {offer_id, ignored, read, archived}; read / archived reach Gmail
   deleteMail: (id) => request('DELETE', `/mail/${id}`), // to the Gmail trash, and gone here
-  matchMail: () => request('POST', '/mail/match'),
   readMail: (params) => request('POST', '/mail/read' + query(params)), // marks the unread mails of a tab (or company) as read
   testMail: () => request('POST', '/mail/test'),
   listExcluded: () => request('GET', '/mail/excluded'),

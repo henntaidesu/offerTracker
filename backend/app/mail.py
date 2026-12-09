@@ -420,15 +420,6 @@ def test_login(db: sqlite3.Connection = Depends(get_db)):
     return {"ok": True}
 
 
-@router.post("/match")
-def match_all(db: sqlite3.Connection = Depends(get_db)):
-    """Assigns the mails nobody has decided about again, e.g. after new offers were added."""
-    assigned = auto_assign(db)
-    db.commit()
-    kick()  # their company labels
-    return {"assigned": assigned, "counts": mail_counts(db)}
-
-
 @router.post("/read")
 def read_all(view: str = "all", offer_id: int | None = None, db: sqlite3.Connection = Depends(get_db)):
     """Marks every unread mail of a tab (of one company, with offer_id) as read."""

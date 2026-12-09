@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso, save_settings
 from ..logos import cached_logo, forget_logo, store_logo
+from ..mail_match import auto_assign
 from ..schemas import can_move
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -233,9 +234,13 @@ class SyncJob:
                         store_logo(offer_id, base64.b64decode(it["logo_data"]))
                     except ValueError:
                         pass
+            assigned = auto_assign(db) if created else 0  # mails waiting for the new companies go to them
             db.commit()
         finally:
             db.close()
+        if assigned:
+            from ..gmail_sync import kick  # gmail_sync imports this module
+            kick()  # their company labels
         return {"created": created, "updated": updated, "total": len(items),
                 "postings": postings, "messages": messages}
 

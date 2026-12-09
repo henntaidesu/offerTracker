@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import ScheduleForm from './ScheduleForm.vue'
 import { api } from '../api'
 import { toast } from '../toast'
-import { confirmDialog } from '../confirm'
 import { refreshReminders } from '../reminders'
 import { SCHEDULE_MAP, daysUntil, formatDate, localNow, remindLabel, scheduleTime } from '../constants'
 import { intlLocale } from '../i18n'
@@ -54,26 +53,10 @@ async function refreshEvents() {
   }
 }
 
-async function toggleDone(s) {
-  try {
-    put(await api.updateSchedule(s.id, { done: !s.done }))
-    refreshReminders()
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
-async function remove(s) {
-  if (!(await confirmDialog(t('schedule.deleteConfirm', { title: s.title }), { title: t('schedule.deleteTitle'), okText: t('common.delete'), danger: true }))) return
-  try {
-    await api.deleteSchedule(s.id)
-    props.offer.schedules = props.offer.schedules.filter((x) => x.id !== s.id)
-    toast(t('schedule.deleted'))
-    refreshReminders()
-    refreshEvents()
-  } catch (e) {
-    toast(e.message, 'err')
-  }
+function onDeleted(id) {
+  props.offer.schedules = props.offer.schedules.filter((x) => x.id !== id)
+  refreshReminders()
+  refreshEvents()
 }
 </script>
 
@@ -93,13 +76,6 @@ async function remove(s) {
             <div class="top">
               <span class="badge">{{ SCHEDULE_MAP[s.type].label }}</span>
               <span class="ttl">{{ s.title }}</span>
-              <div class="ops" @click.stop>
-                <button
-                  class="btn ghost sm" :class="{ on: s.done }" :title="s.done ? $t('schedule.markUndone') : $t('schedule.markDone')"
-                  @click="toggleDone(s)"
-                >✓</button>
-                <button class="btn ghost sm" :title="$t('common.delete')" @click="remove(s)">✕</button>
-              </div>
             </div>
             <div class="meta">
               <span class="num">🕒 {{ formatDate(s.start_at) }} {{ scheduleTime(s) }}</span>
@@ -124,7 +100,7 @@ async function remove(s) {
 
     <ScheduleForm
       v-if="editing" :schedule="editing.id ? editing : null" :offer-id="offer.id"
-      @close="editing = null" @saved="onSaved"
+      @close="editing = null" @saved="onSaved" @deleted="onDeleted"
     />
   </div>
 </template>
@@ -159,9 +135,6 @@ async function remove(s) {
 .sched.done .ttl { text-decoration: line-through; }
 .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ttl { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ops { display: flex; gap: 2px; margin-left: auto; opacity: 0; transition: opacity .15s; }
-.sched:hover .ops { opacity: 1; }
-.ops .on { color: var(--ok); opacity: 1; }
 .meta { display: flex; gap: 14px; flex-wrap: nowrap; overflow: hidden; font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .link { color: var(--accent); }
 .link:hover { text-decoration: underline; }

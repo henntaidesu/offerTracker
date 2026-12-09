@@ -278,20 +278,6 @@ async function unexclude(mail) {
   reload()
 }
 
-const matching = ref(false)
-async function autoMatch() {
-  matching.value = true
-  try {
-    const res = await api.matchMail()
-    toast(res.assigned ? t('mail.matched', { n: res.assigned }) : t('mail.matchedNone'))
-    await reload()
-  } catch (e) {
-    toast(e.message, 'err')
-  } finally {
-    matching.value = false
-  }
-}
-
 // ---- fetching from Gmail (a background run on the server, polled like the site syncs) ----
 
 const job = ref(null)
@@ -376,7 +362,6 @@ async function cancelFetch() {
       <button class="btn ghost sm" @click="showExcluded = true">{{ $t('mail.excluded.button', { n: excluded.items.length }) }}</button>
       <span class="muted small count">{{ $t('mail.count', { n: total }) }}</span>
       <div class="head-actions">
-        <button class="btn" :disabled="matching || running" @click="autoMatch">{{ $t('mail.match') }}</button>
         <template v-if="job">
           <button v-if="running" class="btn danger" @click="cancelFetch">{{ $t('mail.stop') }}</button>
           <!-- before the first fetch there is only that button; after it, only new mail is fetched -->

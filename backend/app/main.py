@@ -31,6 +31,7 @@ from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
+from .mail_match import auto_assign
 from .mail_style import router as mail_style_router
 from .gmail_sync import kick as gmail_kick
 from .gmail_sync import last_error as gmail_sync_error
@@ -255,7 +256,10 @@ def create_offer(payload: OfferIn, db: sqlite3.Connection = Depends(get_db)):
     offer_id = db.execute(f"INSERT INTO offers ({cols}) VALUES ({marks})", list(data.values())).lastrowid
     happened = f"{data['received_at']}T00:00:00" if data["received_at"] else data["created_at"]
     add_coded_event(db, offer_id, "status", "events.created", happened, {"status": data["status"]})
+    assigned = auto_assign(db)  # mails waiting for this company go to it
     db.commit()
+    if assigned:
+        gmail_kick()  # their company labels
     return offer_detail(db, offer_id)
 
 
@@ -300,8 +304,10 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
                         {"text": nxt, "date": nxt_at or "", "kind": nxt_type}, note=nxt_note)
     elif not nxt and current["next_action"]:
         add_coded_event(db, offer_id, "next", "events.next_done", changes["updated_at"], {"text": current["next_action"]})
+    # a new name / 联系人 address may be what the mails waiting for a company mention
+    assigned = auto_assign(db) if changes.keys() & {"company", "contact"} else 0
     db.commit()
-    if "company" in changes:
+    if "company" in changes or assigned:
         gmail_kick()  # its mails' Gmail label follows the new name
     return offer_detail(db, offer_id)
 

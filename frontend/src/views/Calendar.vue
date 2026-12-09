@@ -473,7 +473,7 @@ async function onSaved() {
 
     <ScheduleForm
       v-if="editing" :schedule="editing.id ? editing : null" :date="editing.id ? '' : (editing.at ?? selected)"
-      @close="editing = null" @saved="onSaved"
+      @close="editing = null" @saved="onSaved" @deleted="onSaved"
     />
   </div>
 </template>
