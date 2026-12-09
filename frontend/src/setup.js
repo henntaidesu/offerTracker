@@ -1,20 +1,22 @@
 import { reactive } from 'vue'
 import { api } from './api'
-import { setLocale } from './i18n'
+import { savedLocale, setLocale } from './i18n'
 
-// First run: the language and the degree are picked once on SetupDialog. The language lives in the backend settings
-// (settings.locale) and is fixed from then on, so it wins over whatever this browser has stored.
-export const setupState = reactive({ needed: false })
+// First run: the language and the degree are picked once on SetupDialog. That language is the AI output language
+// (settings.locale in the backend, changed on the settings page). The interface language starts as it and can be switched in
+// settings any time (browser-local); the backend ignores it for AI output.
+export const setupState = reactive({ needed: false, aiLocale: null })
 
 const RETRY_MS = 2000
 
-/** Reads settings.locale; keeps retrying while the backend is still starting up. */
+/** Reads settings.locale (the AI language); keeps retrying while the backend is still starting up. */
 export async function loadSetup() {
   for (;;) {
     try {
       const s = await api.getSettings()
-      if (s.locale) setLocale(s.locale)
+      setupState.aiLocale = s.locale
       setupState.needed = !s.locale
+      if (s.locale && !savedLocale()) setLocale(s.locale) // a browser that never picked one starts in the AI language
       return
     } catch (e) {
       if (e.status) return // the backend answered with an error: nothing to wait for

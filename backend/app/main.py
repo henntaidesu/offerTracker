@@ -42,6 +42,8 @@ from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
 from .sync_tasks import router as sync_tasks_router
 from .sync_tasks import start_scheduler, stop_scheduler
+from .system import exit_if_restarting
+from .system import router as system_router
 
 FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
@@ -69,12 +71,14 @@ async def lifespan(_: FastAPI):
     yield
     stop_outbox()
     stop_scheduler()
+    exit_if_restarting()  # 更新系统: backend/serve.py starts the backend again with the new code
 
 
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
 app.include_router(schedules_router)
 app.include_router(sync_tasks_router)
+app.include_router(system_router)
 app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
@@ -469,8 +473,8 @@ def read_settings(db: sqlite3.Connection = Depends(get_db)):
 
 @app.post("/api/setup")
 def first_setup(payload: SetupIn, db: sqlite3.Connection = Depends(get_db)):
-    """First run: saves the language and the degree. The language is fixed from then on: a second call is refused, and
-    PUT /api/settings has no locale field."""
+    """First run: saves the AI output language and the degree; a second call is refused. Later changes of either go
+    through PUT /api/settings. (The interface language is switched in the browser only.)"""
     before = get_settings(db)
     if before["locale"]:
         raise HTTPException(409, detail={"code": "errors.setup_done"})
@@ -491,7 +495,8 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     if "benchmark_company" in values:
         values["benchmark_company"] = values["benchmark_company"].strip()
     save_settings(db, values)
-    settings_saved(db, before, before["locale"] or lang)  # once set up, the automatic runs stay in the fixed language
+    # the automatic AI runs write in the AI language: the one just picked, else the saved one (i18n.get_lang)
+    settings_saved(db, before, values.get("locale") or lang)
     db.commit()
     return read_settings(db)
 

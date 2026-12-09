@@ -188,6 +188,11 @@ export const api = {
   benchmarkResearchRuns: () => request('GET', '/research/benchmark/runs'),
   benchmarkResearchLiveCall: (callId) => request('GET', `/research/benchmark/live/${callId}`),
   saveSettings: (data) => request('PUT', '/settings', data),
+  // 系统管理: the installed version, and the update from git (backend/app/system.py)
+  systemVersion: () => request('GET', '/system/version'),
+  checkUpdate: () => request('POST', '/system/check'), // fetches: {behind, ahead, commits, latest, dirty}
+  updateSystem: () => request('POST', '/system/update'), // git pull + changed deps: {updated, current, restart, manual_restart, ...}
+  restartSystem: () => request('POST', '/system/restart'), // the backend stops and backend/serve.py starts it again
   setup: (data) => request('POST', '/setup', data), // first run: { locale, degree }; the locale is fixed afterwards
   syncSources: () => request('GET', '/sync'),
   syncStatus: (source) => request('GET', `/sync/${source}`),

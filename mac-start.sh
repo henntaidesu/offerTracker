@@ -80,7 +80,8 @@ stop_port
 
 # ---- backend ----
 echo "[1/2] Starting backend (uvicorn :$API_PORT) ..."
-(cd "$BACKEND" && exec "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$API_PORT") &
+# serve.py runs uvicorn and starts it again after the 更新系统 button (settings page) has pulled an update
+(cd "$BACKEND" && exec "$PY" serve.py --host 127.0.0.1 --port "$API_PORT") &
 BACKEND_PID=$!
 
 cleanup() {

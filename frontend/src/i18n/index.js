@@ -52,6 +52,16 @@ export function te(key) {
   return i18n.global.te(key)
 }
 
+/** The interface language this browser saved (switched in settings), or null. */
+export function savedLocale() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    return LOCALES.some((l) => l.code === saved) ? saved : null
+  } catch {
+    return null
+  }
+}
+
 export function currentLocale() {
   return i18n.global.locale.value
 }

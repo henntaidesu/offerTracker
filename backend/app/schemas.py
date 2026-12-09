@@ -106,6 +106,7 @@ class LoginPatch(BaseModel):
 
 
 class SettingsPatch(BaseModel):
+    locale: Literal["zh", "en", "ja"] | None = None  # the AI output language (the settings page asks before changing it)
     degree: Degree | None = None
     ai_provider: Literal["deepseek", "chatgpt"] | None = None
     deepseek_model: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")  # any id from GET /api/ai/models
@@ -120,7 +121,7 @@ class SettingsPatch(BaseModel):
 
 
 class SetupIn(BaseModel):
-    """First-run screen: the interface language (fixed for good once saved) and the applicant's degree."""
+    """First-run screen: the AI output language (also the starting interface language) and the applicant's degree."""
     locale: Literal["zh", "en", "ja"]
     degree: Degree
 

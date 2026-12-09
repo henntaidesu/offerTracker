@@ -63,6 +63,13 @@
 
 API 文档：http://localhost:10011/docs
 
+### 更新
+
+- 在应用内：**设置 → 系统管理 → 更新系统**。会从 GitHub 拉取最新代码、安装有变动的依赖，然后自动重启后端并刷新页面（需要用启动脚本启动）
+- 或者关闭应用后运行 `windows-update.bat`（Windows，双击即可）/ `./mac-update.sh`（macOS），再重新启动
+
+两种方式都需要用 `git clone` 获取本应用并安装 Git；有本地修改的文件时不会更新（请先提交或 `git stash`）。
+
 ### DeepSeek 配置
 
 在 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建 API Key，然后任选一种方式配置：

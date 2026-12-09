@@ -8,12 +8,21 @@ import { confirmDialog } from '../confirm'
 import PasswordInput from '../components/PasswordInput.vue'
 import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
-import { LOCALES } from '../i18n'
+import { LOCALES, setLocale } from '../i18n'
+import { setupState } from '../setup'
 
 const { t, te, locale } = useI18n()
 
-// the interface language is picked once on the first-run screen (SetupDialog) and cannot be changed: shown, not switchable
-const localeLabel = computed(() => LOCALES.find((l) => l.code === locale.value)?.label ?? '')
+// The interface language switches at once (browser-local). The AI output language (settings.locale, first picked on
+// SetupDialog) decides what every AI run writes, so each change is asked first.
+async function changeAiLocale(l) {
+  if (l.code === settings.value.locale) return
+  const ok = await confirmDialog(t('settings.aiLanguageConfirm', { name: l.label }), {
+    title: t('settings.aiLanguageConfirmTitle'),
+    okText: t('settings.aiLanguageConfirmOk'),
+  })
+  if (ok && (await save({ locale: l.code }))) setupState.aiLocale = l.code
+}
 
 // 自动 AI 分析 / 自动背调: switches the backend looks at by itself (auto_ai.py)
 const AUTO_SWITCHES = [
@@ -57,6 +66,7 @@ onMounted(async () => {
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
   loadTasks()
+  loadSystem()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
 })
 onUnmounted(() => {
@@ -346,6 +356,85 @@ async function testGmail() {
     testingGmail.value = false
   }
 }
+
+// ---- 系统管理: the installed version and the update from git (backend/app/system.py) ----
+const system = ref(null) // {supported, reason, supervised, boot, branch, current}
+const updateInfo = ref(null) // the last check: {behind, ahead, commits, latest, dirty}
+const checkingUpdate = ref(false)
+const updating = ref(false)
+const restarting = ref(false)
+const updateBusy = computed(() => checkingUpdate.value || updating.value || restarting.value)
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function loadSystem() {
+  try {
+    system.value = await api.systemVersion()
+  } catch (e) {
+    return toast(e.message, 'err')
+  }
+  if (system.value.supported) checkUpdate(true)
+}
+
+// quiet = the check made when the page opens: a failure (e.g. offline) is not worth a toast
+async function checkUpdate(quiet = false) {
+  checkingUpdate.value = true
+  try {
+    updateInfo.value = await api.checkUpdate()
+  } catch (e) {
+    if (quiet !== true) toast(e.message, 'err')
+  } finally {
+    checkingUpdate.value = false
+  }
+}
+
+async function updateSystem() {
+  const ok = await confirmDialog(t('settings.systemUpdateConfirm'), {
+    title: t('settings.systemUpdateConfirmTitle'),
+    okText: t('settings.systemUpdateOk'),
+  })
+  if (!ok) return
+  updating.value = true
+  try {
+    const r = await api.updateSystem()
+    updateInfo.value = null
+    system.value = { ...system.value, current: r.current }
+    if (!r.updated) return toast(t('settings.systemNoUpdate'))
+    if (r.frontend_deps) toast(t('settings.systemFrontendDeps'))
+    if (r.manual_restart) return toast(t('settings.systemManualRestart'), 'err')
+    if (r.restart) {
+      await api.restartSystem()
+      return waitForRestart()
+    }
+    reloadSoon()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    updating.value = false
+  }
+}
+
+// the backend is gone for a few seconds while backend/serve.py starts it again; a new boot id means the new one is up
+async function waitForRestart() {
+  restarting.value = true
+  const before = system.value.boot
+  const until = Date.now() + 120_000
+  while (Date.now() < until) {
+    await sleep(1500)
+    try {
+      if ((await api.systemVersion()).boot !== before) return reloadSoon()
+    } catch {
+      // still restarting
+    }
+  }
+  restarting.value = false
+  toast(t('settings.systemRestartTimeout'), 'err')
+}
+
+// the page loads again, so the updated frontend is what runs from now on
+function reloadSoon() {
+  toast(t('settings.systemDone'))
+  setTimeout(() => location.reload(), 1200)
+}
 </script>
 
 <template>
@@ -362,9 +451,17 @@ async function testGmail() {
         <div class="card-body rows">
           <div class="row">
             <div class="label">{{ $t('settings.languageTitle') }}</div>
-            <div class="ctl">
-              <span class="locked">{{ localeLabel }}</span>
-              <p class="note">{{ $t('settings.languageLocked') }}</p>
+            <div class="seg">
+              <button v-for="l in LOCALES" :key="l.code" type="button" :class="{ on: locale === l.code }"
+                :aria-pressed="locale === l.code" @click="setLocale(l.code)">{{ l.label }}</button>
+            </div>
+          </div>
+
+          <div v-if="settings?.locale" class="row">
+            <div class="label">{{ $t('settings.aiLanguageTitle') }}</div>
+            <div class="seg">
+              <button v-for="l in LOCALES" :key="l.code" type="button" :class="{ on: settings.locale === l.code }"
+                :aria-pressed="settings.locale === l.code" @click="changeAiLocale(l)">{{ l.label }}</button>
             </div>
           </div>
 
@@ -594,6 +691,52 @@ async function testGmail() {
 
           </div>
         </div>
+
+        <!-- 系统管理: version, and the update from git (git pull + changed deps, then the backend restarts) -->
+        <div v-if="system" class="card">
+          <div class="card-head"><h2>{{ $t('settings.systemTitle') }}</h2></div>
+          <div class="card-body rows">
+            <div class="row">
+              <div class="label">{{ $t('settings.systemVersion') }}</div>
+              <div class="ctl">
+                <template v-if="system.current">
+                  <span class="version"><code>{{ system.branch }} · {{ system.current.short }}</code> · {{ clock(system.current.date) }}</span>
+                  <p class="note">{{ system.current.subject }}</p>
+                </template>
+                <p v-else class="note err">{{ $t(`settings.systemReason_${system.reason}`) }}</p>
+              </div>
+            </div>
+            <div v-if="system.supported" class="row">
+              <div class="label">{{ $t('settings.systemUpdate') }}</div>
+              <div class="ctl">
+                <div class="inline">
+                  <button type="button" class="btn" :disabled="updateBusy" @click="checkUpdate()">
+                    {{ checkingUpdate ? $t('settings.systemChecking') : $t('settings.systemCheck') }}
+                  </button>
+                  <button type="button" class="btn primary" :disabled="updateBusy || (updateInfo && !updateInfo.behind)" @click="updateSystem">
+                    {{ updating ? $t('settings.systemUpdating') : $t('settings.systemUpdateBtn') }}
+                  </button>
+                </div>
+                <p v-if="restarting" class="note">{{ $t('settings.systemRestarting') }}</p>
+                <template v-else-if="updateInfo">
+                  <p v-if="!updateInfo.behind" class="note">{{ $t('settings.systemUpToDate') }}</p>
+                  <template v-else>
+                    <p class="note">{{ $t('settings.systemBehind', { n: updateInfo.behind }) }}</p>
+                    <ul class="commits">
+                      <li v-for="c in updateInfo.commits" :key="c.short">
+                        <code>{{ c.short }}</code> {{ c.subject }} <span class="when">{{ clock(c.date) }}</span>
+                      </li>
+                    </ul>
+                  </template>
+                  <p v-if="updateInfo.ahead" class="note err">{{ $t('settings.systemAhead', { n: updateInfo.ahead }) }}</p>
+                  <p v-if="updateInfo.dirty.length" class="note err">{{ $t('settings.systemDirty', { files: updateInfo.dirty.join(', ') }) }}</p>
+                </template>
+                <p v-if="!system.supervised" class="note">{{ $t('settings.systemNotSupervised') }}</p>
+                <p class="note">{{ $t('settings.systemScriptHint') }}</p>
+              </div>
+            </div>
+          </div>
+        </div>
       </template>
       <div v-else class="empty">{{ $t('common.loading') }}</div>
     </div>
@@ -619,7 +762,6 @@ async function testGmail() {
 
 .note { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .note.err { color: var(--danger); }
-.locked { font-weight: 600; }
 
 /* a site's row holds its login and, below it, its scheduled syncs */
 .row.site { align-items: start; }
@@ -649,6 +791,11 @@ async function testGmail() {
 }
 .big { font-size: 15px; font-weight: 600; }
 .grade { font-size: 12px; font-weight: 600; }
+
+.version { font-size: 13px; }
+.version code, .commits code { font-size: 12px; }
+.commits { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--text); max-height: 200px; overflow: auto; }
+.commits .when { color: var(--text-2); }
 
 .help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .help summary:hover { color: var(--text); }

@@ -8,8 +8,10 @@ import { loadSetup, setupState } from '../setup'
 import { toast } from '../toast'
 
 // First-run screen: no close button and no Esc, the app is only usable once both are picked.
+// The language picked here is the AI output language (changeable in settings, with a confirm) and the starting
+// interface language (switchable in settings).
 // Clicking a language switches the screen to it at once, so the rest is read in the chosen language;
-// it is saved (and fixed for good) only on confirm.
+// it is saved only on confirm.
 const { t } = useI18n()
 
 const DEGREES = [
@@ -42,11 +44,12 @@ async function submit() {
   saving.value = true
   try {
     await api.setup({ locale: lang.value, degree: degree.value })
+    setupState.aiLocale = lang.value
     setupState.needed = false
     toast(t('setup.done'))
   } catch (e) {
     if (e.status === 409) await loadSetup() // already set up (another tab): take the saved language
-    else toast(e.message, 'error')
+    else toast(e.message, 'err')
   } finally {
     saving.value = false
   }
@@ -63,16 +66,16 @@ async function submit() {
 
         <section>
           <div class="label">{{ $t('setup.languageLabel') }}</div>
-          <div class="langs">
-            <button v-for="l in LOCALES" :key="l.code" type="button" class="lang" :class="{ on: lang === l.code }"
+          <div class="choices">
+            <button v-for="l in LOCALES" :key="l.code" type="button" class="choice" :class="{ on: lang === l.code }"
               :aria-pressed="lang === l.code" @click="pickLang(l.code)">{{ l.label }}</button>
           </div>
         </section>
 
         <section>
           <div class="label">{{ $t('setup.degreeLabel') }}</div>
-          <div class="seg">
-            <button v-for="d in DEGREES" :key="d.key" type="button" :class="{ on: degree === d.key }"
+          <div class="choices">
+            <button v-for="d in DEGREES" :key="d.key" type="button" class="choice" :class="{ on: degree === d.key }"
               :aria-pressed="degree === d.key" @click="degree = d.key">{{ $t(d.msg) }}</button>
           </div>
         </section>
@@ -108,13 +111,13 @@ h2 { margin: 0 0 6px; font-size: 20px; }
 .sub { margin: 0 0 22px; color: var(--text-2); line-height: 1.6; }
 section { margin-bottom: 22px; }
 .label { font-size: 12px; color: var(--text-2); margin-bottom: 8px; font-weight: 600; }
-.langs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.lang {
+.choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.choice {
   height: 48px; border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--surface-2);
   color: var(--text); font: 600 15px var(--font); cursor: pointer;
 }
-.lang:hover { border-color: var(--border-strong); }
-.lang.on { border-color: var(--accent); background: var(--accent-soft); }
+.choice:hover { border-color: var(--border-strong); }
+.choice.on { border-color: var(--accent); background: var(--accent-soft); }
 footer { display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding-top: 6px; }
 </style>
