@@ -15,6 +15,10 @@ VENV="$ROOT/.venv"
 WEB_PORT=10010
 API_PORT=10011
 export GIT_TERMINAL_PROMPT=0  # a fetch that wants a password fails instead of hanging
+# a Node.js that mac-start.sh downloaded goes first on PATH
+if [[ -x "$ROOT/.tools/node/bin/node" ]]; then
+    export PATH="$ROOT/.tools/node/bin:$PATH"
+fi
 cd "$ROOT"
 
 if ! command -v git >/dev/null 2>&1; then

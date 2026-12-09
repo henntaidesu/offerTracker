@@ -59,8 +59,8 @@ AI には **DeepSeek**（API キー）または **ChatGPT**（ChatGPT アカウ�
 | 必要なもの | 用途 |
 |---|---|
 | macOS または Windows | — |
-| [Python](https://www.python.org/downloads/) **3.10 以上** | バックエンド |
-| [Node.js](https://nodejs.org/)（npm を含む） | フロントエンド |
+| [Python](https://www.python.org/downloads/) **3.10 以上** | バックエンド（なければ起動スクリプトが自動でダウンロード） |
+| [Node.js](https://nodejs.org/)（npm を含む） | フロントエンド（なければ起動スクリプトが自動でダウンロード） |
 | [Google Chrome](https://www.google.com/chrome/) | OfferBox / TechOffer との同期・返信・承認 / 辞退 |
 | [Git](https://git-scm.com/) | 取得とアプリ内更新 |
 
@@ -68,15 +68,23 @@ AI には **DeepSeek**（API キー）または **ChatGPT**（ChatGPT アカウ�
 
 ## インストールと起動
 
+次の 1 行をコピーして実行すると、コードをダウンロードしてそのまま起動します（事前に [Git](https://git-scm.com/) のインストールが必要です）。
+
+**macOS**（ターミナル）
+
 ```bash
-git clone https://github.com/henntaidesu/offerTracker.git
-cd offerTracker
-npm start
+git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && ./mac-start.sh
 ```
 
-`npm start` は OS を判別し、macOS では `mac-start.sh`、Windows では `windows-start.bat` を実行します（スクリプトを直接実行 / ダブルクリックしても同じです）。
+**Windows**（コマンド プロンプトまたは PowerShell）
 
-- 初回は依存パッケージを自動でインストールします（数分かかります）。macOS ではプロジェクト内の `.venv` を作成し、Windows では PATH 上の `python` を使います
+```bat
+cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
+```
+
+2 回目以降は、`offerTracker` フォルダーにある `mac-start.sh`（macOS）または `windows-start.bat`（Windows）を実行 / ダブルクリックしてください。Node.js がインストール済みなら、そのフォルダーで `npm start` を実行しても構いません（OS を判別して対応するスクリプトを実行します）。
+
+- 初回は依存パッケージを自動でインストールします（数分かかります）。Python 3.10+ や Node.js がない（またはバージョンが古い）場合は、先にプロジェクト内の `.tools/` へ自動でダウンロードします。Python のパッケージはプロジェクト内の `.venv` に入ります
 - バックエンド（<http://localhost:10011>）とフロントエンド（<http://localhost:10010>）を同じウィンドウで起動します
 - ブラウザで **<http://localhost:10010>** を開きます
 - ウィンドウを閉じるか **Ctrl + C** で両方とも停止します
@@ -391,8 +399,7 @@ offerTracker/
 
 | 症状 | 対処 |
 |---|---|
-| 「Python 3.10+ not found」と表示される（macOS） | Python 3.10 以上をインストール（例：`brew install python@3.12`） |
-| 「npm not found」と表示される | Node.js をインストール |
+| 起動時に Python / Node.js のダウンロードに失敗する | ネットワークを確認して起動し直すか、Python 3.10+ と Node.js 22.12+ を自分でインストール |
 | 同期で Chrome が開かない・失敗する | Google Chrome のインストールを確認し、`backend/data/<サイト名>_sync.log` を確認 |
 | Gmail の接続テストに失敗する | アプリ パスワードを入力しているか、Gmail で IMAP が有効かを確認 |
 | ChatGPT のログインに失敗する | ポート 1455 / 1457 を使うほかのアプリ（Codex など）のログイン画面を閉じて再試行 |

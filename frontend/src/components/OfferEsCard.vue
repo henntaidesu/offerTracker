@@ -1,15 +1,18 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
-import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
+import DatePicker from './DatePicker.vue'
+import EsAddCard from './EsAddCard.vue'
 import EsField from './EsField.vue'
+import { confirmDialog } from '../confirm'
 import { ES_STATUSES } from '../constants'
 import { canGenerate, loadBaseSheet } from '../esSheet'
 
-// The offer page's ES tab: this company's version of the エントリーシート, copied from the base version. Only the
-// 自己PR・志望動機 cards are shown here (基本情報 and 学歴 are the same for every company), each box with AI 生成.
+// The offer page's ES tab: this company's version of the エントリーシート, copied from the base version (the ES page
+// edits the base only). Shown here: the 自己PR・志望動機 cards shared with the base, plus cards added for this company
+// alone; each box has AI 生成. 基本情報 and 学歴 are the same for every company.
 const props = defineProps({ offer: { type: Object, required: true } })
 const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
@@ -24,12 +27,13 @@ const base = computed(() => sheet.value?.versions[0] ?? null)
 const linked = computed(() => sheet.value?.versions.filter((v) => v.offer_id === props.offer.id && v.id !== base.value?.id) ?? [])
 const version = computed(() => linked.value.find((v) => v.id === pickedId.value) ?? linked.value[0] ?? null)
 
-// the 自己PR・志望動機 cards in display order: [{id, name, items: [question]}]
+// the 自己PR・志望動機 cards in display order: [{id, name, own (this version's alone), items: [question]}]
 const cards = computed(() => {
   const out = []
   for (const q of sheet.value?.questions ?? []) {
     if (!q.card_id || q.card_kind === 'education') continue
-    if (out.at(-1)?.id !== q.card_id) out.push({ id: q.card_id, name: q.group, items: [] })
+    if (q.card_version != null && q.card_version !== version.value?.id) continue // another company's card
+    if (out.at(-1)?.id !== q.card_id) out.push({ id: q.card_id, name: q.group, own: q.card_version != null, items: [] })
     out.at(-1).items.push(q)
   }
   return out
@@ -63,15 +67,55 @@ async function create() {
   }
 }
 
-async function setStatus(status) {
+async function patchVersion(changes) {
   try {
-    const v = await api.updateEsVersion(sheet.value.id, version.value.id, { status })
+    const v = await api.updateEsVersion(sheet.value.id, version.value.id, changes)
     const i = sheet.value.versions.findIndex((x) => x.id === v.id)
     sheet.value.versions.splice(i, 1, v)
     emit('update:offer', {
       ...props.offer,
-      entry_versions: (props.offer.entry_versions ?? []).map((x) => (x.id === v.id ? { ...x, status: v.status } : x)),
+      entry_versions: (props.offer.entry_versions ?? []).map((x) => (x.id === v.id ? { ...x, status: v.status, deadline: v.deadline } : x)),
     })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function removeVersion() {
+  const v = version.value
+  const ok = await confirmDialog(t('offerEs.removeMessage', { name: v.name }), { title: t('offerEs.removeTitle'), okText: t('common.delete'), danger: true })
+  if (!ok) return
+  try {
+    await api.deleteEsVersion(sheet.value.id, v.id)
+    // its own cards go with it
+    sheet.value = await api.getEntrySheet(sheet.value.id)
+    emit('update:offer', { ...props.offer, entry_versions: (props.offer.entry_versions ?? []).filter((x) => x.id !== v.id) })
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+// ---------- cards of this company only ----------
+
+async function addCard(kind, name) {
+  if (!name.trim()) {
+    toast(t('entrySheet.module.nameRequired'), 'err')
+    return false
+  }
+  try {
+    sheet.value.questions = (await api.createEsCard(sheet.value.id, name.trim(), kind, version.value.id)).questions
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
+async function removeCard(c) {
+  const ok = await confirmDialog(t('offerEs.removeCardMessage', { name: c.name }), { title: t('entrySheet.module.removeTitle'), okText: t('common.delete'), danger: true })
+  if (!ok) return
+  try {
+    sheet.value.questions = (await api.deleteEsCard(sheet.value.id, c.id)).questions
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -170,20 +214,24 @@ function aiFor(q) {
             <option v-for="v in linked" :key="v.id" :value="v.id">{{ v.name }}</option>
           </select>
           <h2 v-else>{{ version.name }}</h2>
-          <select class="select status" :value="version.status" @change="setStatus($event.target.value)">
+          <select class="select status" :value="version.status" @change="patchVersion({ status: $event.target.value })">
             <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
           </select>
+          <label class="dl">
+            <span class="muted small">{{ $t('entrySheet.deadline') }}</span>
+            <DatePicker :model-value="version.deadline ?? ''" @update:model-value="patchVersion({ deadline: $event || null })" />
+          </label>
+          <button class="btn danger sm vdel" type="button" @click="removeVersion">{{ $t('offerEs.remove') }}</button>
         </div>
-        <RouterLink :to="`/entry-sheets?version=${version.id}`" class="btn sm">{{ $t('offerEs.openFull') }}</RouterLink>
       </div>
-      <p class="card-body muted small hint">{{ $t('offerEs.hint') }}</p>
 
       <div class="card-body cards">
         <div v-if="!cards.length" class="muted small">{{ $t('offerEs.noCards') }}</div>
         <section v-for="c in cards" :key="c.id" class="es-card">
           <div class="es-card-head">
-            <h3>{{ c.name }}</h3>
-            <button class="btn ghost sm" type="button" @click="showBase[c.id] = !showBase[c.id]">
+            <h3>{{ c.name }}<span v-if="c.own" class="own">{{ $t('offerEs.own') }}</span></h3>
+            <button v-if="c.own" class="btn ghost sm del" type="button" @click="removeCard(c)">{{ $t('common.delete') }}</button>
+            <button v-else class="btn ghost sm" type="button" @click="showBase[c.id] = !showBase[c.id]">
               {{ showBase[c.id] ? $t('offerEs.hideBase') : $t('offerEs.showBase') }}
             </button>
           </div>
@@ -201,6 +249,8 @@ function aiFor(q) {
             </div>
           </div>
         </section>
+        <!-- a field this company asks for: only this version has it -->
+        <EsAddCard kind="custom" :add="addCard" />
       </div>
     </template>
   </div>
@@ -212,15 +262,18 @@ function aiFor(q) {
 .start { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 20px; }
 .start h2 { margin: 0; }
 .start p { margin: 0; }
-.head { gap: 12px; flex-wrap: wrap; }
-.head-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.vpick { max-width: 360px; }
+.head-left { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.head-left h2, .head-left .vpick { flex: 1 1 100%; margin: 0; }
+.dl :deep(> *:last-child) { width: 160px; }
+.vdel { margin-left: auto; }
 .status { width: auto; height: 30px; }
-.hint { margin: 0; padding-bottom: 0; }
 .cards { display: flex; flex-direction: column; gap: 14px; }
 .es-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: 10px; }
 .es-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.es-card-head h3 { margin: 0; font-size: 14px; }
+.es-card-head h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.own { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
+.del { color: var(--danger); }
+.dl { display: flex; align-items: center; gap: 6px; }
 .es-item { display: flex; flex-direction: column; gap: 6px; }
 .base { padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 4px; }
 .base-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }

@@ -39,9 +39,11 @@ onMounted(() => {
 })
 onUnmounted(() => window.removeEventListener('resize', fit))
 
-// AI 生成: the text comes back as a suggestion under the box; it replaces the answer only when adopted
-const ai = ref({ busy: false, text: '', wish: '' })
+// AI 生成: the button opens a panel where the user says what to change (指导) and starts it; the text comes back as a
+// suggestion under the box and replaces the answer only when adopted
+const ai = ref({ open: false, busy: false, text: '', wish: '' })
 async function runAi() {
+  if (ai.value.busy) return
   ai.value.busy = true
   try {
     ai.value.text = await props.generate(props.text, ai.value.wish)
@@ -51,9 +53,12 @@ async function runAi() {
     ai.value.busy = false
   }
 }
+function closeAi() {
+  ai.value = { open: false, busy: false, text: '', wish: ai.value.wish } // the guidance stays for the next time
+}
 function adopt() {
   emit('input', ai.value.text)
-  ai.value = { busy: false, text: '', wish: '' }
+  closeAi()
 }
 const aiCount = computed(() => [...ai.value.text].length)
 </script>
@@ -64,9 +69,10 @@ const aiCount = computed(() => [...ai.value.text].length)
       <span class="name" :title="jaLabel(q.question)">{{ jaLabel(q.question) || $t('esField.unnamed') }}</span>
       <span class="right">
         <span v-if="state" class="state" :class="state">{{ state === 'error' ? $t('esField.failed') : $t('esField.saving') }}</span>
-        <button v-if="generate" class="btn ghost sm ai-btn" type="button" :disabled="ai.busy" :title="$t('esField.aiTitle')" @click="runAi">
-          <span v-if="ai.busy" class="spinner" />{{ ai.busy ? $t('esField.aiBusy') : `✨ ${$t('esField.ai')}` }}
-        </button>
+        <button
+          v-if="generate" class="btn ghost sm ai-btn" :class="{ on: ai.open }" type="button" :title="$t('esField.aiTitle')"
+          @click="ai.open ? closeAi() : (ai.open = true)"
+        >✨ {{ $t('esField.ai') }}</button>
       </span>
     </div>
 
@@ -90,20 +96,25 @@ const aiCount = computed(() => [...ai.value.text].length)
       <span class="count num">{{ $t('esField.count', { count }) }}</span>
     </div>
 
-    <div v-if="ai.text" class="ai-panel">
-      <div class="ai-head">
-        <span>✨ {{ $t('esField.aiSuggestion') }}</span>
-        <span class="count num">{{ $t('esField.count', { count: aiCount }) }}</span>
-      </div>
-      <div class="ai-text">{{ ai.text }}</div>
-      <input
-        v-model="ai.wish" class="input ai-wish" :placeholder="$t('esField.aiWish')" maxlength="1000"
-        @keydown.enter.prevent="!ai.busy && runAi()"
+    <div v-if="ai.open" class="ai-panel">
+      <label class="ai-head" :for="`ai-wish-${q.id}`">✨ {{ $t('esField.aiGuide') }}</label>
+      <textarea
+        :id="`ai-wish-${q.id}`" v-model="ai.wish" class="textarea ai-wish" rows="2" maxlength="1000"
+        :placeholder="$t('esField.aiWish')" @keydown.ctrl.enter.prevent="runAi"
       />
+      <template v-if="ai.text">
+        <div class="ai-head">
+          <span>{{ $t('esField.aiSuggestion') }}</span>
+          <span class="count num">{{ $t('esField.count', { count: aiCount }) }}</span>
+        </div>
+        <div class="ai-text">{{ ai.text }}</div>
+      </template>
       <div class="ai-actions">
-        <button class="btn primary sm" type="button" :disabled="ai.busy" @click="adopt">{{ $t('esField.aiAdopt') }}</button>
-        <button class="btn sm" type="button" :disabled="ai.busy" @click="runAi">{{ ai.busy ? $t('esField.aiBusy') : $t('esField.aiRetry') }}</button>
-        <button class="btn ghost sm" type="button" :disabled="ai.busy" @click="ai.text = ''">{{ $t('esField.aiDiscard') }}</button>
+        <button v-if="ai.text" class="btn primary sm" type="button" :disabled="ai.busy" @click="adopt">{{ $t('esField.aiAdopt') }}</button>
+        <button class="btn sm" :class="{ primary: !ai.text }" type="button" :disabled="ai.busy" @click="runAi">
+          <span v-if="ai.busy" class="spinner" />{{ ai.busy ? $t('esField.aiBusy') : ai.text ? $t('esField.aiRetry') : $t('esField.aiStart') }}
+        </button>
+        <button class="btn ghost sm" type="button" :disabled="ai.busy" @click="closeAi">{{ ai.text ? $t('esField.aiDiscard') : $t('common.cancel') }}</button>
       </div>
     </div>
   </div>
@@ -123,7 +134,9 @@ const aiCount = computed(() => [...ai.value.text].length)
 }
 .ai-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--accent); }
 .ai-text { white-space: pre-wrap; font-size: 13px; line-height: 1.7; color: var(--text); }
-.ai-wish { height: 32px; background: var(--surface); }
+.textarea.ai-wish { min-height: 60px; height: 60px; background: var(--surface); resize: vertical; overflow-y: auto; }
+.ai-btn.on { background: var(--accent-soft); color: var(--accent); }
+.ai-actions .btn { gap: 6px; }
 .ai-actions { display: flex; gap: 8px; }
 .spinner {
   width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;

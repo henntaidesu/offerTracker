@@ -59,8 +59,8 @@ The AI is either **DeepSeek** (API key) or **ChatGPT** (sign in with your ChatGP
 | Needed | For |
 |---|---|
 | macOS or Windows | — |
-| [Python](https://www.python.org/downloads/) **3.10 or later** | Backend |
-| [Node.js](https://nodejs.org/) (with npm) | Frontend |
+| [Python](https://www.python.org/downloads/) **3.10 or later** | Backend (downloaded by the startup script if missing) |
+| [Node.js](https://nodejs.org/) (with npm) | Frontend (downloaded by the startup script if missing) |
 | [Google Chrome](https://www.google.com/chrome/) | Syncing with OfferBox / TechOffer, replies, approve / decline |
 | [Git](https://git-scm.com/) | Getting the app and in-app updates |
 
@@ -68,15 +68,23 @@ Depending on the features you use, you will also need a DeepSeek API key or a Ch
 
 ## Installation and startup
 
+Copy and run the one line below: it downloads the code and starts the app ([Git](https://git-scm.com/) must be installed first).
+
+**macOS** (Terminal)
+
 ```bash
-git clone https://github.com/henntaidesu/offerTracker.git
-cd offerTracker
-npm start
+git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && ./mac-start.sh
 ```
 
-`npm start` detects the OS and runs `mac-start.sh` on macOS or `windows-start.bat` on Windows (running / double-clicking the script directly does the same).
+**Windows** (Command Prompt or PowerShell)
 
-- The first run installs the dependencies automatically (takes a few minutes). On macOS a `.venv` is created inside the project; on Windows the `python` on PATH is used
+```bat
+cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
+```
+
+After that, start it by running / double-clicking `mac-start.sh` (macOS) or `windows-start.bat` (Windows) in the `offerTracker` folder. If Node.js is installed, `npm start` in that folder works too: it detects the OS and runs the matching script.
+
+- The first run installs the dependencies automatically (takes a few minutes). If Python 3.10+ or Node.js is missing (or too old), it is downloaded into `.tools/` in the project first; the Python packages go into `.venv` in the project
 - The backend (<http://localhost:10011>) and the frontend (<http://localhost:10010>) start in the same window
 - Open **<http://localhost:10010>** in your browser
 - Close the window or press **Ctrl + C** to stop both
@@ -391,8 +399,7 @@ More answers in the [FAQ of the getting-started guide](docs/getting-started.en.m
 
 | Problem | Fix |
 |---|---|
-| "Python 3.10+ not found" (macOS) | Install Python 3.10 or later (e.g. `brew install python@3.12`) |
-| "npm not found" | Install Node.js |
+| Downloading Python / Node.js fails when starting | Check the network and start again, or install Python 3.10+ and Node.js 22.12+ yourself |
 | Chrome does not open or the sync fails | Check that Google Chrome is installed and read `backend/data/<site>_sync.log` |
 | The Gmail connection test fails | Make sure you entered an app password and that IMAP is enabled in Gmail |
 | Signing in with ChatGPT fails | Close the sign-in page of other apps that use port 1455 / 1457 (such as Codex) and try again |

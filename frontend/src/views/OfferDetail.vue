@@ -493,7 +493,7 @@ async function removeEvent(e) {
           <div class="card-head"><h2>{{ $t('offerDetail.entrySheets') }}</h2><span class="muted num">{{ offer.entry_versions.length }}</span></div>
           <ul class="card-body es-list">
             <li v-for="v in offer.entry_versions" :key="v.id">
-              <RouterLink :to="`/entry-sheets?version=${v.id}`" class="es-link">
+              <RouterLink :to="tabTo('es')" replace class="es-link">
                 <span class="badge" :style="{ '--c': ES_STATUS_MAP[v.status].color }">{{ ES_STATUS_MAP[v.status].label }}</span>
                 <span>{{ v.sheet_title }} · {{ v.name }}</span>
                 <span v-if="v.deadline" class="muted num es-dl">{{ formatDate(v.deadline) }}</span>

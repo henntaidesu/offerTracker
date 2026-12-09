@@ -13,6 +13,15 @@ FRONTEND="$ROOT/frontend"
 VENV="$ROOT/.venv"
 WEB_PORT=10010
 API_PORT=10011
+# Python / Node.js are downloaded into .tools when the Mac has none (see get_python / get_node)
+TOOLS="$ROOT/.tools"
+PBS_TAG=20261208
+PY_VER=3.12.16
+NODE_VER=26.15.0
+case "$(uname -m)" in
+    arm64) PY_ARCH=aarch64; NODE_ARCH=arm64 ;;
+    *)     PY_ARCH=x86_64;  NODE_ARCH=x64 ;;
+esac
 
 # Make sure we never pick up an active conda env by accident.
 if [[ -n "${CONDA_PREFIX:-}" ]]; then
@@ -26,11 +35,20 @@ py_ok() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 
 find_python() {
     local c
     for c in python3.13 python3.12 python3.11 python3.10 python3.14 \
-             /opt/homebrew/bin/python3 /usr/local/bin/python3 /opt/miniconda3/bin/python3 python3; do
+             /opt/homebrew/bin/python3 /usr/local/bin/python3 /opt/miniconda3/bin/python3 python3              "$TOOLS/python/bin/python3"; do
         c="$(command -v "$c" 2>/dev/null || true)"
         if [[ -n "$c" ]] && py_ok "$c"; then echo "$c"; return 0; fi
     done
     return 1
+}
+
+# no usable Python: download a standalone build (python-build-standalone) into .tools/python
+get_python() {
+    echo "[*] Python 3.10+ not found. Downloading Python $PY_VER into $TOOLS/python ..." >&2
+    mkdir -p "$TOOLS"
+    rm -rf "$TOOLS/python"
+    curl -L --fail --progress-bar         "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS_TAG/cpython-$PY_VER+$PBS_TAG-$PY_ARCH-apple-darwin-install_only.tar.gz"         | tar -xz -C "$TOOLS" || return 1
+    echo "$TOOLS/python/bin/python3"
 }
 
 if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python"; then
@@ -39,8 +57,8 @@ if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python"; then
 fi
 
 if [[ ! -x "$VENV/bin/python" ]]; then
-    if ! SYS_PY="$(find_python)"; then
-        echo "[ERROR] Python 3.10+ not found. Install one: brew install python@3.12"
+    if ! SYS_PY="$(find_python)" && ! SYS_PY="$(get_python)"; then
+        echo "[ERROR] Downloading Python failed. Check the network and start again."
         exit 1
     fi
     echo "[*] Creating virtualenv at $VENV using $SYS_PY ($("$SYS_PY" --version 2>&1)) ..."
@@ -59,10 +77,33 @@ if ! "$PY" -c "import fastapi, uvicorn, playwright" >/dev/null 2>&1; then
     fi
 fi
 
-if ! command -v npm >/dev/null 2>&1; then
-    echo "[ERROR] npm not found. Install Node.js: https://nodejs.org/ (or: brew install node)"
-    exit 1
+# ---- node check (a Node.js downloaded earlier goes first on PATH) ----
+# Vite needs Node.js ^20.19 or >=22.12
+node_ok() {
+    command -v npm >/dev/null 2>&1 && node -e "const [a, b] = process.versions.node.split('.').map(Number);         process.exit(a > 22 || (a === 22 && b >= 12) || (a === 20 && b >= 19) ? 0 : 1)" >/dev/null 2>&1
+}
+
+# no usable Node.js: download the official tarball into .tools/node
+get_node() {
+    local name="node-v$NODE_VER-darwin-$NODE_ARCH"
+    echo "[*] Node.js 20.19+ / 22.12+ not found. Downloading Node.js $NODE_VER into $TOOLS/node ..."
+    mkdir -p "$TOOLS"
+    rm -rf "$TOOLS/node" "$TOOLS/$name"
+    curl -L --fail --progress-bar "https://nodejs.org/dist/v$NODE_VER/$name.tar.gz" | tar -xz -C "$TOOLS" || return 1
+    mv "$TOOLS/$name" "$TOOLS/node"
+}
+
+if [[ -x "$TOOLS/node/bin/node" ]]; then
+    export PATH="$TOOLS/node/bin:$PATH"
 fi
+if ! node_ok; then
+    if ! get_node; then
+        echo "[ERROR] Downloading Node.js failed. Check the network and start again."
+        exit 1
+    fi
+    export PATH="$TOOLS/node/bin:$PATH"
+fi
+echo "Using node: $(node --version)"
 
 # ---- stale backend ----
 # A backend left over from a killed terminal still holds the port, and the new one would fail to bind.

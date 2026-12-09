@@ -24,7 +24,10 @@ const mondayOf = (iso) => addDays(iso, -((parseIso(iso).getDay() + 6) % 7))
 
 // the view lives in the query so going back to the page keeps it:
 // ?v=week&w=2026-11-30 (the week's Monday) for a week, ?m=2026-11 for a month (the default)
-const view = computed(() => (route.query.v === 'week' ? 'week' : 'month'))
+// the view last chosen is remembered, so the page opens in it next time (a ?v= in the link wins)
+const VIEW_KEY = 'calendar.view'
+const storedView = ref(localStorage.getItem(VIEW_KEY) === 'week' ? 'week' : 'month')
+const view = computed(() => (['week', 'month'].includes(route.query.v) ? route.query.v : storedView.value))
 const month = computed(() => (/^\d{4}-\d{2}$/.test(route.query.m ?? '') ? route.query.m : today.slice(0, 7)))
 const weekStart = computed(() => mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(route.query.w ?? '') ? route.query.w : today))
 const tomorrow = addDays(today, 1)
@@ -231,11 +234,13 @@ const dayTitle = (iso) =>
 function showDate(iso, v = view.value) {
   const { m, w, v: _, ...query } = route.query
   if (v === 'week') Object.assign(query, { v: 'week', w: mondayOf(iso) })
-  else query.m = iso.slice(0, 7)
+  else Object.assign(query, { v: 'month', m: iso.slice(0, 7) })
   router.replace({ query })
 }
 function setView(v) {
   if (v === view.value) return
+  storedView.value = v
+  localStorage.setItem(VIEW_KEY, v)
   // keep the selected day in sight when it is on screen, else the start of the shown period
   const shown = selected.value >= days.value[0].iso && selected.value <= days.value.at(-1).iso
   const anchor = shown && days.value.find((d) => d.iso === selected.value)?.inMonth
@@ -265,7 +270,8 @@ function deadlineLabel(d) {
   return d.kind === 'es' ? t('schedule.esDeadline') : t('schedule.offerDeadline')
 }
 function deadlineTo(d) {
-  return d.kind === 'es' ? `/entry-sheets?version=${d.version_id}` : `/offers/${d.offer_id}`
+  if (d.kind === 'es') return d.offer_id ? `/offers/${d.offer_id}/es` : '/entry-sheets'
+  return `/offers/${d.offer_id}`
 }
 
 // nothing of today is left once each of its schedules is over or done (a deadline of today keeps it);

@@ -42,12 +42,10 @@
 
 | 需要 | 用途 | 获取方式 |
 |---|---|---|
-| Python **3.10 及以上** | 运行后端 | <https://www.python.org/downloads/>（macOS 也可以用 `brew install python@3.12`） |
-| Node.js（含 npm） | 运行界面（前端） | <https://nodejs.org/> |
 | Google Chrome | 与 OfferBox / TechOffer 同步时使用 | <https://www.google.com/chrome/> |
 
-> [!TIP]
-> 如果拿到的是打包好的程序（`OfferManager.exe`），不需要安装 Python 和 Node.js，请直接看 [3-3](#3-3-打包版offermanagerexe)。
+> [!NOTE]
+> 不需要事先安装 Python 和 Node.js。启动时如果电脑里没有（或版本太低），启动脚本会自动下载到项目里的 `.tools/`，不会改动系统设置。
 
 ### 按需准备
 
@@ -62,7 +60,7 @@
 
 ## 3. 启动应用
 
-启动后，后端（`http://localhost:10011`）和前端（`http://localhost:10010`）会同时运行。**第一次启动需要几分钟安装依赖。**
+启动后，后端（`http://localhost:10011`）和前端（`http://localhost:10010`）会同时运行。**第一次启动需要几分钟**：电脑里没有 Python 3.10 及以上或 Node.js 时会先自动下载，然后在项目里创建 Python 虚拟环境（`.venv`）并安装所需的包。
 
 ### 3-1. macOS
 
@@ -85,20 +83,13 @@
 
 4. 在浏览器中打开 **<http://localhost:10010>**。
 
-> [!NOTE]
-> 第一次运行会在项目里创建 Python 虚拟环境（`.venv`）并自动安装所需的包。如果提示「Python 3.10+ not found」，请先安装 Python 3.10 及以上版本再运行。
-
 ### 3-2. Windows
 
 1. 双击项目文件夹里的 **`windows-start.bat`**。
 2. 黑色窗口里出现 `Frontend: http://localhost:10010` 即表示启动完成。
 3. 在浏览器中打开 **<http://localhost:10010>**。
 
-### 3-3. 打包版（OfferManager.exe）
-
-双击 `OfferManager.exe`，然后在浏览器中打开 **<http://127.0.0.1:10010>**。
-
-### 3-4. 退出
+### 3-3. 退出
 
 在启动用的终端（黑色窗口）里按 **Ctrl + C**，或直接关闭窗口，前端和后端都会停止。
 
@@ -340,10 +331,7 @@
 
 所有数据都只保存在你自己的电脑里。
 
-| 启动方式 | 数据存放位置 |
-|---|---|
-| `mac-start.sh` / `windows-start.bat` | 项目里的 `backend/data/`（数据库是 `backend/data/offers.db`） |
-| `OfferManager.exe` | 与 `OfferManager.exe` 同目录的 `data/` |
+存放位置是项目里的 `backend/data/`（数据库是 `backend/data/offers.db`）。
 
 - **备份**：先退出应用，再把上面的 `data` 文件夹整个复制一份。
 - `data` 文件夹里也包含保存的密码和 API Key。**请不要交给别人，也不要公开到网上。**
@@ -354,8 +342,7 @@
 
 | 现象 | 处理 |
 |---|---|
-| 启动时提示「Python 3.10+ not found」（macOS） | 安装 Python 3.10 及以上版本（例：`brew install python@3.12`）。 |
-| 启动时提示「npm not found」 | 安装 Node.js。 |
+| 启动时下载 Python / Node.js 失败 | 确认网络连接后重新启动。也可以自己安装 Python 3.10 及以上和 Node.js 22.12 及以上，启动脚本会直接使用。 |
 | 浏览器里打不开页面 | 确认终端里显示了 `Frontend: http://localhost:10010`。如果没有，请查看错误信息，退出后重新启动。 |
 | 选错了语言 | 在「设置」→「常规」的「界面语言」和「AI 输出语言」中修改（[5-1](#5-1-常规语言学历最想去的公司)）。 |
 | 显示「这个 AI 还没有配置」 | 在设置的「AI 模型」中填写 API Key，或登录 ChatGPT（[5-2](#5-2-ai-模型推荐)）。 |

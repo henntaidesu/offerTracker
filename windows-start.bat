@@ -10,32 +10,82 @@ set "BACKEND=%ROOT%backend"
 set "FRONTEND=%ROOT%frontend"
 set "WEB_PORT=10010"
 set "API_PORT=10011"
+set "VENV=%ROOT%.venv"
+set "PY=%VENV%\Scripts\python.exe"
+rem Python / Node.js are downloaded into .tools when the PC has none (see :get_python / :get_node at the end)
+set "TOOLS=%ROOT%.tools"
+set "PBS_TAG=20261208"
+set "PY_VER=3.12.16"
+set "NODE_VER=26.15.0"
+set "PY_ARCH=x86_64"
+set "NODE_ARCH=x64"
+if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" (
+    set "PY_ARCH=aarch64"
+    set "NODE_ARCH=arm64"
+)
+set "CURL=%SystemRoot%\System32\curl.exe"
+set "TAR=%SystemRoot%\System32\tar.exe"
+rem The backend needs Python >= 3.10 (it uses `X | None` annotations). A conda python is skipped: a venv made
+rem from it cannot load conda's DLLs unless the env is activated.
+set "PY_CHECK=import os, sys; sys.exit(sys.version_info < (3, 10) or os.path.isdir(os.path.join(sys.base_prefix, 'conda-meta')))"
 
-rem ---- python / node check (before starting anything, so a failure leaves nothing running) ----
-where python >nul 2>&1
-if errorlevel 1 (
-    echo [ERROR] python not found. Install Python: https://www.python.org/downloads/
+rem Make sure we never pick up an active conda env by accident.
+if defined CONDA_PREFIX echo [*] Ignoring active conda env ^(%CONDA_PREFIX%^), using .venv instead.
+
+rem ---- python / venv check (before starting anything, so a failure leaves nothing running) ----
+if not exist "%PY%" goto :create_venv
+"%PY%" -c "%PY_CHECK%" >nul 2>&1
+if not errorlevel 1 goto :venv_ready
+echo [*] %VENV% uses an old or conda Python, recreating it ...
+rmdir /s /q "%VENV%"
+
+:create_venv
+rem Prefer the py launcher (it finds every installed version), then python on PATH, then one downloaded earlier.
+set "SYS_PY="
+for %%V in (3.13 3.12 3.11 3.10 3.14) do if not defined SYS_PY (
+    py -%%V -c "%PY_CHECK%" >nul 2>&1 && set "SYS_PY=py -%%V"
+)
+if not defined SYS_PY (
+    python -c "%PY_CHECK%" >nul 2>&1 && set "SYS_PY=python"
+)
+if not defined SYS_PY if exist "%TOOLS%\python\python.exe" set SYS_PY="%TOOLS%\python\python.exe"
+if not defined SYS_PY call :get_python
+if not defined SYS_PY (
     pause
     exit /b 1
 )
-for /f "delims=" %%P in ('where python') do echo Using python: %%P& goto :py_shown
-:py_shown
-python -c "import fastapi, uvicorn, playwright" >nul 2>&1
+echo [*] Creating virtualenv at %VENV% using %SYS_PY% ...
+%SYS_PY% -m venv "%VENV%"
+if errorlevel 1 (
+    echo [ERROR] Failed to create the virtualenv.
+    pause
+    exit /b 1
+)
+"%PY%" -m pip install --upgrade pip
+
+:venv_ready
+echo Using python: %PY%
+"%PY%" --version
+"%PY%" -c "import fastapi, uvicorn, playwright" >nul 2>&1
 if errorlevel 1 (
     echo [*] Installing backend deps ...
-    python -m pip install -r "%BACKEND%\requirements.txt"
+    "%PY%" -m pip install -r "%BACKEND%\requirements.txt"
     if errorlevel 1 (
         echo [ERROR] pip install failed.
         pause
         exit /b 1
     )
 )
-where npm >nul 2>&1
+
+rem ---- node check (a Node.js downloaded earlier goes first on PATH) ----
+if exist "%TOOLS%\node\node.exe" set "PATH=%TOOLS%\node;%PATH%"
+call :node_ok
+if errorlevel 1 call :get_node
 if errorlevel 1 (
-    echo [ERROR] npm not found. Install Node.js: https://nodejs.org/
     pause
     exit /b 1
 )
+for /f "delims=" %%v in ('node --version') do echo Using node: %%v
 
 rem ---- stale backend ----
 rem A backend left over from a killed window still holds the port, and the new one would fail to bind.
@@ -48,7 +98,7 @@ rem ---- backend ----
 echo [1/2] Starting backend ^(uvicorn :%API_PORT%^) ...
 pushd "%BACKEND%"
 rem serve.py runs uvicorn and starts it again after the update button (settings page) has pulled an update
-start "OfferTracker-Backend" /b python serve.py --host 127.0.0.1 --port %API_PORT%
+start "OfferTracker-Backend" /b "%PY%" serve.py --host 127.0.0.1 --port %API_PORT%
 popd
 
 timeout /t 2 /nobreak >nul
@@ -82,3 +132,43 @@ echo.
 echo Stopping backend on port %API_PORT% ...
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do taskkill /T /F /PID %%a >nul 2>&1
 endlocal
+exit /b 0
+
+rem ---- Vite needs Node.js ^20.19 or >=22.12 ----
+:node_ok
+where npm >nul 2>&1
+if errorlevel 1 exit /b 1
+node -e "const [a, b] = process.versions.node.split('.').map(Number); process.exit(a > 22 || (a === 22 && b >= 12) || (a === 20 && b >= 19) ? 0 : 1)" >nul 2>&1
+if errorlevel 1 exit /b 1
+exit /b 0
+
+rem ---- no usable Python: download a standalone build (python-build-standalone) into .tools\python ----
+:get_python
+echo [*] Python 3.10+ not found. Downloading Python %PY_VER% into %TOOLS%\python ...
+if not exist "%TOOLS%" mkdir "%TOOLS%"
+if exist "%TOOLS%\python" rmdir /s /q "%TOOLS%\python"
+"%CURL%" -L --fail --progress-bar -o "%TOOLS%\python.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/%PBS_TAG%/cpython-%PY_VER%+%PBS_TAG%-%PY_ARCH%-pc-windows-msvc-install_only.tar.gz"
+if errorlevel 1 goto :download_failed
+"%TAR%" -xzf "%TOOLS%\python.tar.gz" -C "%TOOLS%"
+if errorlevel 1 goto :download_failed
+del "%TOOLS%\python.tar.gz"
+set SYS_PY="%TOOLS%\python\python.exe"
+exit /b 0
+
+rem ---- no usable Node.js: download the official zip into .tools\node ----
+:get_node
+echo [*] Node.js 20.19+ / 22.12+ not found. Downloading Node.js %NODE_VER% into %TOOLS%\node ...
+if not exist "%TOOLS%" mkdir "%TOOLS%"
+if exist "%TOOLS%\node" rmdir /s /q "%TOOLS%\node"
+"%CURL%" -L --fail --progress-bar -o "%TOOLS%\node.zip" "https://nodejs.org/dist/v%NODE_VER%/node-v%NODE_VER%-win-%NODE_ARCH%.zip"
+if errorlevel 1 goto :download_failed
+"%TAR%" -xf "%TOOLS%\node.zip" -C "%TOOLS%"
+if errorlevel 1 goto :download_failed
+del "%TOOLS%\node.zip"
+ren "%TOOLS%\node-v%NODE_VER%-win-%NODE_ARCH%" node
+set "PATH=%TOOLS%\node;%PATH%"
+exit /b 0
+
+:download_failed
+echo [ERROR] Download failed. Check the network and start again.
+exit /b 1

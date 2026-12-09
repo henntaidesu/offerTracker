@@ -42,12 +42,10 @@ It takes about **15–30 minutes**. Only "Starting the app" and "First-run setup
 
 | You need | For | Where to get it |
 |---|---|---|
-| Python **3.10 or later** | Running the backend | <https://www.python.org/downloads/> (on macOS, `brew install python@3.12` works too) |
-| Node.js (with npm) | Running the interface (frontend) | <https://nodejs.org/> |
 | Google Chrome | Syncing with OfferBox / TechOffer | <https://www.google.com/chrome/> |
 
-> [!TIP]
-> If you received the packaged program (`OfferManager.exe`), you don't need Python or Node.js. Go to [3-3](#3-3-packaged-version-offermanagerexe).
+> [!NOTE]
+> You don't need to install Python or Node.js beforehand. If your computer doesn't have them (or has versions that are too old), the startup script downloads them into `.tools/` in the project when it starts. Your system settings are not changed.
 
 ### Depending on the features you use
 
@@ -62,7 +60,7 @@ It takes about **15–30 minutes**. Only "Starting the app" and "First-run setup
 
 ## 3. Starting the app
 
-Starting the app runs the backend (`http://localhost:10011`) and the frontend (`http://localhost:10010`) together. **The first start takes a few minutes to install the dependencies.**
+Starting the app runs the backend (`http://localhost:10011`) and the frontend (`http://localhost:10010`) together. **The first start takes a few minutes**: if your computer has no Python 3.10+ or Node.js, they are downloaded first; then a Python virtual environment (`.venv`) is created inside the project and the packages it needs are installed.
 
 ### 3-1. macOS
 
@@ -85,20 +83,13 @@ Starting the app runs the backend (`http://localhost:10011`) and the frontend (`
 
 4. Open **<http://localhost:10010>** in your browser.
 
-> [!NOTE]
-> The first run creates a Python virtual environment (`.venv`) inside the project and installs the packages it needs. If it says "Python 3.10+ not found", install Python 3.10 or later and run it again.
-
 ### 3-2. Windows
 
 1. Double-click **`windows-start.bat`** in the project folder.
 2. The app has started when the black window shows `Frontend: http://localhost:10010`.
 3. Open **<http://localhost:10010>** in your browser.
 
-### 3-3. Packaged version (OfferManager.exe)
-
-Double-click `OfferManager.exe` and open **<http://127.0.0.1:10010>** in your browser.
-
-### 3-4. Stopping the app
+### 3-3. Stopping the app
 
 Press **Ctrl + C** in the terminal (black window) you started it from, or close that window. Both the frontend and the backend stop.
 
@@ -340,10 +331,7 @@ If Gmail is not set up yet, a notice is shown as in the picture; use "Open Setti
 
 All data is stored only on your own computer.
 
-| Started with | Data is stored in |
-|---|---|
-| `mac-start.sh` / `windows-start.bat` | `backend/data/` in the project (the database is `backend/data/offers.db`) |
-| `OfferManager.exe` | `data/` in the same folder as `OfferManager.exe` |
+It is kept in `backend/data/` in the project (the database is `backend/data/offers.db`).
 
 - **Backup**: quit the app, then copy the whole `data` folder above.
 - The `data` folder also holds the passwords and API keys you saved. **Never hand it to anyone or publish it online.**
@@ -354,8 +342,7 @@ All data is stored only on your own computer.
 
 | Problem | Fix |
 |---|---|
-| "Python 3.10+ not found" when starting (macOS) | Install Python 3.10 or later (e.g. `brew install python@3.12`). |
-| "npm not found" when starting | Install Node.js. |
+| Downloading Python / Node.js fails when starting | Check your network connection and start the app again. If you install Python 3.10+ and Node.js 22.12+ yourself, the startup script uses them. |
 | The page doesn't open in the browser | Check that the terminal shows `Frontend: http://localhost:10010`. If it doesn't, read the error message, then stop and start the app again. |
 | I picked the wrong language | Change it under "Interface language" and "AI output language" in "Settings" → "General" ([5-1](#5-1-general-language-education-most-wanted-company)). |
 | "This AI is not set up yet" is shown | Enter an API key or sign in to ChatGPT under "AI model" in Settings ([5-2](#5-2-ai-model-recommended)). |

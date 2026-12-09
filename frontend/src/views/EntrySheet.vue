@@ -1,49 +1,31 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { RouterLink, onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
-import DatePicker from '../components/DatePicker.vue'
 import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
 import { confirmDialog } from '../confirm'
-import { ES_STATUSES, ES_STATUS_MAP } from '../constants'
-import { canGenerate, loadBaseSheet } from '../esSheet'
+import { loadBaseSheet } from '../esSheet'
 import { jaLabel } from '../jaLabels'
 
-const route = useRoute()
-const router = useRouter()
 const { t } = useI18n()
 
 const sheet = ref(null) // saved state from the server
-const offers = ref([])
 const loading = ref(true)
-const versionId = ref(null)
-const adding = reactive({ open: false, name: '', offerId: '' })
 const drafts = reactive({}) // `${versionId}:${questionId}` -> text typed and not yet confirmed by the server
 
-const version = computed(() => sheet.value?.versions.find((v) => v.id === versionId.value) ?? null)
-// there is one ES: its first version is the base, every other version is a specialization copied from it
-const baseVersion = computed(() => sheet.value?.versions[0] ?? null)
-const specs = computed(() => sheet.value?.versions.slice(1) ?? [])
-const isBase = computed(() => !!version.value && version.value.id === baseVersion.value?.id)
+// this page edits the base (通用版) only; each company's version is edited on its offer's ES tab
+const version = computed(() => sheet.value?.versions[0] ?? null)
+const versionId = computed(() => version.value?.id ?? null)
 
 // ---------- loading ----------
-
-function applyDetail(detail) {
-  sheet.value = detail
-  if (!detail.versions.some((v) => v.id === versionId.value)) {
-    const wanted = Number(route.query.version)
-    versionId.value = (detail.versions.find((v) => v.id === wanted) ?? detail.versions[0])?.id ?? null
-  }
-}
 
 async function load() {
   loading.value = true
   try {
-    offers.value = await api.listOffers()
-    applyDetail(await loadBaseSheet())
+    sheet.value = await loadBaseSheet()
   } catch (e) {
     toast(t('entrySheet.loadFailed', { message: e.message }), 'err')
   } finally {
@@ -51,12 +33,6 @@ async function load() {
   }
 }
 onMounted(load)
-
-// links from elsewhere (calendar, offer page) pick a version with ?version=
-watch(() => route.query.version, (v) => {
-  const id = v == null ? baseVersion.value?.id : Number(v)
-  if (sheet.value?.versions.some((x) => x.id === id)) versionId.value = id
-})
 
 // ---------- answer boxes: every change is saved automatically ----------
 
@@ -142,11 +118,6 @@ const onUnload = (e) => {
 onMounted(() => window.addEventListener('beforeunload', onUnload))
 onUnmounted(() => window.removeEventListener('beforeunload', onUnload))
 
-function replaceVersion(v) {
-  const i = sheet.value.versions.findIndex((x) => x.id === v.id)
-  sheet.value.versions.splice(i, 1, v)
-}
-
 // sections of flat blocks: fields of one group form a row, textareas tile side by side, the rest tile as short fields
 // Short fields that belong together share one line: school name + subject (大学名 / 専攻・学科名, ...) and
 // 入学年月 + 卒業年月. Every other field is one long bar per line.
@@ -173,6 +144,7 @@ const layout = computed(() => {
   let cur = { title: '', blocks: [] }
   sections.push(cur)
   for (const q of sheet.value?.questions ?? []) {
+    if (q.card_version != null) continue // a card of one company's version
     if (q.kind === 'section') {
       cur = { title: q.question, blocks: [], cards: q.builtin ? CARD_SECTIONS[q.question] : undefined } // cards: kind it holds
       sections.push(cur)
@@ -283,68 +255,6 @@ function sectionStats(section) {
   }
 }
 
-// ---------- versions ----------
-
-async function patchVersion(changes) {
-  try {
-    replaceVersion(await api.updateEsVersion(sheet.value.id, version.value.id, changes))
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
-function renameVersion(e) {
-  const name = e.target.value.trim()
-  if (!name) return (e.target.value = version.value.name)
-  if (name !== version.value.name) patchVersion({ name })
-}
-
-async function addVersion() {
-  const name = adding.name.trim()
-  if (!name) return toast(t('entrySheet.versionNameRequired'), 'err')
-  try {
-    if (!(await flushAll())) return toast(t('entrySheet.saveAllPending'), 'err') // the copy takes the base's saved text
-    const v = await api.createEsVersion(sheet.value.id, {
-      name,
-      offer_id: adding.offerId ? Number(adding.offerId) : null,
-      copy_from: baseVersion.value.id,
-    })
-    sheet.value.versions.push(v)
-    selectVersion(v.id)
-    Object.assign(adding, { open: false, name: '', offerId: '' })
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
-async function removeVersion() {
-  if (isBase.value) return
-  const ok = await confirmDialog(t('entrySheet.removeVersion.message', { name: version.value.name }), { title: t('entrySheet.removeVersion.title'), okText: t('common.delete'), danger: true })
-  if (!ok) return
-  const id = version.value.id
-  try {
-    await api.deleteEsVersion(sheet.value.id, id)
-    for (const k of Object.keys(drafts)) if (k.startsWith(`${id}:`)) delete drafts[k]
-    sheet.value.versions = sheet.value.versions.filter((v) => v.id !== id)
-    selectVersion(baseVersion.value?.id ?? null)
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
-// AI 生成 writes a box of a 自己PR・志望動機 card for the company the shown version is linked to
-function aiFor(q) {
-  const v = version.value
-  if (!v?.offer_id || !canGenerate(q)) return null
-  return async (current, instruction) =>
-    (await api.generateEsAnswer(sheet.value.id, v.id, q.id, { current, instruction })).text
-}
-
-function selectVersion(id) {
-  versionId.value = id
-  router.replace({ query: id === baseVersion.value?.id || id == null ? {} : { version: id } })
-}
-
 </script>
 
 <template>
@@ -354,75 +264,7 @@ function selectVersion(id) {
     <template v-else>
       <template v-if="sheet">
         <div class="es-body">
-          <!-- left: the base version and the specializations derived from it -->
-          <aside class="card sidenav">
-            <nav :aria-label="$t('entrySheet.versions')">
-              <button
-                v-if="baseVersion" class="navitem vitem" :class="{ on: baseVersion.id === versionId }" type="button"
-                @click="selectVersion(baseVersion.id)"
-              >
-                <span class="navname">{{ $t('entrySheet.base') }}</span>
-              </button>
-              <div class="navlabel muted">{{ $t('entrySheet.specs') }}</div>
-              <button
-                v-for="v in specs" :key="v.id" class="navitem vitem" :class="{ on: v.id === versionId }" type="button"
-                @click="selectVersion(v.id)"
-              >
-                <span class="vtext">
-                  <span class="navname">{{ v.name }}</span>
-                  <span v-if="v.offer_company" class="vsub">{{ v.offer_company }}</span>
-                </span>
-                <span class="badge" :style="{ '--c': ES_STATUS_MAP[v.status].color }">{{ ES_STATUS_MAP[v.status].label }}</span>
-              </button>
-              <div v-if="!specs.length" class="muted small nospec">{{ $t('entrySheet.noSpecs') }}</div>
-            </nav>
-
-            <form v-if="adding.open" class="adding" @submit.prevent="addVersion">
-              <input v-model="adding.name" class="input" :placeholder="$t('entrySheet.versionName')" autofocus />
-              <select v-model="adding.offerId" class="select">
-                <option value="">{{ $t('entrySheet.noLink') }}</option>
-                <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.position ? $t('entrySheet.offerWithPosition', { company: o.company, position: o.position }) : o.company }}</option>
-              </select>
-              <p class="muted small">{{ $t('entrySheet.specHint') }}</p>
-              <div class="adding-btns">
-                <button class="btn primary sm" type="submit">{{ $t('entrySheet.create') }}</button>
-                <button class="btn ghost sm" type="button" @click="adding.open = false">{{ $t('common.cancel') }}</button>
-              </div>
-            </form>
-            <button v-else-if="baseVersion" class="btn sm add" type="button" @click="adding.open = true">{{ $t('entrySheet.newSpec') }}</button>
-          </aside>
-
           <div class="main">
-            <!-- a specialization shows its settings; the base has none -->
-            <section v-if="version && !isBase" class="card">
-              <div class="card-body meta">
-                <label class="field"><span>{{ $t('entrySheet.versionName') }}</span>
-                  <input :value="version.name" class="input" @change="renameVersion" />
-                </label>
-                <label class="field"><span>{{ $t('entrySheet.linkedOffer') }}</span>
-                  <select :value="version.offer_id ?? ''" class="select"
-                    @change="patchVersion({ offer_id: $event.target.value ? Number($event.target.value) : null })">
-                    <option value="">{{ $t('entrySheet.noLink') }}</option>
-                    <option v-for="o in offers" :key="o.id" :value="o.id">{{ o.position ? $t('entrySheet.offerWithPosition', { company: o.company, position: o.position }) : o.company }}</option>
-                  </select>
-                </label>
-                <label class="field"><span>{{ $t('entrySheet.status') }}</span>
-                  <select :value="version.status" class="select" @change="patchVersion({ status: $event.target.value })">
-                    <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
-                  </select>
-                </label>
-                <label class="field"><span>{{ $t('entrySheet.deadline') }}</span>
-                  <DatePicker :model-value="version.deadline ?? ''" @update:model-value="patchVersion({ deadline: $event || null })" />
-                </label>
-                <div class="field vdel"><span>&nbsp;</span>
-                  <div class="vlinks">
-                    <RouterLink v-if="version.offer_id" :to="`/offers/${version.offer_id}`" class="btn sm">{{ $t('entrySheet.viewOffer') }}</RouterLink>
-                    <button class="btn danger sm" type="button" @click="removeVersion">{{ $t('entrySheet.deleteVersion') }}</button>
-                  </div>
-                </div>
-              </div>
-            </section>
-
             <!-- sections of the form -->
             <div class="card tabbar">
               <nav class="tabs" :aria-label="$t('entrySheet.sections')">
@@ -472,7 +314,7 @@ function selectVersion(id) {
                       <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">
                         <EsField
                           v-for="q in row" :key="q.id" :q="q" :text="draftOf(q.id)" :state="status[key(q.id)]"
-                          :generate="aiFor(q)" @input="(t) => setDraft(q, t)"
+                          @input="(t) => setDraft(q, t)"
                         />
                       </div>
                     </div>
@@ -494,25 +336,8 @@ function selectVersion(id) {
 .small { font-size: 12px; }
 .head-right { display: flex; align-items: center; gap: 12px; }
 .sec { margin: 22px 0 12px; padding: 8px 12px; background: var(--accent-soft); border-left: 3px solid var(--accent); border-radius: 4px; font-size: 14px; }
-.es-body { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 16px; align-items: start; }
-.sidenav { position: sticky; top: 12px; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
-.sidenav nav { display: flex; flex-direction: column; gap: 2px; }
-.navitem { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font: 500 13px var(--font); cursor: pointer; text-align: left; }
-.navitem:hover { background: var(--surface-2); color: var(--text); }
-.navitem.on { background: var(--accent-soft); color: var(--text); }
-.navname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .navdot { color: var(--warn); font-size: 10px; }
 .navcount { font-size: 11px; color: var(--muted); }
-.navlabel { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
-.vitem { height: auto; min-height: 34px; padding: 6px 10px; }
-.vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.vtext .navname { flex: none; }
-.vsub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nospec { padding: 4px 10px 6px; }
-.adding { display: flex; flex-direction: column; gap: 8px; padding: 10px 6px 4px; border-top: 1px solid var(--border); }
-.adding p { margin: 0; }
-.adding-btns { display: flex; gap: 8px; }
-.sidenav .add { margin: 2px 4px 4px; }
 .main { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .main > .card + .card { margin-top: 0; }
 .tabbar { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
@@ -548,18 +373,4 @@ function selectVersion(id) {
 .empty { color: var(--muted); text-align: center; padding: 28px 12px; font-size: 13px; }
 .spacer { flex: 1; }
 
-.meta { display: grid; grid-template-columns: 1.2fr 1.6fr 1fr 1fr auto; gap: 10px 12px; align-items: end; padding: 10px 14px 12px; }
-.vlinks { display: flex; gap: 8px; }
-
-
-@media (max-width: 900px) {
-  .meta { grid-template-columns: 1fr 1fr; }
-}
-@media (max-width: 900px) {
-  .es-body { grid-template-columns: 1fr; }
-  .sidenav { position: static; }
-  .sidenav nav { flex-direction: row; overflow-x: auto; }
-  .navitem { white-space: nowrap; flex-shrink: 0; }
-  .navlabel, .nospec { display: none; }
-}
 </style>

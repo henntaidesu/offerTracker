@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS es_cards (
     sheet_id INTEGER NOT NULL REFERENCES entry_sheets(id) ON DELETE CASCADE,
     name     TEXT    NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
-    kind     TEXT    NOT NULL DEFAULT 'education'  -- education / pr: which section the card belongs to
+    kind     TEXT    NOT NULL DEFAULT 'education', -- education / pr: which section the card belongs to
+    version_id INTEGER REFERENCES es_versions(id) ON DELETE CASCADE  -- set = only that (company) version has the card
 );
 
 CREATE TABLE IF NOT EXISTS es_questions (
@@ -515,6 +516,8 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE es_questions ADD COLUMN {name} {definition}")
         if "kind" not in {r["name"] for r in conn.execute("PRAGMA table_info(es_cards)")}:
             conn.execute("ALTER TABLE es_cards ADD COLUMN kind TEXT NOT NULL DEFAULT 'education'")
+        if "version_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(es_cards)")}:
+            conn.execute("ALTER TABLE es_cards ADD COLUMN version_id INTEGER REFERENCES es_versions(id) ON DELETE CASCADE")
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:

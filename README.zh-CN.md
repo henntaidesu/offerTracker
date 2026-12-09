@@ -59,8 +59,8 @@ AI 可以选 **DeepSeek**（API Key）或 **ChatGPT**（用 ChatGPT 账号登录
 | 需要 | 用途 |
 |---|---|
 | macOS 或 Windows | — |
-| [Python](https://www.python.org/downloads/) **3.10 及以上** | 后端 |
-| [Node.js](https://nodejs.org/)（含 npm） | 前端 |
+| [Python](https://www.python.org/downloads/) **3.10 及以上** | 后端（没有时启动脚本自动下载） |
+| [Node.js](https://nodejs.org/)（含 npm） | 前端（没有时启动脚本自动下载） |
 | [Google Chrome](https://www.google.com/chrome/) | 与 OfferBox / TechOffer 同步、回复、承認 / 辞退 |
 | [Git](https://git-scm.com/) | 获取代码和应用内更新 |
 
@@ -68,15 +68,23 @@ AI 可以选 **DeepSeek**（API Key）或 **ChatGPT**（用 ChatGPT 账号登录
 
 ## 安装与启动
 
+复制下面一行命令运行，就会下载代码并启动（需要先安装 [Git](https://git-scm.com/)）。
+
+**macOS**（终端）
+
 ```bash
-git clone https://github.com/henntaidesu/offerTracker.git
-cd offerTracker
-npm start
+git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && ./mac-start.sh
 ```
 
-`npm start` 会自动识别系统：macOS 运行 `mac-start.sh`，Windows 运行 `windows-start.bat`（也可以直接运行 / 双击对应的脚本）。
+**Windows**（命令提示符或 PowerShell）
 
-- 首次运行会自动安装依赖（需要几分钟）。macOS 会在项目里创建 `.venv`，Windows 使用 PATH 上的 `python`
+```bat
+cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
+```
+
+以后再启动时，直接运行 / 双击 `offerTracker` 文件夹里的 `mac-start.sh`（macOS）或 `windows-start.bat`（Windows）。电脑里装了 Node.js 的话，也可以在该文件夹里运行 `npm start`，它会自动识别系统并运行对应的脚本。
+
+- 首次运行会自动安装依赖（需要几分钟）。电脑里没有 Python 3.10+ 或 Node.js（或版本太低）时，先自动下载到项目里的 `.tools/`；Python 依赖装在项目里的 `.venv`
 - 在同一个窗口中启动后端（<http://localhost:10011>）和前端（<http://localhost:10010>）
 - 在浏览器中打开 **<http://localhost:10010>**
 - 关闭窗口或按 **Ctrl + C** 同时停止前后端
@@ -391,8 +399,7 @@ offerTracker/
 
 | 现象 | 处理 |
 |---|---|
-| 提示「Python 3.10+ not found」（macOS） | 安装 Python 3.10 及以上（如 `brew install python@3.12`） |
-| 提示「npm not found」 | 安装 Node.js |
+| 启动时下载 Python / Node.js 失败 | 确认网络后重新启动，或自己安装 Python 3.10+ 和 Node.js 22.12+ |
 | 同步时 Chrome 没打开或同步失败 | 确认已安装 Google Chrome，并查看 `backend/data/<网站名>_sync.log` |
 | Gmail 测试连接失败 | 确认填的是应用专用密码，并且 Gmail 已启用 IMAP |
 | ChatGPT 登录失败 | 关闭其他占用 1455 / 1457 端口的应用（如 Codex）的登录页后重试 |

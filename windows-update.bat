@@ -13,6 +13,9 @@ set "ROOT=%~dp0"
 set "WEB_PORT=10010"
 set "API_PORT=10011"
 set "GIT_TERMINAL_PROMPT=0"
+set "PY=%ROOT%.venv\Scripts\python.exe"
+rem a Node.js that windows-start.bat downloaded goes first on PATH
+if exist "%ROOT%.tools\node\node.exe" set "PATH=%ROOT%.tools\node;%PATH%"
 cd /d "%ROOT%"
 
 where git >nul 2>&1
@@ -86,8 +89,8 @@ for /f "delims=" %%H in ('git rev-parse HEAD') do set "NEW=%%H"
 rem ---- dependencies (git diff --quiet exits 1 when the files changed) ----
 echo [3/4] Dependencies ...
 git diff --quiet %OLD% %NEW% -- backend/requirements.txt
-if errorlevel 1 (
-    python -m pip install -r "backend\requirements.txt"
+if errorlevel 1 if exist "%PY%" (
+    "%PY%" -m pip install -r "backend\requirements.txt"
     if errorlevel 1 (
         echo [ERROR] pip install failed.
         goto :fail

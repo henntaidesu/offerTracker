@@ -195,6 +195,7 @@ class EsVersionPatch(BaseModel):
 class EsCardIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     kind: Literal["education", "pr", "research", "motivation", "skills", "custom"] = "education"  # only used when creating
+    version_id: int | None = None  # only used when creating: set = a card of that (company) version only
 
 
 class EsCardOrder(BaseModel):

@@ -57,9 +57,11 @@ def version_detail(db: sqlite3.Connection, sheet_id: int, version_id: int) -> di
 def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
     """All questions of a sheet in display order. The fields of the cards follow their anchor question (学歴 cards the
     学歴 heading, 自己PR cards the 自己PR・志望動機 heading), cards in their own order, so reordering cards never touches
-    the positions of the other questions."""
+    the positions of the other questions. A card of one version only carries card_version (its version's id); the page
+    shows it with that version alone."""
     rows = [
-        {**dict(r), "options": json.loads(r["options"]), "builtin": bool(r["std"]), "card_id": None, "card_kind": None}
+        {**dict(r), "options": json.loads(r["options"]), "builtin": bool(r["std"]), "card_id": None, "card_kind": None,
+         "card_version": None}
         for r in db.execute(
             'SELECT id, kind, grp AS "group", question, options, std FROM es_questions'
             " WHERE sheet_id = ? AND card_id IS NULL ORDER BY position, id",
@@ -68,14 +70,15 @@ def question_list(db: sqlite3.Connection, sheet_id: int) -> list[dict]:
     ]
     anchors = {"学歴": EDUCATION_HEADING, PR_SECTION: PR_HEADING}
     cards: dict[str, list[dict]] = {section: [] for section in anchors}
-    for card in db.execute("SELECT id, name, kind FROM es_cards WHERE sheet_id = ? ORDER BY position, id", (sheet_id,)).fetchall():
+    cards_sql = "SELECT id, name, kind, version_id FROM es_cards WHERE sheet_id = ? ORDER BY position, id"
+    for card in db.execute(cards_sql, (sheet_id,)).fetchall():
         for r in db.execute(
             "SELECT id, kind, question, options FROM es_questions WHERE card_id = ? ORDER BY position, id", (card["id"],)
         ):
             cards[CARD_SECTION[card["kind"]]].append({
                 "id": r["id"], "kind": r["kind"], "group": card["name"], "question": r["question"],
                 "options": json.loads(r["options"]), "builtin": False, "card_id": card["id"], "card_kind": card["kind"],
-                "std": "",
+                "card_version": card["version_id"], "std": "",
             })
     # insert behind the later anchor first so the earlier index stays valid; a missing anchor means "at the end"
     spots = sorted(
@@ -99,9 +102,13 @@ def sheet_detail(db: sqlite3.Connection, sheet_id: int) -> dict:
     return sheet
 
 
-def add_card(db: sqlite3.Connection, sheet_id: int, name: str, kind: str, fields: list[tuple[str, str]], position: int) -> None:
+def add_card(
+    db: sqlite3.Connection, sheet_id: int, name: str, kind: str, fields: list[tuple[str, str]], position: int,
+    version_id: int | None = None,
+) -> None:
     card_id = db.execute(
-        "INSERT INTO es_cards (sheet_id, name, position, kind) VALUES (?, ?, ?, ?)", (sheet_id, name, position, kind)
+        "INSERT INTO es_cards (sheet_id, name, position, kind, version_id) VALUES (?, ?, ?, ?, ?)",
+        (sheet_id, name, position, kind, version_id),
     ).lastrowid
     db.executemany(
         "INSERT INTO es_questions (sheet_id, position, kind, grp, question, card_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -296,8 +303,10 @@ def card_name(payload: EsCardIn) -> str:
 def create_card(sheet_id: int, payload: EsCardIn, db: sqlite3.Connection = Depends(get_db)):
     get_sheet(db, sheet_id)
     name = card_name(payload)
+    if payload.version_id is not None:
+        get_version(db, sheet_id, payload.version_id)
     position = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_cards WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
-    add_card(db, sheet_id, name, payload.kind, CARD_FIELDS[payload.kind], position)
+    add_card(db, sheet_id, name, payload.kind, CARD_FIELDS[payload.kind], position, payload.version_id)
     db.commit()
     return {"questions": question_list(db, sheet_id)}
 
@@ -412,6 +421,8 @@ GENERATE_PROMPT = """你在帮一名在日本求职的应届生，为公司「{c
 - 用自然、规范的日语书面语写。文体跟随基础版（基础版用である調就用である調，用です・ます調就用です・ます調；没有基础版时用です・ます調）。
 - 内容专门针对这家公司和这个职位：结合募集要项里的职务内容、求める人物像，以及背调里的事业、技术方向和强项，写出求职者的经历与能力怎样对应这份工作、入社后想做什么。点到具体的事业或职务，不要堆砌公司的宣传语。
 - 只能使用求职者资料里已有的经历、技能和事实：可以取舍、重组、换角度强调，绝不能编造经历、数字、资格或奖项。资料不够的地方写得概括一些，不要虚构细节。
+- {base_rule}
+- 如果有「求职者的指导」，它优先于以上一般要求（但仍然不能编造经历）。
 - 篇幅：{length}
 - 不要写来源编号，不要用 markdown，不要加任何解释。
 只输出一个 JSON 对象：{{"text": "这一栏的日语正文"}}"""
@@ -448,7 +459,7 @@ def _profile(db: sqlite3.Connection, sheet_id: int, version_id: int, skip: int) 
     lines = []
     for q in question_list(db, sheet_id):
         text = answers.get(q["id"], "").strip()
-        if not text or q["id"] == skip or q["question"] in PRIVATE_FIELDS:
+        if not text or q["id"] == skip or q["question"] in PRIVATE_FIELDS or q["card_version"] not in (None, version_id):
             continue
         lines.append(f"[{q['group']}] {q['question']}：{text}" if q["group"] else f"{q['question']}：{text}")
     return "\n".join(lines)
@@ -495,18 +506,25 @@ def generate_answer(
         length = f"和基础版相近，约 {len(base_text)} 字（上下浮动一成）。"
     else:
         length = "400 字左右。"
+    base_rule = (
+        "以【这一栏的基础版】为底稿改写，而不是另起炉灶：保留其中的经历、事例和核心主张，调整切入角度、强调的重点、"
+        "结构和措辞，并补上与这家公司、这个职位的对应关系。"
+        if base_text else
+        "这一栏没有基础版（或基础版是空的）：根据栏目名称和求职者资料的其他栏目来写。"
+    )
     system = GENERATE_PROMPT.format(
         company=offer["company"], position=f"的「{offer['position']}」职位" if offer["position"] else "", label=label, length=length,
+        base_rule=base_rule,
     )
     current = payload.current.strip()
     user = "\n\n".join(filter(None, [
         f"公司：{offer['company']}" + (f"\n职位：{offer['position']}" if offer["position"] else ""),
         _company_material(db, offer),
         "【求职者资料（ES 基础版）】\n" + (_profile(db, sheet_id, base_id, question_id) or "（没有）"),
-        f"【这一栏的基础版】\n{base_text}" if base_text else "",
-        f"【这一栏当前写的内容（可在此基础上改写）】\n{current}" if current and current != base_text else "",
+        f"【这一栏的基础版（改写的底稿）】\n{base_text}" if base_text else "",
+        f"【这一栏在这家公司版本里当前写的内容（求职者改过的地方，合理的要保留）】\n{current}" if current and current != base_text else "",
         "【同一张卡片的其他栏】\n" + "\n".join(siblings) if siblings else "",
-        f"【求职者的补充要求（优先满足）】\n{payload.instruction.strip()}" if payload.instruction.strip() else "",
+        f"【求职者的指导（优先满足）】\n{payload.instruction.strip()}" if payload.instruction.strip() else "",
     ]))
     try:
         out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.7)
