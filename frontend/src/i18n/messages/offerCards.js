@@ -13,7 +13,7 @@ export default {
       unknownDate: '日期不详',
     },
     postings: {
-      title: '募集要項',
+      title: '招聘要项',
       untitled: '（无标题）',
       perMonth: '/月',
       dates: '发布 {published} · 获取 {fetched}',

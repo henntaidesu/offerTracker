@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { api, codeMessage } from '../api'
 import { confirmDialog } from '../confirm'
 import { daysUntil, formatDate, formatDateTime } from '../constants'
+import { currentLocale } from '../i18n'
+import { jaLabel } from '../jaLabels'
 import { toast } from '../toast'
 import Modal from './Modal.vue'
 
@@ -40,7 +42,8 @@ const deadline = computed(() => {
 })
 const can = (action) => info.value?.actions.includes(action)
 const approveCfg = computed(() => info.value?.approve ?? { label: '', choices: [], message: false })
-const approveLabel = computed(() => approveCfg.value.label || t('siteAction.approve'))
+// the sites' own words (承認する / 受諾する, reasons, details) come from the backend in Japanese: jaLabel shows them translated
+const approveLabel = computed(() => (approveCfg.value.label ? jaLabel(approveCfg.value.label) : t('siteAction.approve')))
 const actionLabel = (kind) => (kind === 'approve' ? approveLabel.value : t('siteAction.decline'))
 
 const cfg = computed(() => info.value?.decline ?? { multi: false, text: 'always', items: [] })
@@ -69,6 +72,21 @@ function lastText() {
   if (l.status === 'sent') return t('siteAction.state.done', { what, time: formatDateTime(l.sent_at) })
   return t('siteAction.state.failed', { what })
 }
+// the reasons of the last 辞退, rebuilt from what was sent (outbox subject: JSON [{value, details}]) so they show translated;
+// the backend's own Japanese summary where that cannot be read
+const lastReasons = computed(() => {
+  const l = last.value
+  if (l?.kind !== 'decline') return ''
+  try {
+    const picks = JSON.parse(l.subject)
+    if (!Array.isArray(picks)) return l.reasons_text ?? '' // the first OfferBox release stored the bare reason value
+    const labelOf = (v) => cfg.value.items.find((r) => r.value === v)?.label ?? v
+    const sep = currentLocale() === 'en' ? ', ' : '、'
+    return picks.map((p) => jaLabel(labelOf(p.value)) + (p.details?.length ? `（${p.details.map(jaLabel).join(sep)}）` : '')).join(sep)
+  } catch {
+    return l.reasons_text ?? ''
+  }
+})
 const lastError = computed(() => (last.value?.error ? codeMessage(last.value.error.code, last.value.error.params ?? {}) : ''))
 
 async function load() {
@@ -140,7 +158,7 @@ function openDecline() {
 
 async function decline() {
   if (!picked.value.length) return toast(t('siteAction.needReason'), 'err')
-  if (missingDetails.value.length) return toast(t('siteAction.needDetails', { reason: missingDetails.value[0].label }), 'err')
+  if (missingDetails.value.length) return toast(t('siteAction.needDetails', { reason: jaLabel(missingDetails.value[0].label) }), 'err')
   const ok = await confirmDialog(t('siteAction.declineConfirm', { company: props.offer.company, site: info.value.site }), {
     title: t('siteAction.declineTitle'), okText: t('siteAction.decline'), danger: true,
   })
@@ -164,7 +182,7 @@ async function decline() {
     </div>
     <div v-if="lastShown" class="sa-last" :class="last.status">
       <span class="state">{{ lastText() }}</span>
-      <span v-if="last.kind === 'decline' && last.reasons_text" class="muted small">{{ $t('siteAction.reasonShort', { reason: last.reasons_text }) }}</span>
+      <span v-if="lastReasons" class="muted small">{{ $t('siteAction.reasonShort', { reason: lastReasons }) }}</span>
       <div v-if="last.status === 'failed'" class="err">{{ lastError }}</div>
     </div>
 
@@ -173,7 +191,7 @@ async function decline() {
         <legend>{{ $t('siteAction.acceptChoice') }}<em>*</em></legend>
         <label v-for="c in approveCfg.choices" :key="c.value" class="reason">
           <input v-model="approveForm.choice" type="radio" name="accept-choice" :value="c.value" />
-          <span>{{ c.label }}</span>
+          <span>{{ jaLabel(c.label) }}</span>
         </label>
       </fieldset>
       <label v-if="approveCfg.message" class="field">
@@ -196,7 +214,7 @@ async function decline() {
               :type="cfg.multi ? 'checkbox' : 'radio'" name="decline-reason" :checked="isPicked(r)"
               @change="toggleReason(r, $event.target.checked)"
             />
-            <span>{{ r.label }}</span>
+            <span>{{ jaLabel(r.label) }}</span>
           </label>
           <div v-if="isPicked(r) && r.details.length" class="details">
             <span class="muted small">{{ r.detail_multi ? $t('siteAction.detailsMulti') : $t('siteAction.detailsOne') }}</span>
@@ -205,7 +223,7 @@ async function decline() {
                 :type="r.detail_multi ? 'checkbox' : 'radio'" :name="`decline-detail-${r.value}`"
                 :checked="declineForm.picks[r.value].includes(d)" @change="toggleDetail(r, d, $event.target.checked)"
               />
-              <span>{{ d }}</span>
+              <span>{{ jaLabel(d) }}</span>
             </label>
           </div>
         </div>

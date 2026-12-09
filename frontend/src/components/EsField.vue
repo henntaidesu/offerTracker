@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { toast } from '../toast'
+import { jaLabel } from '../jaLabels'
 
 // One answer box of an エントリーシート. The parent owns the text and saves it automatically; this only draws it.
 const props = defineProps({
@@ -60,7 +61,7 @@ const aiCount = computed(() => [...ai.value.text].length)
 <template>
   <div class="cell" :class="q.kind">
     <div class="label">
-      <span class="name" :title="q.question">{{ q.question || $t('esField.unnamed') }}</span>
+      <span class="name" :title="jaLabel(q.question)">{{ jaLabel(q.question) || $t('esField.unnamed') }}</span>
       <span class="right">
         <span v-if="state" class="state" :class="state">{{ state === 'error' ? $t('esField.failed') : $t('esField.saving') }}</span>
         <button v-if="generate" class="btn ghost sm ai-btn" type="button" :disabled="ai.busy" :title="$t('esField.aiTitle')" @click="runAi">

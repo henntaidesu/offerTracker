@@ -45,7 +45,7 @@ export default {
     writeMail: 'AI 写邮件',
     editDraft: '继续编辑草稿',
     openLink: '打开链接 ↗',
-    mypage: { title: '会社マイページ', fill: '全部填入会社マイページ', fillOne: '填入', fillTip: '把 AI 读到的网址、账号、密码写进概览里的会社マイページ卡片（卡片里已有的会被覆盖）', filled: '已在卡片里', differs: '与卡片不同', differsTip: '会社マイページ卡片里现在是：{value}', done: '已填入会社マイページ' },
+    mypage: { title: '企业 My Page', fill: '全部填入企业 My Page', fillOne: '填入', fillTip: '把 AI 读到的网址、账号、密码写进概览里的企业 My Page 卡片（卡片里已有的会被覆盖）', filled: '已在卡片里', differs: '与卡片不同', differsTip: '企业 My Page 卡片里现在是：{value}', done: '已填入企业 My Page' },
     stale: '还有 {n} 条消息或邮件没有分析，建议点「分析新增」',
     nMessages: '{n} 条消息',
     nMails: '{n} 封邮件',

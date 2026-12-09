@@ -1,7 +1,7 @@
 // Entry sheet editor page (views/EntrySheet.vue). Preset and user-entered Japanese question texts are not here.
 export default {
   zh: {
-    title: 'エントリーシート',
+    title: 'ES 报名表',
     versions: '版本',
     base: '基础版',
     specs: '特化',

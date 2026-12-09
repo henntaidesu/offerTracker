@@ -7,6 +7,8 @@ import { api } from '../api'
 import { analyses, confirmAction, loadAnalysis } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { isoDate, localNow } from '../constants'
+import { currentLocale } from '../i18n'
+import { jaLabel } from '../jaLabels'
 import { refreshOutbox } from '../outbox'
 import { toast } from '../toast'
 
@@ -60,11 +62,12 @@ const compose = computed(() => props.refId == null)
 const tx = (key, params) => t(compose.value ? `reply.compose.${props.kind}.${key}` : `reply.${key}`, params)
 const shownSelection = computed(() => (selection.value.length > 60 ? `${selection.value.slice(0, 60)}…` : selection.value))
 
-// what the signature is made from, as the エントリーシート 基本情報 names it; the draft says which of it was not filled in.
-// A site message is signed with the name only
+// what the signature is made from, as the エントリーシート 基本情報 names it (shown through jaLabel); the draft says which of it
+// was not filled in. A site message is signed with the name only
 const PROFILE_LABELS = { name: '氏名', university: '学校名', faculty: '学部・学科' }
 const profileMissing = computed(() =>
-  (draft.value?.profile_missing ?? []).filter((k) => props.kind === 'mail' || k === 'name').map((k) => PROFILE_LABELS[k]).join('、'),
+  (draft.value?.profile_missing ?? []).filter((k) => props.kind === 'mail' || k === 'name')
+    .map((k) => jaLabel(PROFILE_LABELS[k])).join(currentLocale() === 'en' ? ', ' : '、'),
 )
 
 onMounted(() => {

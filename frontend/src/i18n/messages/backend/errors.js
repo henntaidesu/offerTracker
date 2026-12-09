@@ -33,7 +33,7 @@ export default {
     benchmark_not_set: '请先在设置中填写最想去的公司',
     research_run_not_found: '这条背调记录不存在',
     not_found: '页面不存在',
-    es_sheet_not_found: 'エントリーシート不存在',
+    es_sheet_not_found: 'ES 报名表不存在',
     version_not_found: '版本不存在',
     es_version_no_offer: '这个版本还没有关联公司，无法按公司生成',
     es_generate_unsupported: '只有自己PR・志望動機里的栏目可以 AI 生成',

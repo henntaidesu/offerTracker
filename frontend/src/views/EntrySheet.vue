@@ -10,6 +10,7 @@ import EsField from '../components/EsField.vue'
 import { confirmDialog } from '../confirm'
 import { ES_STATUSES, ES_STATUS_MAP } from '../constants'
 import { canGenerate, loadBaseSheet } from '../esSheet'
+import { jaLabel } from '../jaLabels'
 
 const route = useRoute()
 const router = useRouter()
@@ -217,14 +218,15 @@ function addCard(kind, name) {
 }
 
 async function renameCard(b, e) {
+  const shown = jaLabel(b.group) // a built-in card name is stored in Japanese and shown in the interface language
   const name = e.target.value.trim()
-  if (!name) return (e.target.value = b.group)
-  if (name === b.group) return
-  if (!(await applyCards(api.renameEsCard(sheet.value.id, b.card, name)))) e.target.value = b.group
+  if (!name) return (e.target.value = shown)
+  if (name === shown || name === b.group) return
+  if (!(await applyCards(api.renameEsCard(sheet.value.id, b.card, name)))) e.target.value = shown
 }
 
 async function removeCard(b) {
-  const message = cardText(b.cardKind, 'removeMessage', { name: b.group })
+  const message = cardText(b.cardKind, 'removeMessage', { name: jaLabel(b.group) })
   const title = cardText(b.cardKind, 'removeTitle')
   if (!(await confirmDialog(message, { title, okText: t('common.delete'), danger: true }))) return
   const gone = new Set(b.items.map((q) => q.id))
@@ -428,7 +430,7 @@ function selectVersion(id) {
                   v-for="(s, i) in layout" :key="i" class="tab" :class="{ on: active === i }" type="button"
                   @click="active = i"
                 >
-                  {{ s.title ? s.title.split('※')[0] : $t('common.other') }}
+                  {{ s.title ? jaLabel(s.title).split('※')[0] : $t('common.other') }}
                   <span v-if="sectionStats(s).saving" class="navdot" :title="$t('entrySheet.savingDot')">●</span>
                   <span class="navcount num">{{ sectionStats(s).filled }}/{{ sectionStats(s).total }}</span>
                 </button>
@@ -437,7 +439,7 @@ function selectVersion(id) {
 
           <div class="content">
             <section v-if="version && currentSection" class="card part">
-              <h3 class="sec">{{ currentSection.title || $t('common.other') }}</h3>
+              <h3 class="sec">{{ currentSection.title ? jaLabel(currentSection.title) : $t('common.other') }}</h3>
               <div class="blocks">
                 <template v-for="(b, bi) in currentSection.blocks" :key="bi">
                   <div
@@ -451,7 +453,7 @@ function selectVersion(id) {
                       <template v-if="b.card">
                         <span class="handle" :title="cardText(b.cardKind, 'dragTitle')" @mousedown="armedId = b.card">⋮⋮</span>
                         <input
-                          class="input cardname" :value="b.group" :aria-label="cardText(b.cardKind, 'nameAria')"
+                          class="input cardname" :value="jaLabel(b.group)" :aria-label="cardText(b.cardKind, 'nameAria')"
                           maxlength="100" @change="renameCard(b, $event)"
                         />
                         <button
@@ -464,7 +466,7 @@ function selectVersion(id) {
                           </svg>
                         </button>
                       </template>
-                      <template v-else>{{ b.group }}</template>
+                      <template v-else>{{ jaLabel(b.group) }}</template>
                     </div>
                     <div class="tiles">
                       <div v-for="(row, ri) in rowsOf(b.items)" :key="ri" class="fieldrow" :class="{ pair: row.length > 1 }">

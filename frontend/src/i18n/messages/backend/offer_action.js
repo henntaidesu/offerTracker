@@ -2,8 +2,8 @@
 // Key = code without the "offer_action." prefix. Shown as t('backend.offer_action.<key>', params).
 export default {
   zh: {
-    unsupported: '这家公司的来源不支持在这里进行这个操作（承認只支持 OfferBox，辞退支持 OfferBox / TechOffer）',
-    not_waiting_here: '这个 Offer 现在不在等待回复（承認待ち／未回答／保留），不能承認／辞退。可以先同步一次再看',
+    unsupported: '这家公司的来源不支持在这里接受或辞退 Offer（只支持 OfferBox / TechOffer）',
+    not_waiting_here: '这个 Offer 现在不是等待回复的状态，不能接受或辞退。可以先同步一次再看',
     in_progress: '这个 Offer 正在处理中，请等它完成',
     bad_reason: '请选择辞退理由',
     need_details: '选的辞退理由还需要选择详细理由',
@@ -14,7 +14,7 @@ export default {
     unconfirmed: '无法确认 {site} 是否已处理，可能已经生效。请到站点上确认',
   },
   en: {
-    unsupported: 'This cannot be done here for this company (approving: OfferBox only; declining: OfferBox / TechOffer)',
+    unsupported: 'This cannot be done here for this company (only offers from OfferBox / TechOffer can be answered here)',
     not_waiting_here: 'This offer is not waiting for an answer, so it cannot be approved / declined. Sync to check',
     in_progress: 'This offer is already being answered; wait for it to finish',
     bad_reason: 'Choose a reason for declining',
@@ -26,7 +26,7 @@ export default {
     unconfirmed: 'Could not confirm that {site} took it; it may have gone through. Check on the site',
   },
   ja: {
-    unsupported: 'この企業ではここで操作できません（承認は OfferBox のみ、辞退は OfferBox / TechOffer）',
+    unsupported: 'この企業ではここで操作できません（承認・辞退は OfferBox / TechOffer のみ）',
     not_waiting_here: 'このオファーは返信待ち（承認待ち／未回答／保留）ではないため、承認／辞退できません。同期して確認してください',
     in_progress: 'このオファーは処理中です。完了までお待ちください',
     bad_reason: '辞退理由を選択してください',

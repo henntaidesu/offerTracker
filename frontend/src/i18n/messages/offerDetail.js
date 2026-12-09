@@ -3,7 +3,7 @@ export default {
   zh: {
     backToList: '← 返回列表',
     openSource: '打开原 Offer',
-    mypage: { title: '会社マイページ', url: '网址', account: '账号', password: '密码' },
+    mypage: { title: '企业 My Page', url: '网址', account: '账号', password: '密码' },
     noPosition: '未填写职位',
     prepareQuestions: '准备提问',
     tabs: {
@@ -59,7 +59,7 @@ export default {
     nextDoneToast: '已完成，下一步已清空',
     nextRequired: '请填写标题',
     editInfo: '编辑',
-    entrySheets: 'エントリーシート',
+    entrySheets: 'ES 报名表',
     events: '进展记录',
     evTitlePlaceholder: '标题，例如：一次面试（技术）',
     evNotePlaceholder: '详情（可选）',
@@ -103,7 +103,7 @@ export default {
       reanalyze: '重新分析', reanalyzeHint: '沿用已有的文字稿，只让 AI 重新分析（换了 AI 或语言时用）',
       retranscribe: '重新转写', retranscribeHint: '用设置页当前的语音模型重新转写，再分析',
       tabResult: '分析', tabTranscript: '文字稿',
-      summary: '概要', points: '要点', tips: '注意事项', questions: '可以问的问题（逆質問）',
+      summary: '概要', points: '要点', tips: '注意事项', questions: '可以问的问题（反向提问）',
       actions: '需要你主动做的事', actionsAdded: '已加入待办', writeMail: 'AI 写邮件',
       failed: '分析失败', transcriptKept: '文字稿已保存，可以直接重新分析',
       meta: '{whisper} 转写 · {model} 分析 · {time}', lang: '语言：{lang}', duration: '时长 {time}',

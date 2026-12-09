@@ -7,7 +7,7 @@ export default {
     offers: 'Offer 列表',
     calendar: '日历',
     mail: '邮件',
-    entrySheets: 'エントリーシート',
+    entrySheets: 'ES 报名表',
     questions: '面谈提问',
     guide: '使用手册',
     settings: '设置',
