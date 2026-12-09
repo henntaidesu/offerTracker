@@ -159,6 +159,15 @@ async function createCalendar(provider) {
   }
 }
 
+async function setAutoSync(provider, enabled) {
+  try {
+    status.value = { ...status.value, [provider]: await api.setCalendarAutoSync(provider, enabled) }
+    toast(t(enabled ? 'calendarSync.autoOn' : 'calendarSync.autoOff'))
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
 async function syncNow(provider) {
   try {
     status.value = { ...status.value, [provider]: await api.syncCalendar(provider) }
@@ -238,6 +247,16 @@ function calendarOptions(provider) {
             <p v-if="status[p.key].job.code && status[p.key].job.state !== 'running'" class="note"
               :class="{ err: status[p.key].job.state === 'error' }">{{ jobText(status[p.key].job) }}</p>
 
+            <label class="field-label" :for="`auto-${p.key}`">{{ $t('calendarSync.auto') }}</label>
+            <div class="sync">
+              <select :id="`auto-${p.key}`" class="input auto" :value="status[p.key].auto_sync ? 'on' : 'off'"
+                @change="setAutoSync(p.key, $event.target.value === 'on')">
+                <option value="on">{{ $t('calendarSync.on') }}</option>
+                <option value="off">{{ $t('calendarSync.off') }}</option>
+              </select>
+              <span class="sync-next">{{ $t('calendarSync.autoHint') }}</span>
+            </div>
+
             <label class="field-label" :for="`sync-calendar_${p.key}`">{{ $t('calendarSync.schedule') }}</label>
             <slot name="schedule" :source="`calendar_${p.key}`" :id="`sync-calendar_${p.key}`" />
           </div>
@@ -308,6 +327,7 @@ function calendarOptions(provider) {
 .err { color: var(--danger, #c0392b); }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .sync > .input { flex: 1 1 200px; max-width: 380px; height: 32px; }
+.sync > .input.auto { flex: 0 0 auto; width: 120px; }
 .sync-next { font-size: 12px; color: var(--text-2); }
 .account { font-size: 13px; }
 .help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }

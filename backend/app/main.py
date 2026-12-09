@@ -37,7 +37,7 @@ from .media import router as media_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
-from .schedules import offer_schedules
+from .schedules import offer_schedules, schedules_changed
 from .site_action import router as site_action_router
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
@@ -288,6 +288,7 @@ def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     files = [r["filename"] for r in db.execute("SELECT filename FROM offer_images WHERE offer_id = ?", (offer_id,))]
     db.execute("DELETE FROM offers WHERE id = ?", (offer_id,))
     db.commit()
+    schedules_changed()  # its schedules went with it
     for name in files:  # the rows went with the offer (cascade); the files have to be removed by hand
         (IMAGES_DIR / name).unlink(missing_ok=True)
     forget_logo(offer_id)

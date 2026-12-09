@@ -212,5 +212,6 @@ export const api = {
   createCalendar: (provider, data) => request('POST', `/calendar/${provider}/calendars`, data), // also becomes the target
   setCalendarTarget: (provider, data) => request('PUT', `/calendar/${provider}/target`, data),
   syncCalendar: (provider) => request('POST', `/calendar/${provider}/sync`),
+  setCalendarAutoSync: (provider, enabled) => request('PUT', `/calendar/${provider}/auto`, { enabled }), // 实时同步
   disconnectCalendar: (provider) => request('DELETE', `/calendar/${provider}`),
 }

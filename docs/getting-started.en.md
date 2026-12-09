@@ -166,7 +166,7 @@ Company research, AI analysis and the other AI features need an AI to be set up.
 | Item | When turned on |
 |---|---|
 | Auto-analyze mail | Runs AI analysis automatically when new messages or mails come in. |
-| Auto company research | Researches the companies of offers added after it was turned on (use "Batch research" on the offer list for earlier offers). |
+| Auto company research | Researches the companies of offers added after it was turned on (use the "Research" button on each row of the offer list for earlier offers). |
 
 > [!NOTE]
 > Company research searches the web, takes a few minutes each time and costs API fees. Leave the switches off at first and try it on one company at a time from the offer detail page.
@@ -305,12 +305,6 @@ Shows the totals, the breakdown by status, offers received per month, source per
 Shows every company's interviews, info sessions and deadlines by month. Click **"Enable desktop notifications"** to get a notification on your computer before each item.
 
 ![Calendar](images/getting-started/17-calendar.png)
-
-### Board view of the offer list
-
-Switch to **"Board"** in the top right of the "Offer list" to see the cards in one column per status; drag a card to advance its status.
-
-![Board view](images/getting-started/15-offers-board.png)
 
 ### Mail
 

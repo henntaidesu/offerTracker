@@ -37,6 +37,10 @@ class NewCalendarIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class AutoSyncIn(BaseModel):
+    enabled: bool
+
+
 def check_provider(provider: str) -> None:
     if provider not in PROVIDERS:
         raise HTTPException(404, detail={"code": "errors.calendar_unknown"})
@@ -46,7 +50,8 @@ def status(db, provider: str) -> dict:
     cfg = get_config(db, provider)
     out = {"connected": connected(cfg, provider), "account": cfg.get("account", ""),
            "calendar_id": cfg.get("calendar_id", ""), "calendar_name": cfg.get("calendar_name", ""),
-           "last_synced_at": cfg.get("last_synced_at"), "job": JOBS[provider].snapshot()}
+           "last_synced_at": cfg.get("last_synced_at"), "auto_sync": bool(cfg.get("auto_sync")),
+           "job": JOBS[provider].snapshot()}
     if provider == "google":
         out.update(client_id=cfg.get("client_id", ""), client_secret=cfg.get("client_secret", ""))
     else:
@@ -192,6 +197,17 @@ def set_target(provider: str, payload: TargetIn, db: sqlite3.Connection = Depend
     return retarget(db, provider, payload.calendar_id, payload.name)
 
 
+@router.put("/{provider}/auto")
+def set_auto_sync(provider: str, payload: AutoSyncIn, db: sqlite3.Connection = Depends(get_db)):
+    """实时同步: a schedule added / edited / deleted here is synced a few seconds later."""
+    check_provider(provider)
+    cfg = get_config(db, provider)
+    cfg["auto_sync"] = payload.enabled
+    save_config(db, provider, cfg)
+    db.commit()
+    return status(db, provider)
+
+
 @router.post("/{provider}/sync")
 def start_sync(provider: str, db: sqlite3.Connection = Depends(get_db)):
     check_provider(provider)
@@ -205,7 +221,7 @@ def disconnect(provider: str, db: sqlite3.Connection = Depends(get_db)):
     Google keeps the OAuth client, so connecting again is one click."""
     check_provider(provider)
     cfg = get_config(db, provider)
-    keep = {"client_id", "client_secret"} if provider == "google" else {"apple_id"}
+    keep = {"client_id", "client_secret", "auto_sync"} if provider == "google" else {"apple_id", "auto_sync"}
     save_config(db, provider, {k: v for k, v in cfg.items() if k in keep})
     clear_links(db, provider)
     db.commit()

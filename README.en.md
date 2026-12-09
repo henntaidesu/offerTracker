@@ -39,7 +39,7 @@ It imports offers and messages from OfferBox and TechOffer, uses AI to research 
 | Feature | What it does |
 |---|---|
 | **Overview (dashboard)** | Offer counts, status breakdown, offers received per month, offer rate per source, upcoming schedule, reply deadlines and next actions at a glance |
-| **Offer list** | Table and board (drag cards to advance the status). Search, filters, sorting by research score, unread badges |
+| **Offer list** | Search, filters, sorting by research score, unread badges |
 | **Offer detail** | Everything about one company in tabs: Overview / Schedule / Company research / AI analysis / Messages / Mail / Images・Videos / Notes |
 | **Job-site sync** | Imports offers, job postings and messages from OfferBox and TechOffer (manually or on a schedule). Can also approve or decline offers and reply to messages on the sites |
 | **AI company research** | Searches the web for pay, working conditions and reputation, and writes a report with sources and a 0–100 score |
@@ -130,11 +130,10 @@ See the [getting-started guide](docs/getting-started.en.md#5-connecting-services
 
 **Offer list**
 
-- Views: table / board (drag cards to advance the status)
 - Search (company, position, tags, notes); filter by status (active / all), source and company category
 - Sort by: received date / last updated / deadline / monthly pay / interest / research score
 - Company logos, badges for new messages and mails, a badge for companies the research found to be dispatch / SES, the next schedule item
-- "Batch research" researches, one after another, the companies in selection that have not been researched yet
+- The "Research" button on each row adds that company to the research queue; queued companies are researched one after another
 
 **Offer detail**
 
@@ -184,7 +183,7 @@ Pick the model from the list (loaded once the API key is set or you are signed i
 
 #### Company research
 
-Run it from the "Company research" tab of an offer, or with "Batch research" on the offer list. It takes about 1–5 minutes per company and runs in the background.
+Run it from the "Company research" tab of an offer, or with the "Research" button on its row in the offer list. It takes about 1–5 minutes per company and runs in the background.
 
 - **How it searches**: it looks the company up with the chosen AI's web search (the DeepSeek Search API or ChatGPT's web search), finds and crawls the official site (会社概要, 採用, 福利厚生, 数字で見る, …) and reads pages on Mynavi, OpenWork, 就活会議, 転職会議, エン評判 and others. The AI first extracts the facts of each page, then writes the report; `[n]` in the text links to the source page. Search results are cached for a day (`backend/data/search_cache`)
 - **Primary sources**: the synced job postings and the company's messages are given to the AI as well. When OfferBox has a structured salary table, monthly pay, base pay and fixed overtime pay are taken from the posting
@@ -247,7 +246,7 @@ Recordings such as info sessions uploaded to the "Images / Videos" tab are trans
 | Switch | What it does |
 |---|---|
 | Auto-analyze mail | Runs AI analysis for a company once new messages or mails come in |
-| Auto company research | Researches the companies of offers added after it was turned on (use "Batch research" for older ones) |
+| Auto company research | Researches the companies of offers added after it was turned on (use the "Research" button on each row of the offer list for older ones) |
 
 ### Mail (Gmail)
 

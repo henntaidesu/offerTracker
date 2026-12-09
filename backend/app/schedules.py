@@ -141,7 +141,14 @@ def insert_schedule(db: sqlite3.Connection, offer_id: int, payload: ScheduleIn) 
     # a new 日程 also goes into the 进展 timeline, dated at its start
     add_coded_event(db, offer_id, EVENT_TYPE.get(data["type"], "note"), "events.schedule_added", data["start_at"],
                     {"id": schedule_id, "title": data["title"], "type": data["type"]}, note=data["note"])
+    schedules_changed()
     return schedule_id
+
+
+def schedules_changed() -> None:
+    """实时同步: the connected calendars sync a few seconds later (after the caller's commit)."""
+    from .calsync.engine import schedules_changed as notify  # calsync imports this module
+    notify()
 
 
 @router.post("/offers/{offer_id}/schedules", status_code=201)
@@ -390,6 +397,7 @@ def update_schedule(schedule_id: int, payload: SchedulePatch, db: sqlite3.Connec
     db.execute(f"UPDATE schedules SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?", [*changes.values(), schedule_id])
     sync_event(db, get_schedule(db, schedule_id))
     db.commit()
+    schedules_changed()
     return get_schedule(db, schedule_id)
 
 
@@ -399,4 +407,5 @@ def delete_schedule(schedule_id: int, db: sqlite3.Connection = Depends(get_db)):
         raise HTTPException(404, detail={"code": "errors.schedule_not_found"})
     db.execute(f"DELETE FROM events WHERE {EVENT_WHERE}", (schedule_id,))
     db.commit()
+    schedules_changed()
     return Response(status_code=204)

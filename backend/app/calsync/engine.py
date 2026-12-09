@@ -302,11 +302,39 @@ def sync_calendar(db, provider: str, client=None, now: datetime | None = None) -
 
 # ---------- background job (manual 立即同步 and 定时同步) ----------
 
+AUTO_DELAY = 3  # seconds from a change here to the 实时同步 sync, so a burst of changes (and its commit) is one sync
+
+
 class CalendarJob:
     def __init__(self, provider: str):
         self.provider = provider
         self._lock = threading.Lock()
         self._state = {"state": "idle", "code": "", "params": {}, "started_at": None, "finished_at": None}
+        self._timer = None
+        self._again = False  # a change came in while a sync ran: sync once more after it
+
+    def soon(self) -> None:
+        """A schedule changed here: sync in AUTO_DELAY seconds if 实时同步 is on (a later change moves it back)."""
+        with self._lock:
+            if self._timer:
+                self._timer.cancel()
+            self._timer = threading.Timer(AUTO_DELAY, self._auto)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _auto(self) -> None:
+        db = connect()
+        try:
+            cfg = get_config(db, self.provider)
+        finally:
+            db.close()
+        if not (cfg.get("auto_sync") and connected(cfg, self.provider) and cfg.get("calendar_id")):
+            return
+        with self._lock:
+            if self._state["state"] == "running":
+                self._again = True
+                return
+        self.start()
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -352,6 +380,15 @@ class CalendarJob:
             db.close()
         with self._lock:
             self._state.update(state, finished_at=now_iso())
+            again, self._again = self._again, False
+        if again:
+            self.soon()
 
 
 JOBS = {p: CalendarJob(p) for p in PROVIDERS}
+
+
+def schedules_changed() -> None:
+    """Called where schedules are added / edited / deleted in the app (not by a sync itself)."""
+    for job in JOBS.values():
+        job.soon()
