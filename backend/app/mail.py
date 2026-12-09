@@ -21,8 +21,8 @@ from .gmail_sync import active as gmail_active
 from .gmail_sync import before_change, kick, pull
 from .mail_match import auto_assign
 from .mail_reply import compose, draft_of, from_name, real_id, references, with_headers
-from .mailbox import (MailError, fetch_new, find_message, inbox_state, open_all_mail, open_inbox, read_attachments,
-                      scan_reply_headers, send_mail)
+from .mailbox import (MailError, fetch_new, find_message, inbox_state, open_all_mail, open_box, open_inbox, read_attachments,
+                      scan_reply_headers, send_mail, special_box)
 from .mailbox import connect as imap_connect
 from .schemas import MailExcludeIn, MailPatch
 from .sync.base import get_login
@@ -36,6 +36,7 @@ CURSOR = "mail_cursor"
 LAST_ERROR = "mail_last_error"  # why the last fetch failed ({code, params, at}); removed once a fetch goes through
 # true once the mails stored before Reply-To / References / Gmail's id were kept got them from the inbox (MailFetch._backfill)
 HEADERS_DONE = "mail_gm_scan_done"
+SENT_CURSOR = "mail_sent_cursor"  # like CURSOR, for Gmail's 已发送
 LIST_COLS = ("e.id, e.offer_id, o.company, o.position, e.assigned_by, e.ignored, e.excluded, e.unread, e.sent, e.archived, e.sender_name,"
              " e.sender_addr, e.to_addr, e.attachments, e.subject, substr(e.body, 1, 200) AS snippet, e.sent_at")
 FROM = "FROM emails e LEFT JOIN offers o ON o.id = e.offer_id"
@@ -185,6 +186,11 @@ def read_cursor(db: sqlite3.Connection) -> dict | None:
     return json.loads(row["value"]) if row else None
 
 
+def read_setting(db: sqlite3.Connection, key: str):
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
 def read_flag(db: sqlite3.Connection, key: str) -> bool:
     row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
     return bool(row and json.loads(row["value"]))
@@ -247,6 +253,37 @@ class MailFetch:
         db.commit()
         return top
 
+    def _sent(self, db: sqlite3.Connection, imap) -> int | None:
+        """Reads Gmail's 已发送 (what the user wrote in Gmail itself, the mails sent from here too): stored as sent mails of
+        their company (已发送, the company's timeline) and what the AI learns the user's way of writing from (mail_style.py).
+        Only what came after the last read, like the inbox. Returns its highest UID, or None when stopped."""
+        box = special_box(imap, b"\\Sent")
+        if box is None:
+            return 0
+        validity = open_box(imap, box)
+        cursor = read_setting(db, SENT_CURSOR)
+        after = cursor["uid"] if cursor and cursor["validity"] == validity else None
+        known = {r[0] for r in db.execute("SELECT message_id FROM emails UNION SELECT message_id FROM gmail_trash")}
+        name = from_name(db)
+
+        def save(mails: list[dict]) -> None:
+            fetched = now_iso()
+            for m in mails:
+                db.execute(
+                    "INSERT OR IGNORE INTO emails (message_id, sent, sender_name, sender_addr, to_addr, cc_addr, reply_to, refs, subject,"
+                    " body, attachments, sent_at, fetched_at, unread, gm_id) VALUES (:message_id, 1, :sender_name, :sender_addr,"
+                    " :to_addr, :cc_addr, :reply_to, :refs, :subject, :body, :attachments, :sent_at, :fetched_at, 0, :gm_id)",
+                    {**m, "sender_name": m["sender_name"] or name, "fetched_at": fetched})
+            db.commit()
+
+        top = fetch_new(imap, after, known, save, cancelled=self._cancel.is_set,
+                        on_progress=lambda done, total: self._set(code="mail.sent_fetching", params={"done": done, "total": total}),
+                        on_scan=lambda done, total: self._set(code="mail.sent_scanning", params={"done": done, "total": total}))
+        if top is not None:
+            save_settings(db, {SENT_CURSOR: {"validity": validity, "uid": top, "at": now_iso()}})
+            db.commit()
+        return top
+
     def _run(self, mode: str) -> None:
         db = connect()
         imap = None
@@ -302,6 +339,10 @@ class MailFetch:
             if top is not None and synced:  # 已读 / 归档 done in Gmail since the last fetch come here
                 self._set(code="mail.syncing", params={})
                 pull(db, inbox_state(imap))
+            if top is not None:  # the inbox is done: a stop while 已发送 is read does not read it again
+                save_settings(db, {CURSOR: {"validity": validity, "uid": top, "at": now_iso()}})
+                db.commit()
+                top = self._sent(db, imap)
             assigned = auto_assign(db)
             db.commit()
             kick()  # labels of the mails just assigned, changes made here while Gmail could not be reached
@@ -309,11 +350,12 @@ class MailFetch:
             if top is None:  # stopped: the cursor stays, so the next fetch starts from the same place and carries on
                 self._set(state="cancelled", code="mail.cancelled", params=result, result=result, finished_at=now_iso())
             else:
-                save_settings(db, {CURSOR: {"validity": validity, "uid": top, "at": now_iso()}})
                 db.execute("DELETE FROM settings WHERE key = ?", (LAST_ERROR,))
                 db.commit()
                 self._set(state="done", code="mail.done" if added else "mail.done_none", params=result, result=result,
                           finished_at=now_iso())
+            from .mail_style import learn_soon  # mail_style imports outbox, which imports this module
+            learn_soon()  # the user's own mails just read may teach the AI how they write
         except MailError as e:
             self._fail(e.code, e.params)
         except Exception as e:  # noqa: BLE001  a dropped connection, a timeout, a refused command: the page has to learn the run is over

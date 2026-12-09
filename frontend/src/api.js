@@ -198,6 +198,8 @@ export const api = {
   addExcluded: (pattern) => request('POST', '/mail/excluded', { pattern }),
   removeExcluded: (pattern) => request('DELETE', '/mail/excluded' + query({ pattern })),
   unexcludeMail: (id) => request('POST', `/mail/${id}/unexclude`),
+  mailStyle: () => request('GET', '/mail-style'), // 写信习惯: {running, meta: {learned_at, samples, mails, error}, pending, samples, mails}
+  learnMailStyle: () => request('POST', '/mail-style/learn'), // 立即学习 (in the background; the rules land in settings.mail_style)
   mailContacts: () => request('GET', '/mail/contacts'), // [{name, addr, n}] to suggest receivers, the most used first
   // what answering / forwarding a mail starts with, as Gmail does it: {to, cc, subject, quote, reply_all, from, attachments}
   mailCompose: (id, mode) => request('GET', `/mail/${id}/compose` + query({ mode })),

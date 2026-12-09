@@ -40,6 +40,10 @@ const todos = computed(() => (analyses[props.offerId]?.actions ?? []).filter((a)
 const draft = ref(props.saved ? { from: '', site: '', profile_missing: [] } : null)
 const instruction = ref(props.saved?.draft?.instruction ?? '') // what the user wants to reply
 const used = ref(instruction.value) // the points the current draft was written from
+// what the AI wrote and the 微调 asked of it since: sent along with the reply, so that what the user changed teaches the AI
+// their way of writing (写信习惯, mail_style.py)
+const aiDraft = ref(props.saved?.draft?.ai_draft ?? '')
+const tunes = ref(props.saved?.draft?.ai_tunes ?? [])
 const form = reactive({
   to: props.saved?.to_addr ?? '', cc: props.saved?.cc_addr ?? '', bcc: props.saved?.bcc_addr ?? '',
   subject: props.saved?.subject ?? '', body: props.saved?.body ?? '',
@@ -143,6 +147,8 @@ async function generate() {
     } else if (form.body !== next.body) history.value.push(form.body)
     if (props.kind === 'mail' && (next.quote || next.from)) info.value = next
     draft.value = next
+    aiDraft.value = next.body
+    tunes.value = []
     form.body = written.value = next.body
     used.value = instruction.value
     selection.value = ''
@@ -176,6 +182,7 @@ async function fineTune(preset) {
     }
     if (!preset) tweak.value = ''
     selection.value = ''
+    tunes.value = [...tunes.value, part ? `${ask}（${t('reply.onlySelection')}「${part.slice(0, 40)}」）` : ask]
     toast(part ? t('reply.tweakedPart') : t('reply.tweaked'))
   } catch (e) {
     toast(e.message, 'err')
@@ -197,6 +204,7 @@ async function saveDraft() {
     const data = {
       kind: props.kind, ref_id: answering.value, to_addr: form.to, cc_addr: form.cc, bcc_addr: form.bcc, subject: form.subject,
       body: form.body, ...(await payload()), instruction: instruction.value, action_id: linked.value || null,
+      ai_draft: aiDraft.value, ai_tunes: tunes.value,
     }
     const row = draftId.value ? await api.updateDraft(draftId.value, data) : await api.saveDraft(props.offerId, data)
     draftId.value = row.id
@@ -225,6 +233,8 @@ async function submit() {
       subject: form.subject.trim(),
       ...(props.kind === 'mail' ? await payload() : {}),
       body: form.body,
+      ai_draft: aiDraft.value,
+      ai_tunes: tunes.value,
       send_at: mode.value === 'later' ? sendAt.value : null,
       draft_id: draftId.value,
     })

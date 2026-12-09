@@ -230,6 +230,26 @@ def inbox_state(imap) -> dict[str, bool]:
 ALL_FLAG = re.compile(rb"\(([^)]*)\)\s+\S+\s+(.+)$")
 
 
+def special_box(imap, flag: bytes) -> str | None:
+    """Name of one of Gmail's own folders by its flag (b"\\Sent", b"\\Trash", b"\\All"), as LIST gives it (quoted); the names
+    depend on the account's language."""
+    typ, data = imap.list()
+    for line in data if typ == "OK" else []:
+        m = ALL_FLAG.match(line or b"")
+        if m and flag in m.group(1).split():
+            return m.group(2).decode()
+    return None
+
+
+def open_box(imap, name: str) -> str:
+    """Opens a folder read-only; returns its UIDVALIDITY (see open_inbox)."""
+    typ, data = imap.select(name, readonly=True)
+    if typ != "OK":
+        raise MailError("errors.mail_fetch_failed", {"error": str(data)})
+    _, found = imap.response("UIDVALIDITY")
+    return found[0].decode() if found and found[0] else ""
+
+
 def open_all_mail(imap, readonly: bool = True) -> None:
     """Opens Gmail's 所有邮件 (every mail, archived and sent ones too); its name depends on the account's language, the \\All
     flag tells which it is. Falls back to the inbox. readonly False to change mails (gmail_sync.py)."""

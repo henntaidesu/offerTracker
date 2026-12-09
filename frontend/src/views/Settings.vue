@@ -70,8 +70,10 @@ onMounted(async () => {
   loadTasks()
   openSystem()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
+  loadStyle()
 })
 onUnmounted(() => {
+  clearTimeout(styleTimer)
   clearTimeout(poller)
   clearTimeout(loginTimer)
 })
@@ -365,6 +367,30 @@ const UPDATE_CHECKS = [0, 1440, 4320, 10080] // minutes between automatic checks
 const system = computed(() => updateState.system)
 
 // 自动更新: what 自动检查更新 finds is installed at once (and the backend restarts); the page follows (systemUpdate.js)
+// 写信习惯: how far the learning is; a run started here is followed until it is over, then the rules it wrote are shown
+const styleState = ref(null)
+let styleTimer
+async function loadStyle() {
+  clearTimeout(styleTimer)
+  try {
+    const was = styleState.value?.running
+    styleState.value = await api.mailStyle()
+    if (styleState.value.running) styleTimer = setTimeout(loadStyle, 2000)
+    else if (was) {
+      settings.value = await api.getSettings()
+      if (!styleState.value.meta?.error) toast(t('settings.mailStyleDone'))
+    }
+  } catch {} // the status line stays as it was
+}
+async function learnStyle() {
+  try {
+    styleState.value = await api.learnMailStyle()
+    loadStyle()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
 // a text setting saved when the field is left (签名); a failed save puts back what is stored
 async function saveText(key, input) {
   if (input.value === (settings.value[key] ?? '')) return
@@ -510,15 +536,12 @@ async function openSystem() {
                 <!-- the name sent mail shows with the address ("山田 太郎 <…@gmail.com>"), as Gmail sends the account name -->
                 <label class="field-label" for="mail-from-name">{{ $t('settings.mailFromName') }}</label>
                 <input id="mail-from-name" :value="settings.mail_from_name" class="input" autocomplete="off"
-                  :placeholder="settings.mail_from_default || $t('settings.mailFromNameEmpty')"
                   @change="saveFromName($event.target)" @keyup.enter="$event.target.blur()" />
-                <p class="note">{{ $t('settings.mailFromNameHint') }}</p>
 
                 <!-- 签名, 撤销发送 and the sync with Gmail: how mail written here behaves, as in Gmail's own settings -->
                 <label class="field-label" for="mail-signature">{{ $t('settings.mailSignature') }}</label>
                 <textarea id="mail-signature" :value="settings.mail_signature" class="textarea" rows="4"
-                  :placeholder="$t('settings.mailSignatureEmpty')" @change="saveText('mail_signature', $event.target)" />
-                <p class="note">{{ $t('settings.mailSignatureHint') }}</p>
+                  @change="saveText('mail_signature', $event.target)" />
                 <label class="field-label" for="undo-seconds">{{ $t('settings.undoSend') }}</label>
                 <select id="undo-seconds" class="input" :value="settings.undo_seconds" @change="save({ undo_seconds: Number($event.target.value) })">
                   <option v-for="n in [0, 5, 10, 20, 30]" :key="n" :value="n">{{ n ? $t('settings.undoSeconds', { n }) : $t('settings.taskOff') }}</option>
@@ -529,16 +552,33 @@ async function openSystem() {
                     :aria-pressed="settings.gmail_sync === on"
                     @click="settings.gmail_sync !== on && save({ gmail_sync: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
                 </div>
-                <p class="note">{{ $t('settings.gmailSyncHint') }}</p>
                 <span class="field-label">{{ $t('settings.gmailLabels') }}</span>
                 <div class="seg">
                   <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.gmail_labels === on }"
                     :aria-pressed="settings.gmail_labels === on" :disabled="!settings.gmail_sync"
                     @click="settings.gmail_labels !== on && save({ gmail_labels: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
                 </div>
-                <p class="note">{{ $t('settings.gmailLabelsHint') }}</p>
                 <p v-if="settings.gmail_sync && settings.gmail_sync_error" class="note err">
                   {{ $t('settings.gmailSyncError', { time: clock(settings.gmail_sync_error.at), error: backendText(settings.gmail_sync_error.code, settings.gmail_sync_error.params) }) }}
+                </p>
+
+                <!-- 写信习惯: what the AI learned of how the user writes (from their changes to AI replies and their own sent mails) -->
+                <label class="field-label" for="mail-style">{{ $t('settings.mailStyle') }}</label>
+                <textarea id="mail-style" :value="settings.mail_style" class="textarea" rows="7"
+                  @change="saveText('mail_style', $event.target)" />
+                <span class="field-label">{{ $t('settings.mailStyleAuto') }}</span>
+                <div class="style-ctl">
+                  <div class="seg">
+                    <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.mail_style_auto === on }"
+                      :aria-pressed="settings.mail_style_auto === on"
+                      @click="settings.mail_style_auto !== on && save({ mail_style_auto: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                  </div>
+                  <button type="button" class="btn sm" :disabled="styleState?.running" @click="learnStyle">
+                    {{ styleState?.running ? $t('settings.mailStyleLearning') : $t('settings.mailStyleLearn') }}
+                  </button>
+                </div>
+                <p v-if="styleState?.meta?.error" class="note err">
+                  {{ $t('settings.mailStyleFailed', { error: backendText(styleState.meta.error.code, styleState.meta.error.params) }) }}
                 </p>
 
                 <!-- how to get the app password, right under the field it goes into -->
@@ -766,6 +806,7 @@ async function openSystem() {
 .field-label { font-size: 13px; color: var(--text-2); line-height: 1.3; }
 .fields > .input, .fields > .pw, .fields > .textarea { max-width: 380px; }
 .fields > .seg { justify-self: start; }
+.style-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .fields > .note { grid-column: 2; margin: 0; }
 .fields > .help, .fields > .links { grid-column: 2; }
 .sync { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }

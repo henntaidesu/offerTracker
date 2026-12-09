@@ -26,6 +26,7 @@ from .gmail_sync import kick as gmail_kick
 from .mail import (ATTACH_LIMIT, OUTBOX_VIEWS, address_list, check_size, decode_files, fetch_mail, original_files, require_login,
                    send_and_store)
 from .mail_reply import draft_of, entries, fmt, from_name, signature_block, with_headers
+from .mail_style import example_part, learn_soon, record_sample, style_prompt
 from .mailbox import MailError
 from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis
 from .research import ResearchError, _chat, model_name
@@ -294,13 +295,15 @@ def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, 
     if instruction:
         facts.append(f"求职者的指示（回复里要体现）：{instruction}")
     parts = ["\n".join(facts)]
+    if examples := example_part(db, offer["id"], kind):
+        parts.append(examples)
     if other := other_channel(db, offer["id"], kind, mine):
         parts.append(("同一家公司最近的站内消息" if kind == "mail" else "同一家公司最近的邮件") + "（仅供参考，旧→新）：\n\n" + "\n\n".join(other))
     if ref_id is not None:
         parts.append("往来（旧→新，最后一条是要回复的）：\n\n" + "\n\n".join(lines))
     else:
         parts.append(("此前的往来（旧→新，仅供参考，这次是主动新发）：\n\n" + "\n\n".join(lines)) if lines else "此前与对方在这个渠道还没有往来。")
-    return {"mine": mine, "target": target, "me": me, "context": "\n\n".join(parts)}
+    return {"mine": mine, "target": target, "me": me, "context": "\n\n".join(parts), "style": style_prompt(db)}
 
 
 def ask(system: str, user: str, temperature: float) -> dict:
@@ -315,13 +318,13 @@ def revise(offer, kind: str, ctx: dict, current: str, selection: str, instructio
     stays exactly as it was)."""
     what = ("邮件" if kind == "mail" else "站内消息") if ctx["target"] else ("新" + ("邮件" if kind == "mail" else "站内消息") + "（不是回复）")
     if selection and selection in current:
-        system = REVISE_PART_PROMPT.format(company=offer["company"], what=what)
+        system = REVISE_PART_PROMPT.format(company=offer["company"], what=what) + ctx["style"]
         user = "\n\n".join([ctx["context"], f"草稿全文：\n{current}", f"选中的部分：\n{selection}", f"修改要求：{instruction}"])
         text = str(ask(system, user, 0.3).get("text") or "").strip("\n")
         if not text.strip():
             raise HTTPException(502, detail={"code": "reply.empty_draft"})
         return current.replace(selection, text, 1)
-    system = REVISE_PROMPT.format(company=offer["company"], what=what, form_hint=MAIL_HINT if kind == "mail" else MESSAGE_HINT)
+    system = REVISE_PROMPT.format(company=offer["company"], what=what, form_hint=MAIL_HINT if kind == "mail" else MESSAGE_HINT) + ctx["style"]
     user = "\n\n".join([ctx["context"], f"当前草稿：\n{current}", f"修改要求：{instruction}"])
     body = str(ask(system, user, 0.3).get("body") or "").strip()
     if not body:
@@ -354,7 +357,7 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
             subject_rule="和主题" if kind == "mail" else "",
             no_subject="" if kind == "mail" else "，不要写主题行",
             json_shape='{"subject": "邮件主题（简短，带上求职者姓名，如「〇〇の件（氏名）」的格式）", "body": "正文"}' if kind == "mail" else '{"body": "正文"}')
-        result = ask(system + no_sign, ctx["context"], 0.4)
+        result = ask(system + ctx["style"] + no_sign, ctx["context"], 0.4)
         body = str(result.get("body") or "").strip()
         subject = str(result.get("subject") or "").strip()
         if not body:
@@ -365,7 +368,7 @@ def draft_reply(db: sqlite3.Connection, offer, payload: ReplyDraftIn) -> dict:
             form=(MAIL_FORM if kind == "mail" else MESSAGE_FORM).format(company=offer["company"], name=me["name"] or "〇〇"))
         if not instruction:
             system += "\n- 求职者这次没有给出指示：根据往来判断对方要求求职者做什么，写出最合适的回复；需要求职者自己决定的内容（如选哪个日期）用「〇〇」占位。"
-        body = str(ask(system + no_sign, ctx["context"], 0.4).get("body") or "").strip()
+        body = str(ask(system + ctx["style"] + no_sign, ctx["context"], 0.4).get("body") or "").strip()
         if not body:
             raise HTTPException(502, detail={"code": "reply.empty_draft"})
     body += signature
@@ -511,17 +514,18 @@ def queue(db: sqlite3.Connection, offer_id: int | None, payload: OutboxIn) -> di
             raise HTTPException(400, detail={"code": "reply.needs_login", "params": {"site": JOBS[source].label}})
     to_addr, cc_addr, bcc_addr, new = mail_fields(payload, before, strict=True)
     due = (send_at if later else now + timedelta(seconds=undo)).isoformat(timespec="seconds")
+    ai = json.dumps({"draft": payload.ai_draft, "tunes": payload.ai_tunes}, ensure_ascii=False) if payload.ai_draft.strip() else None
     values = (offer_id, payload.kind, payload.ref_id, mail_mode(payload), to_addr, cc_addr, bcc_addr, int(payload.quote),
-              int(payload.forward_files), subject, in_reply_to, payload.html if payload.kind == "mail" else "", body, due)
+              int(payload.forward_files), subject, in_reply_to, payload.html if payload.kind == "mail" else "", body, due, ai)
     if draft is not None:
         outbox_id = draft["id"]
         db.execute("UPDATE outbox SET offer_id = ?, kind = ?, ref_id = ?, mode = ?, to_addr = ?, cc_addr = ?, bcc_addr = ?, quote = ?,"
-                   " forward_files = ?, subject = ?, in_reply_to = ?, html = ?, body = ?, send_at = ?, status = 'pending',"
+                   " forward_files = ?, subject = ?, in_reply_to = ?, html = ?, body = ?, send_at = ?, ai = ?, status = 'pending',"
                    " error = NULL WHERE id = ?", (*values, outbox_id))
     else:
         outbox_id = db.execute(
             "INSERT INTO outbox (offer_id, kind, ref_id, mode, to_addr, cc_addr, bcc_addr, quote, forward_files, subject, in_reply_to,"
-            " html, body, send_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*values, now_iso())).lastrowid
+            " html, body, send_at, ai, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*values, now_iso())).lastrowid
     store_files(db, outbox_id, before, payload.keep_files if payload.kind == "mail" else [], new)
     db.commit()
     if not later:
@@ -532,7 +536,9 @@ def queue(db: sqlite3.Connection, offer_id: int | None, payload: OutboxIn) -> di
 
 
 def draft_meta(payload: OutboxDraftIn) -> str:
-    return json.dumps({"instruction": payload.instruction, "action_id": payload.action_id}, ensure_ascii=False)
+    """What the AI dialog was writing from (its points, the to-do), and what the AI wrote and was asked to change."""
+    return json.dumps({"instruction": payload.instruction, "action_id": payload.action_id, "ai_draft": payload.ai_draft,
+                       "ai_tunes": payload.ai_tunes}, ensure_ascii=False)
 
 
 def save_new_draft(db: sqlite3.Connection, offer_id: int | None, payload: OutboxDraftIn) -> dict:
@@ -818,7 +824,11 @@ def deliver(outbox_id: int) -> None:
             else:
                 code = "events.reply_sent_message" if row["ref_id"] is not None else "events.sent_message"
                 add_coded_event(db, row["offer_id"], "message", code, now_iso(), {}, note=row["body"][:300])
+            if row["kind"] in ("mail", "message") and row["ai"]:
+                record_sample(db, offer_id, row["kind"], json.loads(row["ai"]), row["body"])
         db.commit()
+        if not error and row["ai"]:
+            learn_soon()
         if not error and row["kind"] not in SITE_ACTIONS and offer_id is not None:
             threading.Thread(target=analyze_after_send, args=(offer_id,), daemon=True).start()
     finally:

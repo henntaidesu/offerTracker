@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     error         TEXT,                              -- JSON {code, params} of a failure
     sent_at       TEXT,
     draft         TEXT,                              -- a saved draft: JSON {instruction, action_id} the AI dialog wrote it from
+    ai            TEXT,                              -- JSON {draft, tunes}: what the AI wrote and the changes asked of it (mail_style.py)
     created_at    TEXT    NOT NULL
 );
 """
@@ -305,6 +306,19 @@ CREATE TABLE IF NOT EXISTS emails (
     fetched_at  TEXT    NOT NULL
 );
 
+-- 写信习惯: what the AI wrote and what the user actually sent instead (and the changes they asked of the AI), which the AI
+-- learns the user's way of writing from (mail_style.py); learned = 1 once a learning run read it
+CREATE TABLE IF NOT EXISTS reply_samples (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER REFERENCES offers(id) ON DELETE SET NULL,
+    kind       TEXT    NOT NULL,              -- 'mail' | 'message'
+    ai_draft   TEXT    NOT NULL,
+    tunes      TEXT    NOT NULL DEFAULT '[]', -- JSON: the 微调 requests, in order
+    final      TEXT    NOT NULL,
+    learned    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL
+);
+
 -- mails deleted here that still have to be moved to the Gmail trash (gmail_sync.py), and are not fetched again meanwhile
 CREATE TABLE IF NOT EXISTS gmail_trash (
     message_id TEXT PRIMARY KEY,
@@ -450,6 +464,8 @@ DEFAULT_SETTINGS = {
     "undo_seconds": 5,  # 撤销发送: a mail sent "now" waits this long, so it can still be taken back (Gmail: 5 / 10 / 20 / 30)
     "gmail_sync": True,  # 已读 / 归档 / 删除 done here reach Gmail, and the ones done in Gmail come here (gmail_sync.py)
     "gmail_labels": True,  # a mail assigned to a company gets the Gmail label 'OfferManager/<company>'
+    "mail_style": "",  # 写信习惯: rules the AI follows when it writes for the user, one per line (learned, editable)
+    "mail_style_auto": True,  # the rules are learned again by themselves as the user sends mail (mail_style.py)
 }
 UNDO_CHOICES = (0, 5, 10, 20, 30)
 

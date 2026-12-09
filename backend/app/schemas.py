@@ -123,6 +123,8 @@ class SettingsPatch(BaseModel):
     undo_seconds: Literal[0, 5, 10, 20, 30] | None = None  # database.UNDO_CHOICES
     gmail_sync: bool | None = None
     gmail_labels: bool | None = None
+    mail_style: str | None = Field(None, max_length=8000)
+    mail_style_auto: bool | None = None
     # gmail: email = the address, password = a Google app password (not the account password)
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 
@@ -332,6 +334,8 @@ class OutboxIn(BaseModel):
     mode: Literal["reply", "forward", "new"] | None = None  # mail: what is done with ref_id (None = reply when there is one)
     forward_files: bool = True  # a forward carries the files of the mail forwarded (read from Gmail when it goes out)
     offer_id: int | None = None  # POST /outbox (the mail page) only: the company it is about, None = the matcher decides
+    ai_draft: str = Field("", max_length=100000)  # what the AI wrote, when it did (the user's changes to it are learned)
+    ai_tunes: list[str] = Field(default_factory=list, max_length=30)  # the 微调 requests made of the AI
     send_at: datetime | None = None  # None = now (after the 撤销发送 wait)
     draft_id: int | None = None  # the saved draft (or failed reply) this one was written from: it becomes this one
 
@@ -352,6 +356,8 @@ class OutboxDraftIn(BaseModel):
     mode: Literal["reply", "forward", "new"] | None = None
     forward_files: bool = True
     offer_id: int | None = None  # POST /outbox/drafts (the mail page) only
+    ai_draft: str = Field("", max_length=100000)
+    ai_tunes: list[str] = Field(default_factory=list, max_length=30)
     instruction: str = Field("", max_length=2000)
     action_id: str | None = Field(None, max_length=40)
 

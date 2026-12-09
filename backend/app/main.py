@@ -31,7 +31,7 @@ from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
-from .mail_reply import default_from_name
+from .mail_style import router as mail_style_router
 from .gmail_sync import kick as gmail_kick
 from .gmail_sync import last_error as gmail_sync_error
 from .gmail_sync import start_gmail_sync, stop_gmail_sync
@@ -91,6 +91,7 @@ app.include_router(system_router)
 app.include_router(calendar_router)
 app.include_router(questions_router)
 app.include_router(mail_router)
+app.include_router(mail_style_router)
 app.include_router(outbox_router)
 app.include_router(site_action_router)
 app.include_router(analyze_router)
@@ -496,7 +497,7 @@ def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 @app.get("/api/settings")
 def read_settings(db: sqlite3.Connection = Depends(get_db)):
     return {**get_settings(db), **key_status(db), **login_status(db, [*JOBS, "gmail"]), "ai": ai_status(db),
-            "benchmark": benchmark(db), "mail_from_default": default_from_name(db), "gmail_sync_error": gmail_sync_error(db)}
+            "benchmark": benchmark(db), "gmail_sync_error": gmail_sync_error(db)}
 
 
 @app.post("/api/setup")
@@ -771,7 +772,8 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         "SELECT COUNT(*) FROM offers WHERE COALESCE(received_at, substr(created_at, 1, 10)) >= ?", (week_ago,)
     ).fetchone()[0]
 
-    # companies with something unread (the one written last first), then the open ones whose AI 分析 still asks for something;
+    # companies with something unread (the one written last first), then the open ones whose AI 分析 still has a to-do not
+    # confirmed (the 日程 not decided on are left out: they belong to the calendar, not to what is to be done now);
     # the list shows a few, the totals count them all
     rows = [
         dict(r)
@@ -788,7 +790,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
     for r in rows:
         a = opened.get(r["id"])
         r["todos"] = None if a is None else a["todos"]  # None: not analyzed yet
-        r["pending"] = a["pending"] if a else 0
+        r["pending"] = len(a["todos"]) if a else 0
         if r["unread_messages"] + r["unread_mails"] or (r["pending"] and r["status"] in ACTIVE_STATUSES):
             unread_rows.append(r)
     unread = {
