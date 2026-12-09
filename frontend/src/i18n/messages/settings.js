@@ -1,4 +1,4 @@
-// views/Settings.vue: language switcher (browser-local), degree, benchmark company, site logins and scheduled syncs, Gmail, AI provider (DeepSeek key, ChatGPT login) and model.
+// views/Settings.vue: language (fixed on first launch, shown only), degree, benchmark company, site logins and scheduled syncs, Gmail, AI provider (DeepSeek key, ChatGPT login) and model.
 export default {
   zh: {
     aiTitle: 'AI 模型',
@@ -23,9 +23,7 @@ export default {
     generalTitle: '常规',
     gmailHowTo: '如何获取应用专用密码',
     languageTitle: '界面语言',
-    languageConfirmTitle: '切换界面语言',
-    languageConfirm: '确定要把界面语言切换为「{name}」吗？之后新的 AI 分析、背调、日程解析等结果也会用「{name}」输出；已有的分析结果保持原语言，重新分析后才会更新。',
-    languageConfirmOk: '切换',
+    languageLocked: '首次启动时已选定，之后无法更改',
     degreeTitle: '学历',
     degreeBachelor: '学士',
     degreeMaster: '修士',
@@ -94,9 +92,7 @@ export default {
     generalTitle: 'General',
     gmailHowTo: 'How to get an app password',
     languageTitle: 'Interface language',
-    languageConfirmTitle: 'Change interface language',
-    languageConfirm: 'Switch the interface language to “{name}”? New AI analyses, company research, schedule parsing and other AI output will also be written in “{name}”. Existing results stay in their current language until they are analyzed again.',
-    languageConfirmOk: 'Switch',
+    languageLocked: 'Chosen on first launch and cannot be changed',
     degreeTitle: 'Education',
     degreeBachelor: 'Bachelor',
     degreeMaster: 'Master',
@@ -165,9 +161,7 @@ export default {
     generalTitle: '一般',
     gmailHowTo: 'アプリ パスワードの取得方法',
     languageTitle: '表示言語',
-    languageConfirmTitle: '表示言語の変更',
-    languageConfirm: '表示言語を「{name}」に変更しますか？今後の AI 分析・企業リサーチ・日程の読み取りなどの結果も「{name}」で出力されます。既存の分析結果は元の言語のまま残り、再分析すると更新されます。',
-    languageConfirmOk: '変更する',
+    languageLocked: '初回起動時に選択済みのため、変更できません',
     degreeTitle: '学歴',
     degreeBachelor: '学士',
     degreeMaster: '修士',

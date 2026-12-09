@@ -4,9 +4,11 @@ import { useRouter } from 'vue-router'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import OfferForm from './components/OfferForm.vue'
 import ScheduleParseDialog from './components/ScheduleParseDialog.vue'
+import SetupDialog from './components/SetupDialog.vue'
 import { confirmState } from './confirm'
 import { parseState } from './parseSchedule'
 import { reminders, startReminders } from './reminders'
+import { setupState } from './setup'
 import { toasts } from './toast'
 
 const SIDE_KEY = 'side-collapsed'
@@ -90,6 +92,7 @@ function onCreated(offer) {
       <RouterView />
     </main>
 
+    <SetupDialog v-if="setupState.needed" />
     <ConfirmDialog v-if="confirmState.open" />
     <ScheduleParseDialog v-if="parseState.open" />
     <OfferForm v-if="showNew" @close="showNew = false" @saved="onCreated" />

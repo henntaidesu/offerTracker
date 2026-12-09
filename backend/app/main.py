@@ -22,7 +22,7 @@ from .research import (batch_research, benchmark, benchmark_offer, clear_report,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
 from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
-                      OfferPatch, SettingsPatch)
+                      OfferPatch, SettingsPatch, SetupIn)
 from .entry_sheets import ensure_all_standard
 from .analyze import router as analyze_router
 from .auto_ai import settings_saved
@@ -467,6 +467,19 @@ def read_settings(db: sqlite3.Connection = Depends(get_db)):
             "benchmark": benchmark(db)}
 
 
+@app.post("/api/setup")
+def first_setup(payload: SetupIn, db: sqlite3.Connection = Depends(get_db)):
+    """First run: saves the language and the degree. The language is fixed from then on: a second call is refused, and
+    PUT /api/settings has no locale field."""
+    before = get_settings(db)
+    if before["locale"]:
+        raise HTTPException(409, detail={"code": "errors.setup_done"})
+    save_settings(db, {"locale": payload.locale, "degree": payload.degree})
+    settings_saved(db, before, payload.locale)  # the automatic AI runs write in this language
+    db.commit()
+    return read_settings(db)
+
+
 @app.put("/api/settings")
 def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
     before = get_settings(db)
@@ -478,7 +491,7 @@ def update_settings(payload: SettingsPatch, db: sqlite3.Connection = Depends(get
     if "benchmark_company" in values:
         values["benchmark_company"] = values["benchmark_company"].strip()
     save_settings(db, values)
-    settings_saved(db, before, lang)
+    settings_saved(db, before, before["locale"] or lang)  # once set up, the automatic runs stay in the fixed language
     db.commit()
     return read_settings(db)
 

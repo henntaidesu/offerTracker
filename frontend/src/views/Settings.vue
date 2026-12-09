@@ -8,23 +8,12 @@ import { confirmDialog } from '../confirm'
 import PasswordInput from '../components/PasswordInput.vue'
 import CalendarSyncCard from '../components/CalendarSyncCard.vue'
 import { scoreColor } from '../constants'
-import { LOCALES, setLocale } from '../i18n'
+import { LOCALES } from '../i18n'
 
 const { t, te, locale } = useI18n()
 
-// The language also decides what the AI writes (analyses, research, parsed 日程), so a click alone does not switch it:
-// the question is asked in the current language, which the user can read.
-async function changeLocale(l) {
-  if (l.code === locale.value) return
-  const ok = await confirmDialog(t('settings.languageConfirm', { name: l.label }), {
-    title: t('settings.languageConfirmTitle'),
-    okText: t('settings.languageConfirmOk'),
-  })
-  if (!ok) return
-  setLocale(l.code)
-  // the automatic analysis and research run with nobody on the page: the backend keeps the language of the last save
-  api.saveSettings({}).catch(() => {})
-}
+// the interface language is picked once on the first-run screen (SetupDialog) and cannot be changed: shown, not switchable
+const localeLabel = computed(() => LOCALES.find((l) => l.code === locale.value)?.label ?? '')
 
 // 自动 AI 分析 / 自动背调: switches the backend looks at by itself (auto_ai.py)
 const AUTO_SWITCHES = [
@@ -373,9 +362,9 @@ async function testGmail() {
         <div class="card-body rows">
           <div class="row">
             <div class="label">{{ $t('settings.languageTitle') }}</div>
-            <div class="seg">
-              <button v-for="l in LOCALES" :key="l.code" type="button" :class="{ on: locale === l.code }"
-                :aria-pressed="locale === l.code" @click="changeLocale(l)">{{ l.label }}</button>
+            <div class="ctl">
+              <span class="locked">{{ localeLabel }}</span>
+              <p class="note">{{ $t('settings.languageLocked') }}</p>
             </div>
           </div>
 
@@ -630,6 +619,7 @@ async function testGmail() {
 
 .note { margin: 6px 0 0; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .note.err { color: var(--danger); }
+.locked { font-weight: 600; }
 
 /* a site's row holds its login and, below it, its scheduled syncs */
 .row.site { align-items: start; }

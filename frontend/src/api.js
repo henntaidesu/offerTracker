@@ -188,6 +188,7 @@ export const api = {
   benchmarkResearchRuns: () => request('GET', '/research/benchmark/runs'),
   benchmarkResearchLiveCall: (callId) => request('GET', `/research/benchmark/live/${callId}`),
   saveSettings: (data) => request('PUT', '/settings', data),
+  setup: (data) => request('POST', '/setup', data), // first run: { locale, degree }; the locale is fixed afterwards
   syncSources: () => request('GET', '/sync'),
   syncStatus: (source) => request('GET', `/sync/${source}`),
   syncStart: (source) => request('POST', `/sync/${source}`),

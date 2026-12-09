@@ -2,6 +2,7 @@
 // Shown as t('backend.errors.<key>', params).
 export default {
   zh: {
+    setup_done: '已经完成首次设置，界面语言无法再更改',
     ai_unknown_provider: '不支持的 AI',
     offer_not_found: 'Offer 不存在',
     // fallback for FastAPI's own validation messages (they are English and have no code)
@@ -56,6 +57,7 @@ export default {
     mail_fetch_failed: '读取邮件失败：{error}',
   },
   en: {
+    setup_done: 'First-run setup is already done; the interface language cannot be changed',
     ai_unknown_provider: 'Unknown AI provider',
     offer_not_found: 'Offer not found',
     invalid_field: 'Invalid value for “{field}”',
@@ -109,6 +111,7 @@ export default {
     mail_fetch_failed: 'Reading mail failed: {error}',
   },
   ja: {
+    setup_done: '初回設定はすでに完了しています。表示言語は変更できません',
     ai_unknown_provider: '未対応の AI です',
     offer_not_found: 'Offer が見つかりません',
     invalid_field: '「{field}」の値が正しくありません',

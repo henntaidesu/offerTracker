@@ -119,6 +119,12 @@ class SettingsPatch(BaseModel):
     logins: dict[Literal["offerbox", "techoffer", "gmail"], LoginPatch] | None = None
 
 
+class SetupIn(BaseModel):
+    """First-run screen: the interface language (fixed for good once saved) and the applicant's degree."""
+    locale: Literal["zh", "en", "ja"]
+    degree: Degree
+
+
 # a site sync, the mail fetch ("gmail"), or a calendar sync ("calendar_google" / "calendar_icloud", see calsync)
 TaskSource = Literal["offerbox", "techoffer", "gmail", "calendar_google", "calendar_icloud"]
 

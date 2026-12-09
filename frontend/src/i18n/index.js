@@ -2,9 +2,9 @@ import { createI18n } from 'vue-i18n'
 
 // zh is the source of truth: every key must exist in all three locales.
 export const LOCALES = [
+  { code: 'ja', label: '日本語', intl: 'ja-JP' },
   { code: 'zh', label: '中文', intl: 'zh-CN' },
   { code: 'en', label: 'English', intl: 'en-US' },
-  { code: 'ja', label: '日本語', intl: 'ja-JP' },
 ]
 
 const STORAGE_KEY = 'locale'

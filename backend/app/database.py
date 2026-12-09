@@ -399,6 +399,7 @@ def event_dict(row) -> dict:
 
 
 DEFAULT_SETTINGS = {
+    "locale": None,  # zh / en / ja, picked once on the first-run screen (POST /api/setup) and never changed after; None = not set up
     "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
     "ai_provider": "deepseek",  # deepseek / chatgpt: the AI every chat call goes to (llm.py); settings page picks it
     "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model of each provider; settings page picks it
