@@ -4,7 +4,7 @@ import sqlite3
 import sys
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -21,9 +21,10 @@ from .llm import status as ai_status
 from .research import (batch_research, benchmark, benchmark_offer, clear_report, key_status, list_runs,
                        load_report, load_run, relative_score, research_jobs, save_api_key)
 from .research import meta as research_meta
-from .schemas import (ACTIVE_STATUSES, STATUS_LABELS, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
+from .schemas import (ACTIVE_STATUSES, can_move, EventIn, ImageGroupIn, ImagePatch, MessagePatch, OfferIn,
                       OfferPatch, SettingsPatch, SetupIn)
 from .entry_sheets import ensure_all_standard
+from .analyze import analysis_dict
 from .analyze import router as analyze_router
 from .auto_ai import settings_saved
 from .calsync import router as calendar_router
@@ -36,10 +37,11 @@ from .media import router as media_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
-from .schedules import offer_schedules
+from .schedules import LIVE_OFFER, SCHEDULE_SELECT, offer_schedules, schedule_dict
 from .site_action import router as site_action_router
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
+from .sync.base import get_login
 from .sync_tasks import router as sync_tasks_router
 from .sync_tasks import start_scheduler, stop_scheduler
 from .system import exit_if_restarting, start_update_checker, stop_update_checker
@@ -678,99 +680,142 @@ def research_batch_cancel():
 
 @app.get("/api/stats")
 def stats(db: sqlite3.Connection = Depends(get_db)):
+    """The overview: what there is to do now, not statistics. The to-dos of every open offer, the days ahead, who wrote,
+    who is being waited for, and what got stuck (failed replies, drafts, mails without a company)."""
     today = date.today()
+    now = datetime.now()
     active_in = f"({','.join('?' * len(ACTIVE_STATUSES))})"
 
-    by_status = {s: 0 for s in STATUS_LABELS}
-    for r in db.execute("SELECT status, COUNT(*) AS n FROM offers GROUP BY status"):
-        by_status[r["status"]] = r["n"]
-
-    by_source = [
-        dict(r)
+    offers = {
+        r["id"]: dict(r)
         for r in db.execute(
-            """SELECT source, COUNT(*) AS total,
-                      SUM(status IN ('interviewing','onhold','offered','accepted')) AS progressed,
-                      SUM(status IN ('offered','accepted')) AS offered
-               FROM offers GROUP BY source ORDER BY total DESC"""
-        )
-    ]
-
-    # received per month, last 6 months (zero-filled)
-    months = []
-    y, m = today.year, today.month
-    for _ in range(6):
-        months.append(f"{y:04d}-{m:02d}")
-        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
-    months.reverse()
-    counts = {
-        r["m"]: r["n"]
-        for r in db.execute(
-            "SELECT substr(COALESCE(received_at, created_at), 1, 7) AS m, COUNT(*) AS n FROM offers GROUP BY m"
+            f"""SELECT o.id, o.company, o.position, o.status, o.source, o.logo, o.interest, o.deadline,
+                       o.next_action, o.next_action_at,
+                       {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
+                       max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
+                           COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
+                FROM offers o"""
         )
     }
-    monthly = [{"month": mo, "count": counts.get(mo, 0)} for mo in months]
+    active = {i: o for i, o in offers.items() if o["status"] in ACTIVE_STATUSES}
+    analyses = {r["offer_id"]: analysis_dict(r) for r in db.execute("SELECT * FROM message_analyses")}
+    open_todos = {
+        i: [{k: x.get(k) for k in ("id", "title", "kind", "priority", "due", "created_at")} for x in a["actions"] if not x["confirmed_at"]]
+        for i, a in analyses.items()
+    }
 
-    upcoming = [
-        event_dict(r)
+    def company(o: dict) -> dict:
+        return {"offer_id": o["id"], **{k: o[k] for k in ("company", "position", "status", "source", "logo", "interest")}}
+
+    # every open to-do of the open offers: what the AI 分析 found, and the 下一步行动 typed in by hand
+    todos = []
+    for i, o in active.items():
+        todos += [{**company(o), **x, "manual": False} for x in open_todos.get(i, [])]
+        if o["next_action"]:
+            todos.append({**company(o), "id": "next", "title": o["next_action"], "kind": "other", "priority": "medium",
+                          "due": o["next_action_at"], "created_at": None, "manual": True})
+
+    # the days ahead: unfinished 日程 of live offers (two weeks), the reply deadlines of open offers and the deadlines
+    # of unsubmitted エントリーシート (a month)
+    agenda = [
+        schedule_dict(r)
         for r in db.execute(
-            """SELECT e.*, o.company, o.position FROM events e JOIN offers o ON o.id = e.offer_id
-               WHERE e.happened_at >= ? AND e.type != 'status' ORDER BY e.happened_at LIMIT 8""",
-            (datetime.now().isoformat(timespec="seconds"),),
+            f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.done = 0 AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id",
+            (today.isoformat(), (today + timedelta(days=15)).isoformat()),
         )
     ]
+    month = (today + timedelta(days=31)).isoformat()
     deadlines = [
-        dict(r)
+        {"kind": "offer", "offer_id": o["id"], "company": o["company"], "date": o["deadline"], "name": o["position"]}
+        for o in active.values() if o["deadline"] and today.isoformat() <= o["deadline"][:10] < month
+    ] + [
+        {**dict(r), "kind": "es"}
         for r in db.execute(
-            f"""SELECT id, company, position, status, deadline FROM offers
-                WHERE deadline >= ? AND status IN {active_in} ORDER BY deadline LIMIT 8""",
-            (today.isoformat(), *ACTIVE_STATUSES),
+            "SELECT v.offer_id, o.company, v.deadline AS date, v.sheet_id, v.id AS version_id, s.title || ' · ' || v.name AS name"
+            " FROM es_versions v JOIN entry_sheets s ON s.id = v.sheet_id LEFT JOIN offers o ON o.id = v.offer_id"
+            " WHERE v.deadline >= ? AND v.deadline < ? AND v.status = 'draft'",
+            (today.isoformat(), month),
         )
     ]
-    actions = [
-        dict(r)
-        for r in db.execute(
-            f"""SELECT id, company, position, status, next_action, next_action_at FROM offers
-                WHERE next_action != '' AND status IN {active_in}
-                ORDER BY next_action_at IS NULL, next_action_at LIMIT 8""",
-            ACTIVE_STATUSES,
-        )
-    ]
-    week_ago = date.fromordinal(today.toordinal() - 7).isoformat()
-    new_this_week = db.execute(
-        "SELECT COUNT(*) FROM offers WHERE COALESCE(received_at, substr(created_at, 1, 10)) >= ?", (week_ago,)
-    ).fetchone()[0]
 
-    # companies with something unread, the one written last first; the list shows a few, the totals count them all
-    unread_rows = [
-        dict(r)
-        for r in db.execute(
-            f"""SELECT * FROM (
-                    SELECT o.id, o.company, o.position, o.status, o.source, o.logo,
-                           {UNREAD_MESSAGES} AS unread_messages, {UNREAD_MAILS} AS unread_mails,
-                           max(COALESCE((SELECT MAX(m.sent_at) FROM messages m WHERE m.offer_id = o.id AND m.unread = 1), ''),
-                               COALESCE((SELECT MAX(m.sent_at) FROM emails m WHERE m.offer_id = o.id AND m.unread = 1), '')) AS latest_at
-                    FROM offers o)
-                WHERE unread_messages + unread_mails > 0 ORDER BY latest_at DESC, id"""
-        )
-    ]
+    # companies with something unread, the one written last first, each with its open to-dos (None: not analyzed yet)
+    unread_rows = sorted((o for o in offers.values() if o["unread_messages"] + o["unread_mails"] > 0),
+                         key=lambda o: o["latest_at"], reverse=True)
     unread = {
         "companies": len(unread_rows),
-        "messages": sum(r["unread_messages"] for r in unread_rows),
-        "mails": sum(r["unread_mails"] for r in unread_rows),
-        "items": unread_rows,
+        "messages": sum(o["unread_messages"] for o in unread_rows),
+        "mails": sum(o["unread_mails"] for o in unread_rows),
+        "items": [
+            {"id": o["id"], **{k: o[k] for k in ("company", "position", "status", "source", "logo", "interest",
+                                                 "unread_messages", "unread_mails", "latest_at")},
+             "todos": open_todos.get(o["id"])}
+            for o in unread_rows
+        ],
     }
 
+    # whose turn it is: the last word of each open offer (messages and mails together). Mine last, or something the
+    # analysis says is awaited -> the company is being waited for, since last_at
+    mine = (get_login(db, "gmail").get("email") or "").strip().lower()
+    last: dict[int, dict] = {}
+    for r in db.execute(
+        """SELECT offer_id, direction = 'out' AS out, MAX(sent_at) AS at FROM messages WHERE sent_at IS NOT NULL GROUP BY 1, 2
+           UNION ALL
+           SELECT offer_id, sender_addr = ? AS out, MAX(sent_at) AS at FROM emails
+           WHERE offer_id IS NOT NULL AND sent_at IS NOT NULL GROUP BY 1, 2""",
+        (mine or "\0",),
+    ):
+        seen = last.setdefault(r["offer_id"], {"in": "", "out": ""})
+        key = "out" if r["out"] else "in"
+        seen[key] = max(seen[key], r["at"])
+    waiting = []
+    for i, o in active.items():
+        a = analyses.get(i)
+        lines = [w for w in a["waiting"] if w not in (a.get("waiting_confirmed") or {})] if a else []
+        seen = last.get(i, {"in": "", "out": ""})
+        my_turn_passed = bool(seen["out"]) and seen["out"] >= seen["in"]
+        if not lines and not my_turn_passed:
+            continue
+        if open_todos.get(i) and not my_turn_passed:
+            continue  # the ball is on my side: it is among the to-dos
+        last_at = max(seen["in"], seen["out"]) or None
+        waiting.append({**company(o), "waiting": lines, "last_at": last_at, "mine_last": my_turn_passed,
+                        "days": (now - datetime.fromisoformat(last_at)).days if last_at else None})
+    waiting.sort(key=lambda w: w["last_at"] or "")
+
+    # what got stuck on the way
+    failed = [
+        {"id": r["id"], "offer_id": r["offer_id"], "kind": r["kind"], "company": offers[r["offer_id"]]["company"]}
+        for r in db.execute("SELECT id, offer_id, kind FROM outbox WHERE status = 'failed' ORDER BY id DESC")
+        if r["offer_id"] in offers
+    ]
+    drafts = [
+        {"id": r["id"], "offer_id": r["offer_id"], "kind": r["kind"], "company": offers[r["offer_id"]]["company"]}
+        for r in db.execute("SELECT id, offer_id, kind FROM outbox WHERE status = 'draft' ORDER BY id DESC")
+        if r["offer_id"] in offers
+    ]
+    scheduled = db.execute("SELECT COUNT(*) FROM outbox WHERE status IN ('pending', 'sending')").fetchone()[0]
+    mails = db.execute(
+        "SELECT COALESCE(SUM(unread), 0) AS unread, COUNT(*) AS total FROM emails WHERE offer_id IS NULL AND ignored = 0 AND excluded = 0"
+    ).fetchone()
+    unanalyzed = [company(o) for o in active.values()
+                  if o["id"] not in analyses and (last.get(o["id"]) or {}).get("in")]
+
     return {
-        "total": sum(by_status.values()),
-        "active": sum(by_status[s] for s in ACTIVE_STATUSES),
-        "new_this_week": new_this_week,
+        "total": len(offers),
+        "active": len(active),
         "unread": unread,
-        "by_status": by_status,
-        "by_source": by_source,
-        "monthly": monthly,
-        "upcoming": upcoming,
+        "todos": todos,
+        "agenda": agenda,
         "deadlines": deadlines,
-        "actions": actions,
+        "waiting": waiting,
+        "stuck": {
+            "failed": failed,
+            "drafts": drafts,
+            "scheduled": scheduled,
+            "unassigned_mails": mails["total"],
+            "unassigned_unread": mails["unread"],
+            "unanalyzed": unanalyzed,
+        },
     }
 
 

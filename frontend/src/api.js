@@ -93,8 +93,6 @@ export const api = {
   getAnalysis: (offerId) => request('GET', `/offers/${offerId}/analysis`), // the saved AI 分析 of the messages and mails ({summary, actions, waiting, ...}), or null
   analyzeOffer: (offerId, full = false) => request('POST', `/offers/${offerId}/analyze${full ? '?full=1' : ''}`), // AI reads the messages and mails not analyzed yet (all of them with full) and updates the saved analysis
   analyzeAllStatus: () => request('GET', '/analyze/all'), // the global run: {state, total, done, updated, failed, running, done_ids, pending, ...}
-  analyzeAllStart: () => request('POST', '/analyze/all'), // analyzes what is new of every company, in the background
-  analyzeAllCancel: () => request('DELETE', '/analyze/all'),
   confirmAction: (offerId, actionId) => request('POST', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // 已确认 of one to-do: returns the analysis
   confirmWaiting: (offerId, text, confirmed = true) => request('POST', `/offers/${offerId}/analysis/waiting/confirm`, { text, confirmed }), // 已确认 of one 等对方 line (false takes it back): returns the analysis
   unconfirmAction: (offerId, actionId) => request('DELETE', `/offers/${offerId}/analysis/actions/${actionId}/confirm`), // takes it back

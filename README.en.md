@@ -218,7 +218,7 @@ The "AI analysis" tab of an offer reads the company's messages and mails togethe
 - **Waiting on them**: what you are waiting to hear from the company about
 - **Company My Page**: the URL, account and password written in a mail, filled into the Company My Page card with one click
 
-Replies already sent and the schedule items and entry sheets on file are told to the AI too, so finished things are not listed again. From the second run on, only messages and mails it has not read yet are sent ("Redo all" reads everything again), and every company with something new can be analyzed at once. With "Auto-analyze mail" on, each company is analyzed as soon as new messages or mails come in.
+Replies already sent and the schedule items and entry sheets on file are told to the AI too, so finished things are not listed again. From the second run on, only messages and mails it has not read yet are sent ("Redo all" reads everything again). On the overview, each company under "Companies with news" shows how many of its to-dos are not confirmed yet. With "Auto-analyze mail" on, each company is analyzed as soon as new messages or mails come in.
 
 #### Parsing schedules
 

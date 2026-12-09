@@ -1,5 +1,5 @@
 // AI 分析 shared by the 消息 and 邮件 tabs (components/MessageAnalysis.vue): what is still to do about a company's messages and mails.
-// `all` is the global 分析 of every company (components/AnalyzeAllCard.vue on the overview page).
+// `all` is the global 分析 of every company (auto_ai.py starts it; analysis.js announces how it ended).
 export default {
   zh: {
     title: 'AI 分析',
@@ -60,20 +60,11 @@ export default {
     doneGroup: '已确认 {n} 项',
     kind: { reply: '回复', contact: '主动联系', submit: '提交', test: '笔试', attend: '出席', prepare: '准备', other: '其他' },
     all: {
-      title: 'AI 分析（全部公司）',
-      hint: '已分析过的消息和邮件不会重复提交',
-      pending: '{offers} 家公司有 {messages} 条消息、{mails} 封邮件还没分析',
-      upToDate: '所有消息和邮件都已分析',
-      run: '分析全部',
-      stop: '停止',
-      progress: '{done} / {total}',
-      working: '正在分析：',
       done: '全局分析完成，已更新 {n} 家公司',
       doneFailed: '全局分析完成，已更新 {n} 家公司，{failed} 家失败',
       stopped: '已停止全局分析，已更新 {n} 家公司',
       stoppedFailed: '已停止全局分析，已更新 {n} 家公司，{failed} 家失败',
       nothing: '没有需要分析的新消息或邮件',
-      failedTitle: '分析失败的公司',
     },
   },
   en: {
@@ -135,20 +126,11 @@ export default {
     doneGroup: '{n} confirmed',
     kind: { reply: 'Reply', contact: 'Contact', submit: 'Submit', test: 'Test', attend: 'Attend', prepare: 'Prepare', other: 'Other' },
     all: {
-      title: 'AI analysis (all companies)',
-      hint: 'Messages and mails that were analyzed are not sent again',
-      pending: '{offers} companies have {messages} messages and {mails} mails not analyzed yet',
-      upToDate: 'All messages and mails are analyzed',
-      run: 'Analyze all',
-      stop: 'Stop',
-      progress: '{done} / {total}',
-      working: 'Working on: ',
       done: 'Global analysis finished: {n} companies updated',
       doneFailed: 'Global analysis finished: {n} companies updated, {failed} failed',
       stopped: 'Global analysis stopped: {n} companies updated',
       stoppedFailed: 'Global analysis stopped: {n} companies updated, {failed} failed',
       nothing: 'No new messages or mails to analyze',
-      failedTitle: 'Companies that failed',
     },
   },
   ja: {
@@ -210,20 +192,11 @@ export default {
     doneGroup: '確認済み {n} 件',
     kind: { reply: '返信', contact: '連絡', submit: '提出', test: '受検', attend: '参加', prepare: '準備', other: 'その他' },
     all: {
-      title: 'AI 分析（全企業）',
-      hint: '分析済みのメッセージとメールは再送しません',
-      pending: '{offers} 社に未分析のメッセージ {messages} 件・メール {mails} 件があります',
-      upToDate: 'すべてのメッセージとメールを分析済みです',
-      run: 'すべて分析',
-      stop: '停止',
-      progress: '{done} / {total}',
-      working: '分析中：',
       done: '全体分析が完了しました（{n} 社を更新）',
       doneFailed: '全体分析が完了しました（{n} 社を更新、{failed} 社が失敗）',
       stopped: '全体分析を停止しました（{n} 社を更新）',
       stoppedFailed: '全体分析を停止しました（{n} 社を更新、{failed} 社が失敗）',
       nothing: '分析する新しいメッセージ・メールはありません',
-      failedTitle: '分析に失敗した企業',
     },
   },
 }

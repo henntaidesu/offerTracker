@@ -235,28 +235,6 @@ export async function loadGlobalJob() {
   }
 }
 
-export async function startAnalyzeAll() {
-  try {
-    watching = true // a run that ends at once (nothing new) is announced too
-    const started = await api.analyzeAllStart()
-    follow(started?.state ? started : await api.analyzeAllStatus())
-  } catch (e) {
-    watching = false
-    // already running (another tab): follow that run instead of failing
-    const status = await api.analyzeAllStatus().catch(() => null)
-    if (status?.state === 'running') return follow(status)
-    toast(e.message, 'err')
-  }
-}
-
-export async function cancelAnalyzeAll() {
-  try {
-    follow(await api.analyzeAllCancel())
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
 // my own mail address: a mail from it is my reply, not something to answer (asked once)
 let mine = null
 
