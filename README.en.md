@@ -3,72 +3,22 @@
 [日本語](README.md) · [中文](README.zh-CN.md) · **English**
 
 A web app that runs on your own computer and keeps every job offer (scout) you receive while job hunting in Japan in one place.
-It imports offers and messages from OfferBox and TechOffer, uses AI to research companies, list your to-dos and draft replies, sorts your Gmail by company, manages your schedule with calendar sync, and helps you prepare entry sheets and questions to ask in interviews.
 
 ![Overview (dashboard)](docs/images/getting-started/16-dashboard.png)
 
-> [!TIP]
-> New users: see the illustrated **[getting-started guide](docs/getting-started.en.md)**. It walks through starting the app, the first-run setup and every setting, step by step. The same guide can be read in the app too, on the **"User guide"** page in the left menu.
-
-- **All data stays on your computer** (SQLite). No cloud account is needed
-- **Interface languages**: 日本語 / 中文 / English (the AI output language can be chosen separately)
-- **Supported OS**: macOS / Windows
-
-## Contents
-
-- [Features](#features)
-- [Requirements](#requirements)
-- [Installation and startup](#installation-and-startup)
-- [First-run setup and settings](#first-run-setup-and-settings)
-- [Feature details](#feature-details)
-  - [Offer management](#offer-management)
-  - [Syncing with OfferBox / TechOffer](#syncing-with-offerbox--techoffer)
-  - [AI features](#ai-features)
-  - [Mail (Gmail)](#mail-gmail)
-  - [Schedule and calendar](#schedule-and-calendar)
-  - [Entry sheets](#entry-sheets)
-  - [Questions to ask](#questions-to-ask)
-- [Updating](#updating)
-- [Data storage and privacy](#data-storage-and-privacy)
-- [For developers](#for-developers)
-- [Troubleshooting](#troubleshooting)
-- [Notes](#notes)
-
 ## Features
 
-| Feature | What it does |
-|---|---|
-| **Overview (dashboard)** | Offer counts, status breakdown, offers received per month, offer rate per source, upcoming schedule, reply deadlines and next actions at a glance |
-| **Offer list** | Search, filters, sorting by research score, unread badges |
-| **Offer detail** | Everything about one company in tabs: "Overview", "Schedule", "Company research", "ES", "AI analysis", "Messages", "Mail", "Images / Videos", "Notes" |
-| **Job-site sync** | Imports offers, job postings and messages from OfferBox and TechOffer (manually or on a schedule). Can also approve / accept or decline offers and reply to messages on the sites |
-| **AI company research** | Searches the web for pay, working conditions and reputation, and writes a report with sources and a 0–100 score |
-| **AI analysis** | Reads messages and mails and lists open to-dos, schedule items, what you are waiting on, and the login details of the company's My Page |
-| **Drafting and sending replies** | AI drafts mails and site messages; after you confirm, they are sent at once or at a set time |
-| **Video / audio analysis** | Transcribes recordings such as info sessions on your computer; the AI sums up key points, things to note and questions to ask |
-| **Mail (Gmail)** | Reads the inbox and sent mail and assigns mails to companies automatically; write, reply and forward, with read / archive / delete synced to Gmail |
-| **Schedule and calendar** | Interviews, info sessions and deadlines with desktop-notification reminders; two-way sync with Google / iCloud calendars |
-| **Entry sheets** | A base version plus a version per company (AI can rewrite it for the company); input is saved automatically |
-| **Questions to ask** | Organizes the questions to ask in interviews; can generate company-specific questions from the research, the AI analysis of messages and mails, and video analysis |
-| **User guide** | The getting-started guide inside the app, in the interface language (日本語 / 中文 / English) |
+- **Offers**: list, detail page, status and progress, images / videos, notes
+- **Job-site sync**: imports offers and messages from OfferBox and TechOffer; reply, accept or decline from the app
+- **AI** (DeepSeek or ChatGPT): company research with a score, to-do lists, reply drafts, video / audio summaries, interview questions
+- **Mail**: Gmail in and out, sorted by company automatically
+- **Schedule**: reminders for interviews and deadlines, two-way sync with Google / iCloud calendars
+- **Entry sheets**: a base version and one per company
+- All data stays on your computer (SQLite); interface in 日本語 / 中文 / English; macOS / Windows
 
-The AI is either **DeepSeek** (API key) or **ChatGPT** (sign in with your ChatGPT account). Without any AI set up, the basic features (offer management, sync, mail, schedule, entry sheets, …) still work.
+## Quick start
 
-## Requirements
-
-| Needed | For |
-|---|---|
-| macOS or Windows | — |
-| [Python](https://www.python.org/downloads/) **3.10 or later** | Backend (downloaded by the startup script if missing) |
-| [Node.js](https://nodejs.org/) (with npm) **20.x from 20.19, or 22.12 or later** | Frontend (downloaded by the startup script if missing or the wrong version) |
-| [Google Chrome](https://www.google.com/chrome/) | Syncing with OfferBox / TechOffer, replies, approve / accept / decline |
-| [Git](https://git-scm.com/) | Getting the app and in-app updates |
-
-Depending on the features you use, you will also need a DeepSeek API key or a ChatGPT account, OfferBox / TechOffer accounts, a Gmail app password, and a Google Cloud OAuth client or an Apple app-specific password.
-
-## Installation and startup
-
-Copy and run the one line below: it downloads the code and starts the app ([Git](https://git-scm.com/) must be installed first).
+Install [Git](https://git-scm.com/) and [Google Chrome](https://www.google.com/chrome/) first. Python and Node.js are set up by the start script.
 
 **macOS** (Terminal)
 
@@ -82,317 +32,178 @@ git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && 
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-After that, start it by running / double-clicking `mac-start.sh` (macOS) or `windows-start.bat` (Windows) in the `offerTracker` folder.
+The first start takes a few minutes. Then open **<http://localhost:10010>** in your browser and pick the language and degree on the welcome screen.
 
-- The first run installs the dependencies automatically (takes a few minutes). If Python 3.10+ or Node.js is missing (or too old), it is downloaded into `.tools/` in the project first; the Python packages go into `.venv` in the project
-- The backend (<http://localhost:10011>) and the frontend (<http://localhost:10010>) start in the same window
-- Open **<http://localhost:10010>** in your browser
-- Close the window or press **Ctrl + C** to stop both
+Next time, run `mac-start.sh` / `windows-start.bat` in the `offerTracker` folder. See [chapter 3](docs/getting-started.en.md#3-starting-quitting-and-updating) of the guide for details.
 
-> [!IMPORTANT]
-> Scheduled syncs, scheduled mail fetches, automatic AI analysis, scheduled sends and other background jobs **only run while the app is running**.
+## User guide
 
-## First-run setup and settings
+The full illustrated guide is the **[User guide](docs/getting-started.en.md)**, readable right here on GitHub; the "User guide" page in the app's left menu shows the same.
 
-On first launch a "Welcome" screen asks for the **language** (interface and AI output) and your **education** (Bachelor / Master / Doctorate, default Master, used to pick the starting-salary bracket that company research compares against). Both can be changed later in Settings.
-
-Sections of the Settings page (fields save automatically when you click outside them or press Enter):
-
-| Section | Contents |
+| What you want to do | Chapter to read |
 |---|---|
-| General | Interface language (per browser), AI output language, education, most wanted company (its research score counts as 100 and the others are scaled to it) |
-| AI model | DeepSeek / ChatGPT, API key or sign-in, model, test (chat and web search), auto-analyze mail and messages, auto company research |
-| Job sites | OfferBox / TechOffer accounts (optional; with one saved, sync signs in automatically in the background without a window), scheduled sync interval |
-| Gmail | Address and app password, test connection, sender name, signature, undo send, sync with Gmail, company labels, AI writing habits, scheduled fetch |
-| Calendar sync | Connect Google Calendar / Apple Calendar (iCloud), target calendar, scheduled sync |
-| System | Current version, update, automatic update checks, automatic updates |
-
-See the [getting-started guide](docs/getting-started.en.md#6-settings) for step-by-step instructions.
-
-### Environment variables (optional)
-
-| Variable | Description |
-|---|---|
-| `OFFER_DB` | Database path (default `backend/data/offers.db`). `images/`, `logos/` and `outbox_files/` go in the database's folder; logs, `*_profile/`, `whisper/` and `search_cache/` stay in `backend/data` |
-| `DEEPSEEK_API_KEY` | DeepSeek API key. Takes precedence over the Settings page (restart the backend after changing it) |
-| `DEEPSEEK_MODEL` | Default model until one is picked on the Settings page (default `deepseek-chat`) |
-| `DEEPSEEK_BASE_URL` | DeepSeek API base URL (default `https://api.deepseek.com`) |
-
-## Feature details
-
-### Offer management
-
-**Overview**: all offers / active / interviewing / offered / added in the last 7 days, companies to deal with (new messages, new mails or unconfirmed to-dos), offers by status, offers received per month (last 6 months), source performance (interview+, offered, offer rate), upcoming schedule, reply deadlines, next actions.
-
-**Offer list**
-
-- Search (company, position, tags, notes); filter by status (active / all), source and company type
-- Sort by: received date / last updated / deadline / monthly pay / interest / research score
-- Company logos, badges for new messages and mails, a badge for companies the research found to be dispatch / SES, the next schedule item
-- The "Research" button on each row adds that company to the research queue; queued companies are researched one after another
-
-**Offer detail**
-
-- Tabs: "Overview", "Schedule", "Company research", "ES", "AI analysis", "Messages", "Mail", "Images / Videos", "Notes"
-- Basic information, company type (Dream / Watching / Practice), interest (★1–5), Company My Page (URL, account, password), next action, progress log
-- Images and videos can be kept in groups; videos and audio can be [analyzed by AI](#video-and-audio-analysis)
-- The status only moves forward ("In selection" and "On hold" can be switched both ways); every change is written to the progress log. At "Offered", "Next: Accepted →" marks the offer accepted; the "Mark as declined", "Rejected" and "End" buttons at the top end an offer from any active stage
-
-```text
-Reviewing → In selection ⇄ On hold → Offered → Accepted
-from any active stage → Declined / Rejected / Closed
-```
-
-Offers can also be added by hand ("New offer" in the side menu; only the company name is required).
-
-### Syncing with OfferBox / TechOffer
-
-In Settings → "Job sites", click "⟳ Sync now" on the OfferBox or TechOffer row:
-
-1. A Chrome for syncing starts (a profile separate from your everyday Chrome, stored in `backend/data/*_profile`)
-2. Sign-in: with the account and password saved in Settings, it signs in automatically in the background, without a window, and the button shows the progress. Without them, a Chrome window and the sync dialog open, and you sign in by hand in that window
-3. The offer list, job postings (starting salary etc.) and messages are read and saved, and Chrome closes
-
-- "Run in background" closes the sync dialog. Scheduled sync (every 30 minutes to every 24 hours) runs in the background, so it needs the account and password saved
-- Offers are matched by their ID on the site: new offers are added; existing ones get their reply deadline, URL and site status updated. Location, position and tags are only filled in when empty, so your own edits are never overwritten
-- When the status on the site changes, the local status follows it only if you have not moved it yourself (and never backwards)
-- Reading opens message threads on OfferBox and, when needed, offer pages on TechOffer, so **they become read on the site**; new messages brought in by the sync show as unread in this app
-- Errors are logged in `backend/data/<site>_sync.log` (e.g. `offerbox_sync.log`)
-
-**Actions that write to the sites** (only after you confirm):
-
-- **Replying to messages**: the reply drafted by AI is typed into the site's message box and sent
-- **Approving / declining offers**: while an offer waits for your answer on the site, the offer detail shows an answer card: "Approve" on OfferBox or "Accept" on TechOffer (choose an answer, with an optional message), and "Decline" on both (with decline reasons and an optional message)
-
-Both are queued and carried out by Chrome in the background. One whose success could not be confirmed is marked failed and **never retried by itself, so nothing is sent twice**.
-
-### AI features
-
-Choose the AI under Settings → AI model:
-
-| AI | Authentication | Notes |
-|---|---|---|
-| DeepSeek | API key (`sk-…`) from the [DeepSeek Open Platform](https://platform.deepseek.com/) | Pay as you go; top up the balance first |
-| ChatGPT | "Sign in with ChatGPT" with your own ChatGPT account | Uses your own subscription; signing in uses port 1455 or 1457 on your computer |
-
-Pick the model from the list (loaded once the API key is set or you are signed in). "Test" checks both chat and web search. AI output is written in the "AI output language".
-
-#### Company research
-
-Run it from the "Company research" tab of an offer, or with the "Research" button on its row in the offer list. It takes about 1–5 minutes per company and runs in the background.
-
-- **How it searches**: it looks the company up with the chosen AI's web search (the DeepSeek Search API or ChatGPT's web search), finds and crawls the official site (会社概要, 採用, 福利厚生, 数字で見る, …) and reads pages on Mynavi, OpenWork, 就活会議, 転職会議, エン評判 and others. The AI first extracts the facts of each page, then writes the report; `[n]` in the text links to the source page. Search results are cached for a day (`backend/data/search_cache`)
-- **Primary sources**: the synced job postings and the company's messages are given to the AI as well. When OfferBox has a structured salary table, monthly pay, base pay and fixed overtime pay are taken from the posting
-- **What the report covers**: employment information (average annual income, starting salary, bonus, overtime, paid-leave usage, turnover / tenure, average age, remote work, benefits), a pay card (total monthly pay, base pay + allowances, bonus months, estimated first-year income, housing support, comparison with the new-graduate benchmark), company profile, finances, reputation, strengths / risks, questions worth asking in a casual talk, and whether the company is a dispatch / SES company, with the evidence
-- **Number check**: the numbers used for scoring are checked against the source text; numbers not found there are neither shown nor scored. Pay figures that only appear in employee reviews are not used for the pay score either
-- **AI log**: the whole exchange with the AI (prompts, reasoning, output) can be viewed and exported as JSON
-- Reports are stored per company name, so several offers from the same company share one
-
-**Score**: six dimensions are scored 0–10 and weighted into a 0–100 total (S ≥ 90, A ≥ 80, B ≥ 65, C ≥ 50, D otherwise). Dimensions without evidence are left out of the total, and the report shows how much of it rests on data.
-
-| Dimension | Weight | How it is scored |
-|---|---|---|
-| Pay | 25% | Data: (base pay + allowances + housing allowance) × 12 + base pay × bonus months, compared with the same figure for the new-graduate starting salary of the MHLW 令和7年賃金構造基本統計調査 (Bachelor: university graduates ¥262,300; Master / Doctorate: graduate school ¥299,000). The average scores 7, +12% scores 10; fixed overtime pay is excluded, and an unknown bonus counts as 4 months |
-| Work–life balance | 20% | Data: monthly overtime, annual holidays, paid-leave usage rate (or days) |
-| Stability | 20% | Data: turnover rate, average tenure, number of employees |
-| Prospects and growth | 15% | AI: judged against written criteria |
-| Reputation and culture | 15% | Data: review rating (out of 5) |
-| Friendliness to foreigners | 5% | AI: judged against written criteria |
-
-Data-based scores interpolate each metric linearly between anchor values and take the mean. The anchors are calibrated so that a company at the level of 横河レンタ・リース (127 annual holidays, 15.9 h overtime, 72% paid-leave usage, 2% turnover, 17.4 years average tenure, 870 employees, reviews 3.7–4.0) scores about 90. Dimensions without metrics are judged by the AI. The parameters are `DIMENSIONS` / `METRICS` / `SALARY_BASELINE` / `SALARY_SCORE_SLOPE` in [`backend/app/research.py`](backend/app/research.py). With a "most wanted company" set, a score relative to that company (= 100) is shown as well.
-
-> [!NOTE]
-> The DeepSeek Search API is billed per successful query (about US$0.75 per 1,000 queries; one research run makes about 15–25).
-
-#### AI analysis (to-dos)
-
-The "AI analysis" tab of an offer reads the company's messages and mails together and lists:
-
-- **To-dos**: with due dates and priority. Mark one "Got it" once read to fold it. For a to-do that needs a mail, the AI can draft that mail right there
-- **Schedule items**: interviews, info sessions, … to add to the schedule after checking them, or to ignore
-- **Waiting on them**: what you are waiting to hear from the company about
-- **Company My Page**: the URL, account and password written in a mail, filled into the Company My Page card with one click
-
-Replies already sent and the schedule items and entry sheets on file are told to the AI too, so finished things are not listed again. From the second run on, only messages and mails it has not read yet are sent ("Redo all" reads everything again). On the overview, each company under "Companies to deal with" shows how many of its to-dos are not confirmed yet. With "Auto-analyze mail and messages" on, each company is analyzed as soon as new messages or mails come in.
-
-#### Drafting and sending replies
-
-From an offer you can write a mail (Gmail) or a site message (OfferBox / TechOffer).
-
-- Write what you want to say, or leave it empty and let the AI decide from the conversation and the AI analysis; the AI drafts the subject and body
-- Fine-tune with presets such as "More concise", "More polite", "More natural Japanese" or with your own instruction, also for just the selected part
-- Drafts can be saved and **nothing is sent until you confirm**. Send at once or at a set time; anything that fell due while the app was closed goes out on the next start
-- Mails are sent through Gmail SMTP (the same app password as for reading mail), messages by Chrome
-
-#### Video and audio analysis
-
-Recordings such as info sessions uploaded to the "Images / Videos" tab are transcribed on your computer with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (no ffmpeg needed), and the AI sums up what kind of video it is, a summary, key points with timestamps, things to note, questions to ask and what you need to do.
-
-- **Only the transcript is sent to the AI**; the video itself is not uploaded
-- The speech model (default: small) is downloaded to `backend/data/whisper/` the first time
-- One file is transcribed at a time; you can redo just the AI analysis or start again from the transcription
-- What the video asks you to do (e.g. "please contact us separately by mail") is also added to the AI analysis to-dos
-
-#### Automation
-
-| Switch | What it does |
-|---|---|
-| Auto-analyze mail and messages | Asks first when turned on, then analyzes right away every company with mail or messages not analyzed yet (this costs API usage). After that, runs AI analysis for a company once new messages or mails come in |
-| Auto company research | Researches the companies of offers added after it was turned on (use the "Research" button on each row of the offer list for older ones) |
-
-### Mail (Gmail)
-
-1. Turn on 2-Step Verification under [Google Account → Security](https://myaccount.google.com/security) and create an [app password](https://myaccount.google.com/apppasswords) (not your Google account password)
-2. Enter the address and the app password under Settings → Gmail and click "Test connection"
-3. On the Mail page, "First fetch" reads every mail in the inbox; after that, "Fetch new mail" reads only what arrived since the last fetch. "Scheduled fetch" in Settings fetches automatically (do the first fetch by hand)
-
-- **Fetching**: reads the inbox and Gmail's "Sent" (mail written in Gmail and mail sent from here); fetching itself changes nothing in Gmail. Mails are matched by Message-ID and never downloaded twice; a fetch that was stopped or failed continues where it left off next time
-- Nothing outside the inbox (such as archived mail) is read. Mails over 8 MB keep only their headers; for attachments only the file names are stored, and the files are downloaded from Gmail when opened; the text is stored as plain text
-- **Assigning**: tabs "To assign", "Assigned", "Ignored", "Excluded", "All" (plus "Sent", "Drafts", "Scheduled"). Pick a company to assign a mail; the sender's other unassigned mails go with it
-- **Auto-assign** (marked "auto"): the strongest evidence wins — ① the company name in the subject or sender name, the company name in the sender's domain (`recruit@sony.co.jp` → Sony), or an address written in the offer's contact field ② a sender you assigned by hand before (not job-site addresses) ③ the company name at the start of the text. A mail pointing at several companies is left alone, and mails you assigned, removed or ignored yourself are never changed automatically
-- **Exclude sender**: by address or by domain (including subdomains; public domains such as gmail.com only by address). The sender's existing and future mails move to "Excluded" and are left out of auto-assign. **No mail is deleted**, and it can be undone at any time
-- **Sync with Gmail** (in Settings, on by default): marking mails as read, archiving or deleting them on the mail page is written back to Gmail (deleted mails go to the Gmail trash), and read / archive changes made in Gmail come in at the next fetch. With "Company labels" on, mails assigned to a company get the Gmail label `OfferManager/<company>`. With sync off these actions change only this app, not Gmail
-- **Writing mail**: "Compose", or "Reply", "Reply all", "Forward" in an opened mail. Formatting, attachments (up to 25 MB in total) and a linked company can be set, and a mail left half-written is kept in "Drafts" automatically. After sending, "Undo" takes it back for the seconds set in "Undo send"; a mail set with "Schedule send" can be edited or put back into the drafts on the "Scheduled" tab. The "Sender name" and "Signature" in Settings are used for every mail written here
-
-### Schedule and calendar
-
-- **Schedule items**: Interview / Casual talk / Info session / Test / Aptitude test / Internship / Deadline / Other, as timed, all-day or deadline items, with place, meeting link, reminder and note
-- **Calendar**: a month or week view of every company's schedule items, reply deadlines and ES deadlines, plus the next 7 days. Click "🔔 Enable desktop notifications" at the top of the Calendar page and allow it in the browser; while the app's page is open, you are notified before each item
-- **Calendar sync**: two-way sync with Google Calendar or Apple Calendar (iCloud)
-  - Google: enable the Calendar API in your own Google Cloud project, create an OAuth client of type "Desktop app", enter its client ID and secret, and connect. Google sends you back to the app after signing in, so open the app at `localhost` or `127.0.0.1`
-  - iCloud: connects over CalDAV with your Apple ID and an app-specific password (`xxxx-xxxx-xxxx-xxxx`)
-  - A change on one side is copied to the other; when both changed, the newer one wins; deletions are synced too. Calendar events are imported only when their title names a company (recurring events are never imported)
-
-### Entry sheets
-
-- The "Entry sheets" page holds the **base version** with the common answers. On an offer's "ES" tab, "Create from the base" copies it into a **version for that company**, where you edit "Other content": each field can be rewritten for the company and position with "AI write" or shown next to the base with "Compare with base", and fields for this company alone can be added. A company version has a status (Draft / Submitted / Passed / Failed) and a deadline; deleting the offer deletes its version too
-- Comes with **standard items** modeled on Sony's form (basic information, education, other content (self-PR, research, motivation, programming languages), qualifications and awards). All are optional with no length limit (defined in [`backend/app/es_standard.py`](backend/app/es_standard.py))
-- The education and "Other content" sections are made of cards that can be added ("+ Add education", "+ Add module"), renamed, deleted and reordered by dragging
-- Input is **saved automatically** (with a character count)
-
-### Questions to ask
-
-Prepare for "Do you have any questions for us?" in interviews (逆質問).
-
-- Categories, general and company-specific questions, ★ key, search, copy
-- "Load suggestions" adds a starter set
-- "✦ Generate from research": the AI proposes questions based on that company's research report, the AI analysis of its messages and mails, and its video analysis (needs a research report; only the checked ones are added)
-
-## Updating
-
-If you got the app with `git clone`, any of these updates it to the latest version. Nothing is updated while files have local changes (commit them or `git stash` first).
-
-- **In the app**: Settings → System → **Update**. Pulls the latest code from GitHub, installs changed dependencies, restarts the backend and reloads the page (when started with the startup scripts)
-- **Automatic update checks** (every 1 / 3 / 7 days, default: daily): a new version is only announced in the sidebar, not installed
-- **Automatic updates** (default: off): a new version found by the automatic update check is installed right away, then the app restarts (needs automatic update checks on)
-- **From a terminal**: `windows-update.bat` (Windows, double-click) / `./mac-update.sh` (macOS). Shows what changed, asks, and restarts the app after updating
-
-## Data storage and privacy
-
-All data is stored on your computer, in `backend/data/` (with `OFFER_DB` set, the database and `images/`, `logos/` and `outbox_files/` are in the database's folder).
-
-| Path | Contents |
-|---|---|
-| `offers.db` | Database (offers, messages, mails, schedule, entry sheets, settings, …) |
-| `images/` | Uploaded images and videos |
-| `logos/` | Company logo thumbnails |
-| `outbox_files/` | Files attached while writing mail (drafts and mails waiting to be sent) |
-| `whisper/` | Speech recognition models |
-| `search_cache/` | Web search cache (one day) |
-| `*_profile/` | Chrome profiles for syncing (including the site logins) |
-| `*_sync.log`, `*_reply.log`, `*_action.log` | Logs of syncs, site message replies and approving / declining (a failure also leaves a screenshot `*_failed.png`) |
-
-**What leaves your computer**
-
-- The chosen AI (DeepSeek / OpenAI): the web pages read for company research, the messages and mails used for AI analysis, replies and learning your writing habits, entry sheet text when AI writes it, and video transcripts
-- Gmail (IMAP / SMTP), Google / iCloud calendars, OfferBox / TechOffer: only when you set them up and use them
-- GitHub: checking for and getting updates
-
-> [!CAUTION]
-> Job-site passwords, the Gmail app password, API keys and the like are stored **unencrypted** in the local database and are shown as-is on the Settings page. Don't save them on a shared computer, and never hand out or publish the `data` folder.
-
-**Backup**: quit the app, then copy the whole `data` folder.
-
-## For developers
-
-**Tech stack**
-
-- Frontend: Vue 3 + Vite + Vue Router + vue-i18n (dark theme, no UI library)
-- Backend: Python 3.10+ / FastAPI / Uvicorn
-- Database: SQLite
-- Browser automation: Playwright (driving the installed Chrome)
-- Transcription: faster-whisper
-
-**Project layout**
-
-```text
-offerTracker/
-├── backend/
-│   ├── app/
-│   │   ├── main.py            # FastAPI app; offer, settings and sync APIs
-│   │   ├── database.py        # SQLite schema and settings
-│   │   ├── research.py        # company research (scoring)
-│   │   ├── webresearch.py     # web search and page fetching
-│   │   ├── llm.py             # AI providers (DeepSeek / ChatGPT)
-│   │   ├── analyze.py         # AI analysis
-│   │   ├── auto_ai.py         # automatic analysis and research
-│   │   ├── schedules.py       # schedule
-│   │   ├── outbox.py          # reply drafts and the send queue
-│   │   ├── site_action.py     # approving / declining on the sites
-│   │   ├── mail*.py / gmail_sync.py  # Gmail fetch, send, assign, writing habits, sync with Gmail
-│   │   ├── media.py           # video / audio analysis
-│   │   ├── entry_sheets.py / es_standard.py      # entry sheets
-│   │   ├── questions.py       # questions to ask
-│   │   ├── sync_tasks.py      # scheduled sync and fetch
-│   │   ├── system.py          # version and updates
-│   │   ├── sync/              # OfferBox / TechOffer reading, replies, approve / decline (Chrome)
-│   │   └── calsync/           # Google / iCloud calendar sync
-│   ├── serve.py               # used by the startup scripts (restarts after an update)
-│   └── requirements.txt
-├── frontend/src/
-│   ├── views/                 # pages
-│   ├── components/
-│   └── i18n/                  # interface translations (ja / zh / en)
-├── docs/                      # getting-started guide (ja / zh-CN / en) and screenshots, also shown on the "User guide" page
-├── mac-start.sh / windows-start.bat
-└── mac-update.sh / windows-update.bat
-```
-
-**API**
-
-While the app runs, <http://localhost:10011/docs> lists every endpoint and lets you call them (Swagger UI). The main groups:
-
-| Path | Contents |
-|---|---|
-| `/api/offers`, `/api/events`, `/api/stats` | Offers, progress log, overview statistics |
-| `/api/messages`, `/api/images`, `/api/image-groups` | Messages, images / videos and video analysis |
-| `/api/sync`, `/api/sync-tasks` | Site sync, scheduled sync / fetch |
-| `/api/research` | Company research (single, batch, most-wanted-company benchmark) |
-| `/api/offers/{id}/analysis`, `/api/analyze/all` | AI analysis |
-| `/api/schedules` | Schedule |
-| `/api/offers/{id}/reply`, `/api/offers/{id}/outbox`, `/api/outbox` | Reply drafts and the send queue |
-| `/api/offers/{id}/site-action` | Approving / declining on the sites |
-| `/api/mail` | Gmail fetch, sending, assignment, excluded senders |
-| `/api/calendar` | Calendar sync |
-| `/api/entry-sheets` | Entry sheets |
-| `/api/questions` | Questions to ask |
-| `/api/ai` | AI provider sign-in, model list, test |
-| `/api/settings`, `/api/setup`, `/api/system` | Settings, first-run setup, version and updates |
-
-## Troubleshooting
-
-More answers in the [FAQ of the getting-started guide](docs/getting-started.en.md#17-frequently-asked-questions-faq).
-
-| Problem | Fix |
-|---|---|
-| Downloading Python / Node.js fails when starting | Check the network and start again, or install Python 3.10+ and Node.js (20.x from 20.19, or 22.12+) yourself |
-| Chrome does not open or the sync fails | Check that Google Chrome is installed and read `backend/data/<site>_sync.log` |
-| The Gmail connection test fails | Make sure you entered an app password and that IMAP is enabled in Gmail |
-| Signing in with ChatGPT fails | Close the sign-in page of other apps that use port 1455 / 1457 (such as Codex) and try again |
-| Updating does not work | Commit your local changes or `git stash` them, then try again |
+| Install, start, quit and update the app | [Chapter 2 Before you start](docs/getting-started.en.md#2-before-you-start), [Chapter 3 Starting, quitting and updating](docs/getting-started.en.md#3-starting-quitting-and-updating) |
+| Find out where each menu in the interface leads | [Chapter 5 A tour of the interface](docs/getting-started.en.md#5-a-tour-of-the-interface) |
+| Connect AI, job sites, mail and calendars | [Chapter 6 Settings](docs/getting-started.en.md#6-settings) |
+| Add offers (by sync or by hand) | [Chapter 7 Adding offers](docs/getting-started.en.md#7-adding-offers) |
+| Find, filter and compare all offers | [Chapter 8 Offer list](docs/getting-started.en.md#8-offer-list) |
+| Manage a company's status, schedule, files and notes | [Chapter 9 Offer detail page](docs/getting-started.en.md#9-offer-detail-page) |
+| Let AI research a company and collect to-dos from messages | [Chapter 10 AI features](docs/getting-started.en.md#10-ai-features) |
+| Send and receive mail, have AI draft replies | [Chapter 11 Mail](docs/getting-started.en.md#11-mail) |
+| See the schedules of all companies, set reminders | [Chapter 12 Calendar and reminders](docs/getting-started.en.md#12-calendar-and-reminders) |
+| See your overall progress at a glance | [Chapter 13 Overview (dashboard)](docs/getting-started.en.md#13-overview-dashboard) |
+| Write your ES and prepare a version for each company | [Chapter 14 Entry sheets](docs/getting-started.en.md#14-entry-sheets) |
+| Prepare the questions you ask at interviews | [Chapter 15 Questions to ask](docs/getting-started.en.md#15-questions-to-ask) |
+| Back up, move or erase your data | [Chapter 16 Where data is stored and backups](docs/getting-started.en.md#16-where-data-is-stored-and-backups) |
+| Run into a problem | [Chapter 17 Frequently asked questions (FAQ)](docs/getting-started.en.md#17-frequently-asked-questions-faq) |
+
+<details>
+<summary>Full contents</summary>
+
+1. [How to use this guide](docs/getting-started.en.md#1-how-to-use-this-guide)
+    - [1-1 The shortest path to get started](docs/getting-started.en.md#1-1-the-shortest-path-to-get-started)
+    - [1-2 What each chapter covers](docs/getting-started.en.md#1-2-what-each-chapter-covers)
+    - [1-3 Conventions used in this guide](docs/getting-started.en.md#1-3-conventions-used-in-this-guide)
+2. [Before you start](docs/getting-started.en.md#2-before-you-start)
+    - [2-1 What you need](docs/getting-started.en.md#2-1-what-you-need)
+    - [2-2 What you need only for some features](docs/getting-started.en.md#2-2-what-you-need-only-for-some-features)
+    - [2-3 Getting the app](docs/getting-started.en.md#2-3-getting-the-app)
+3. [Starting, quitting and updating](docs/getting-started.en.md#3-starting-quitting-and-updating)
+    - [3-1 Starting](docs/getting-started.en.md#3-1-starting)
+    - [3-2 If the app fails to start](docs/getting-started.en.md#3-2-if-the-app-fails-to-start)
+    - [3-3 Quitting](docs/getting-started.en.md#3-3-quitting)
+    - [3-4 Updating the app](docs/getting-started.en.md#3-4-updating-the-app)
+    - [3-5 Optional environment variables](docs/getting-started.en.md#3-5-optional-environment-variables)
+    - [3-6 Security notes](docs/getting-started.en.md#3-6-security-notes)
+4. [First-run setup](docs/getting-started.en.md#4-first-run-setup)
+    - [4-1 What the screen shows](docs/getting-started.en.md#4-1-what-the-screen-shows)
+    - [4-2 Steps](docs/getting-started.en.md#4-2-steps)
+    - [4-3 Things that may happen](docs/getting-started.en.md#4-3-things-that-may-happen)
+    - [4-4 After setup](docs/getting-started.en.md#4-4-after-setup)
+5. [A tour of the interface](docs/getting-started.en.md#5-a-tour-of-the-interface)
+    - [5-1 Parts of the sidebar](docs/getting-started.en.md#5-1-parts-of-the-sidebar)
+    - [5-2 Navigation items](docs/getting-started.en.md#5-2-navigation-items)
+    - [5-3 Badges on navigation items](docs/getting-started.en.md#5-3-badges-on-navigation-items)
+    - [5-4 Collapsing and expanding the sidebar](docs/getting-started.en.md#5-4-collapsing-and-expanding-the-sidebar)
+    - [5-5 The "New offer" button](docs/getting-started.en.md#5-5-the-new-offer-button)
+    - [5-6 The new version notice](docs/getting-started.en.md#5-6-the-new-version-notice)
+    - [5-7 When the window is narrow](docs/getting-started.en.md#5-7-when-the-window-is-narrow)
+    - [5-8 Messages in the bottom-right corner](docs/getting-started.en.md#5-8-messages-in-the-bottom-right-corner)
+    - [5-9 Confirmation dialogs](docs/getting-started.en.md#5-9-confirmation-dialogs)
+    - [5-10 Using the User guide page](docs/getting-started.en.md#5-10-using-the-user-guide-page)
+6. [Settings](docs/getting-started.en.md#6-settings)
+    - [6-1 Opening the Settings page and how saving works](docs/getting-started.en.md#6-1-opening-the-settings-page-and-how-saving-works)
+    - [6-2 General](docs/getting-started.en.md#6-2-general)
+    - [6-3 Job sites](docs/getting-started.en.md#6-3-job-sites)
+    - [6-4 Gmail](docs/getting-started.en.md#6-4-gmail)
+    - [6-5 Calendar sync](docs/getting-started.en.md#6-5-calendar-sync)
+    - [6-6 AI model](docs/getting-started.en.md#6-6-ai-model)
+    - [6-7 System](docs/getting-started.en.md#6-7-system)
+7. [Adding offers](docs/getting-started.en.md#7-adding-offers)
+    - [7-1 Syncing from a job site (OfferBox / TechOffer)](docs/getting-started.en.md#7-1-syncing-from-a-job-site-offerbox--techoffer)
+    - [7-2 Adding by hand](docs/getting-started.en.md#7-2-adding-by-hand)
+8. [Offer list](docs/getting-started.en.md#8-offer-list)
+    - [8-1 Filtering and sorting](docs/getting-started.en.md#8-1-filtering-and-sorting)
+    - [8-2 Each column of the table](docs/getting-started.en.md#8-2-each-column-of-the-table)
+9. [Offer detail page](docs/getting-started.en.md#9-offer-detail-page)
+    - [9-1 Opening the page and its layout](docs/getting-started.en.md#9-1-opening-the-page-and-its-layout)
+    - [9-2 Header information and buttons](docs/getting-started.en.md#9-2-header-information-and-buttons)
+    - [9-3 Selection status](docs/getting-started.en.md#9-3-selection-status)
+    - [9-4 Tabs at a glance](docs/getting-started.en.md#9-4-tabs-at-a-glance)
+    - [9-5 Overview tab](docs/getting-started.en.md#9-5-overview-tab)
+    - [9-6 Schedule tab](docs/getting-started.en.md#9-6-schedule-tab)
+    - [9-7 Images / Videos tab](docs/getting-started.en.md#9-7-images--videos-tab)
+    - [9-8 Notes tab](docs/getting-started.en.md#9-8-notes-tab)
+    - [9-9 Accepting or declining an offer on the job site](docs/getting-started.en.md#9-9-accepting-or-declining-an-offer-on-the-job-site)
+10. [AI features](docs/getting-started.en.md#10-ai-features)
+    - [10-1 Before you start](docs/getting-started.en.md#10-1-before-you-start)
+    - [10-2 Company research](docs/getting-started.en.md#10-2-company-research)
+    - [10-3 AI analysis](docs/getting-started.en.md#10-3-ai-analysis)
+    - [10-4 Messages tab](docs/getting-started.en.md#10-4-messages-tab)
+    - [10-5 Video and audio analysis](docs/getting-started.en.md#10-5-video-and-audio-analysis)
+    - [10-6 Automatic processing](docs/getting-started.en.md#10-6-automatic-processing)
+    - [10-7 When the AI fails](docs/getting-started.en.md#10-7-when-the-ai-fails)
+11. [Mail](docs/getting-started.en.md#11-mail)
+    - [11-1 Before you start](docs/getting-started.en.md#11-1-before-you-start)
+    - [11-2 Fetching mail](docs/getting-started.en.md#11-2-fetching-mail)
+    - [11-3 Does fetching mail change Gmail?](docs/getting-started.en.md#11-3-does-fetching-mail-change-gmail)
+    - [11-4 Layout of the Mail page](docs/getting-started.en.md#11-4-layout-of-the-mail-page)
+    - [11-5 Assigning mail to companies](docs/getting-started.en.md#11-5-assigning-mail-to-companies)
+    - [11-6 Mail in the offer details](docs/getting-started.en.md#11-6-mail-in-the-offer-details)
+    - [11-7 Replying, forwarding and composing](docs/getting-started.en.md#11-7-replying-forwarding-and-composing)
+    - [11-8 Replying and drafting with AI](docs/getting-started.en.md#11-8-replying-and-drafting-with-ai)
+    - [11-9 Scheduled sending and the outbox](docs/getting-started.en.md#11-9-scheduled-sending-and-the-outbox)
+    - [11-10 Replying to messages on job sites](docs/getting-started.en.md#11-10-replying-to-messages-on-job-sites)
+    - [11-11 AI learning your writing habits](docs/getting-started.en.md#11-11-ai-learning-your-writing-habits)
+    - [11-12 Things to keep in mind](docs/getting-started.en.md#11-12-things-to-keep-in-mind)
+12. [Calendar and reminders](docs/getting-started.en.md#12-calendar-and-reminders)
+    - [12-1 Opening the calendar and the page layout](docs/getting-started.en.md#12-1-opening-the-calendar-and-the-page-layout)
+    - [12-2 Viewing a day and a schedule](docs/getting-started.en.md#12-2-viewing-a-day-and-a-schedule)
+    - [12-3 Adding, editing and deleting schedules on the Calendar page](docs/getting-started.en.md#12-3-adding-editing-and-deleting-schedules-on-the-calendar-page)
+    - [12-4 Reminders and desktop notifications](docs/getting-started.en.md#12-4-reminders-and-desktop-notifications)
+    - [12-5 Behavior after syncing with an external calendar](docs/getting-started.en.md#12-5-behavior-after-syncing-with-an-external-calendar)
+13. [Overview (dashboard)](docs/getting-started.en.md#13-overview-dashboard)
+    - [13-1 Companies to deal with](docs/getting-started.en.md#13-1-companies-to-deal-with)
+    - [13-2 The five number cards](docs/getting-started.en.md#13-2-the-five-number-cards)
+    - [13-3 By status](docs/getting-started.en.md#13-3-by-status)
+    - [13-4 Offers received per month](docs/getting-started.en.md#13-4-offers-received-per-month)
+    - [13-5 Source performance](docs/getting-started.en.md#13-5-source-performance)
+    - [13-6 Upcoming schedule](docs/getting-started.en.md#13-6-upcoming-schedule)
+    - [13-7 Reply deadlines](docs/getting-started.en.md#13-7-reply-deadlines)
+    - [13-8 Next actions](docs/getting-started.en.md#13-8-next-actions)
+14. [Entry sheets](docs/getting-started.en.md#14-entry-sheets)
+    - [14-1 How the base version and company versions relate](docs/getting-started.en.md#14-1-how-the-base-version-and-company-versions-relate)
+    - [14-2 Layout of the "Entry sheets" page](docs/getting-started.en.md#14-2-layout-of-the-entry-sheets-page)
+    - [14-3 Filling in and auto-save](docs/getting-started.en.md#14-3-filling-in-and-auto-save)
+    - [14-4 The "Basic information" section](docs/getting-started.en.md#14-4-the-basic-information-section)
+    - [14-5 The "Education" section](docs/getting-started.en.md#14-5-the-education-section)
+    - [14-6 The "Other content" section](docs/getting-started.en.md#14-6-the-other-content-section)
+    - [14-7 Adding, renaming, reordering and deleting cards](docs/getting-started.en.md#14-7-adding-renaming-reordering-and-deleting-cards)
+    - [14-8 Creating a company version on the offer detail page](docs/getting-started.en.md#14-8-creating-a-company-version-on-the-offer-detail-page)
+    - [14-9 The company version editor](docs/getting-started.en.md#14-9-the-company-version-editor)
+    - [14-10 Comparing with the base version and restoring](docs/getting-started.en.md#14-10-comparing-with-the-base-version-and-restoring)
+    - [14-11 Adding and deleting modules for this company only](docs/getting-started.en.md#14-11-adding-and-deleting-modules-for-this-company-only)
+    - [14-12 Rewriting for a company with AI](docs/getting-started.en.md#14-12-rewriting-for-a-company-with-ai)
+    - [14-13 Deleting and re-creating a company version](docs/getting-started.en.md#14-13-deleting-and-re-creating-a-company-version)
+    - [14-14 Things to keep in mind](docs/getting-started.en.md#14-14-things-to-keep-in-mind)
+15. [Questions to ask](docs/getting-started.en.md#15-questions-to-ask)
+    - [15-1 How to open it](docs/getting-started.en.md#15-1-how-to-open-it)
+    - [15-2 Page layout](docs/getting-started.en.md#15-2-page-layout)
+    - [15-3 General questions and company questions](docs/getting-started.en.md#15-3-general-questions-and-company-questions)
+    - [15-4 Loading suggested questions](docs/getting-started.en.md#15-4-loading-suggested-questions)
+    - [15-5 Adding a question](docs/getting-started.en.md#15-5-adding-a-question)
+    - [15-6 Editing, marking as key, copying and deleting](docs/getting-started.en.md#15-6-editing-marking-as-key-copying-and-deleting)
+    - [15-7 Viewing by scope: general questions and company questions](docs/getting-started.en.md#15-7-viewing-by-scope-general-questions-and-company-questions)
+    - [15-8 Searching and filtering](docs/getting-started.en.md#15-8-searching-and-filtering)
+    - [15-9 The order of questions](docs/getting-started.en.md#15-9-the-order-of-questions)
+    - [15-10 Generating company questions from research with AI](docs/getting-started.en.md#15-10-generating-company-questions-from-research-with-ai)
+    - [15-11 Recording their answers](docs/getting-started.en.md#15-11-recording-their-answers)
+    - [15-12 Things to keep in mind](docs/getting-started.en.md#15-12-things-to-keep-in-mind)
+16. [Where data is stored and backups](docs/getting-started.en.md#16-where-data-is-stored-and-backups)
+    - [16-1 Where the data is stored](docs/getting-started.en.md#16-1-where-the-data-is-stored)
+    - [16-2 What is in the data folder](docs/getting-started.en.md#16-2-what-is-in-the-data-folder)
+    - [16-3 Backing up](docs/getting-started.en.md#16-3-backing-up)
+    - [16-4 Restoring from a backup](docs/getting-started.en.md#16-4-restoring-from-a-backup)
+    - [16-5 Moving to another computer or folder](docs/getting-started.en.md#16-5-moving-to-another-computer-or-folder)
+    - [16-6 Resetting (clearing all data)](docs/getting-started.en.md#16-6-resetting-clearing-all-data)
+    - [16-7 Privacy notes](docs/getting-started.en.md#16-7-privacy-notes)
+17. [Frequently asked questions (FAQ)](docs/getting-started.en.md#17-frequently-asked-questions-faq)
+    - [17-1 Starting and updating](docs/getting-started.en.md#17-1-starting-and-updating)
+    - [17-2 First-run setup and the interface](docs/getting-started.en.md#17-2-first-run-setup-and-the-interface)
+    - [17-3 AI setup](docs/getting-started.en.md#17-3-ai-setup)
+    - [17-4 Syncing offers](docs/getting-started.en.md#17-4-syncing-offers)
+    - [17-5 Offer list and details](docs/getting-started.en.md#17-5-offer-list-and-details)
+    - [17-6 Company research and AI analysis](docs/getting-started.en.md#17-6-company-research-and-ai-analysis)
+    - [17-7 Mail](docs/getting-started.en.md#17-7-mail)
+    - [17-8 Calendar and reminders](docs/getting-started.en.md#17-8-calendar-and-reminders)
+    - [17-9 Entry sheets and questions to ask](docs/getting-started.en.md#17-9-entry-sheets-and-questions-to-ask)
+
+</details>
 
 ## Notes
 
-- This is an unofficial tool for personal use and is not affiliated with OfferBox, TechOffer or any other service. Check each site's terms of use and use it at your own risk. Sync and replies may stop working when a site changes its pages
-- AI analysis and company research are for reference only. Always confirm important information such as pay and selection dates with what the company tells you
-- By default only the computer running the app can open it. After "Allow other devices" is turned on in Settings → System, other devices on the same local network can open it too; the app has no login protection, so turn it on only on networks you trust
+- Job-site passwords, the Gmail app password, API keys and so on are stored **in plain text** in the local database. Do not save them on a shared computer, and never share the `backend/data` folder
+- By default only the computer running the app can open it. After "Allow other devices" is turned on in Settings → System, other devices on the same network can open it too; the app has no login password, so turn it on only on networks you trust
+- This is an unofficial tool for personal use, not affiliated with OfferBox, TechOffer or any other service. Check each site's terms of use; use it at your own risk
+- AI analysis and research results are for reference only; rely on the company's own notices for important details
+- For developers: Vue 3 + Vite frontend, Python / FastAPI backend, SQLite; while running, <http://localhost:10011/docs> lists every API

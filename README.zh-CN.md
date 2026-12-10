@@ -3,72 +3,22 @@
 [日本語](README.md) · **中文** · [English](README.en.md)
 
 在自己电脑上运行的 Web 应用，把求职中收到的 Offer（スカウト）集中管理在一处。
-从 OfferBox、TechOffer 导入 Offer 和消息，用 AI 做公司背调、整理待办、起草回复，自动分配 Gmail 邮件，管理日程并与日历同步，还能准备エントリーシート和面谈提问（逆質問）。
 
 ![概览（仪表盘）](docs/images/getting-started/16-dashboard.png)
 
-> [!TIP]
-> 第一次使用请看带截图的 **[入门指南](docs/getting-started.zh-CN.md)**，按顺序介绍了启动、首次设置和各项配置。同样的内容也可以在应用左侧菜单的 **「使用手册」** 页面阅读。
-
-- **所有数据都保存在本机**（SQLite），不需要注册任何云端账号
-- **界面语言**：日本語 / 中文 / English（AI 的输出语言可以单独选择）
-- **支持的系统**：macOS / Windows
-
-## 目录
-
-- [主要功能](#主要功能)
-- [运行环境](#运行环境)
-- [安装与启动](#安装与启动)
-- [首次设置与配置](#首次设置与配置)
-- [功能详解](#功能详解)
-  - [Offer 管理](#offer-管理)
-  - [与 OfferBox / TechOffer 同步](#与-offerbox--techoffer-同步)
-  - [AI 功能](#ai-功能)
-  - [邮件（Gmail）](#邮件gmail)
-  - [日程与日历](#日程与日历)
-  - [エントリーシート](#エントリーシート)
-  - [面谈提问](#面谈提问)
-- [更新](#更新)
-- [数据存储与隐私](#数据存储与隐私)
-- [开发者信息](#开发者信息)
-- [常见问题](#常见问题)
-- [注意事项](#注意事项)
-
 ## 主要功能
 
-| 功能 | 说明 |
-|---|---|
-| **概览（仪表盘）** | Offer 数量、状态分布、每月收到数、各来源内定率、即将到来的日程、回复截止、待办行动一目了然 |
-| **Offer 列表** | 搜索、筛选、按背调评分排序、未读标记 |
-| **Offer 详情** | 用「概览」「日程」「公司背调」「ES」「AI 分析」「消息」「邮件」「图片 / 视频」「备注」标签页汇总每家公司的信息 |
-| **求职网站同步** | 从 OfferBox、TechOffer 导入 Offer、募集要项和消息（手动 / 定时）。也能在网站上接受・辞退 Offer、回复消息 |
-| **AI 公司背调** | 联网搜索薪资待遇、工作环境、口碑，生成带出处的报告和 0–100 分的评分 |
-| **AI 分析** | 读取消息和邮件，列出还没处理的待办、日程、等对方回复的事项、会社マイページ的登录信息 |
-| **起草与发送回复** | AI 起草邮件 / 站内消息，确认后立即发送或定时发送 |
-| **视频 / 音频分析** | 在本机把说明会录像等转成文字，由 AI 总结要点、注意事项和可以问的问题 |
-| **邮件（Gmail）** | 读取收件箱和已发送邮件，自动分配到各家公司；可以写信、回复、转发，已读・归档・删除与 Gmail 同步 |
-| **日程与日历** | 管理面试、说明会、截止日期，用桌面通知提醒；与 Google / iCloud 日历双向同步 |
-| **エントリーシート** | 基础版加各公司的专用版（可用 AI 按公司改写），输入自动保存 |
-| **面谈提问** | 整理面试时要问的问题，可根据公司背调、消息和邮件的 AI 分析、视频分析生成针对该公司的问题 |
-| **使用手册** | 在应用内阅读入门指南（跟随界面语言显示日本語 / 中文 / English） |
+- **Offer 管理**：列表、详情、状态与进展、图片 / 视频、备注
+- **求职网站同步**：从 OfferBox、TechOffer 导入 Offer 和消息，在应用里回复、接受・辞退
+- **AI**（DeepSeek 或 ChatGPT）：公司背调与评分、整理待办、起草回复、视频 / 音频总结、面谈提问
+- **邮件**：Gmail 收发，自动按公司分配
+- **日程**：面试和截止日期提醒，与 Google / iCloud 日历双向同步
+- **エントリーシート**：基础版和各公司专用版
+- 所有数据保存在本机（SQLite）；界面语言：日本語 / 中文 / English；支持 macOS / Windows
 
-AI 可以选 **DeepSeek**（API Key）或 **ChatGPT**（用 ChatGPT 账号登录）。不配置 AI 也能使用 Offer 管理、同步、邮件、日程、ES 等基本功能。
+## 快速开始
 
-## 运行环境
-
-| 需要 | 用途 |
-|---|---|
-| macOS 或 Windows | — |
-| [Python](https://www.python.org/downloads/) **3.10 及以上** | 后端（没有时启动脚本自动下载） |
-| [Node.js](https://nodejs.org/)（含 npm）**20.19 及以上的 20.x，或 22.12 及以上** | 前端（没有或版本不符时启动脚本自动下载） |
-| [Google Chrome](https://www.google.com/chrome/) | 与 OfferBox / TechOffer 同步、回复、接受 / 辞退 |
-| [Git](https://git-scm.com/) | 获取代码和应用内更新 |
-
-按需准备：DeepSeek API Key 或 ChatGPT 账号、OfferBox / TechOffer 账号、Gmail 应用专用密码、Google Cloud 的 OAuth 客户端或 Apple 的 App 专用密码。
-
-## 安装与启动
-
-复制下面一行命令运行，就会下载代码并启动（需要先安装 [Git](https://git-scm.com/)）。
+需要先安装 [Git](https://git-scm.com/) 和 [Google Chrome](https://www.google.com/chrome/)。Python 和 Node.js 不用自己装，启动脚本会自动准备。
 
 **macOS**（终端）
 
@@ -82,317 +32,178 @@ git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && 
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-以后再启动时，直接运行 / 双击 `offerTracker` 文件夹里的 `mac-start.sh`（macOS）或 `windows-start.bat`（Windows）。
+首次启动要几分钟。启动完成后在浏览器打开 **<http://localhost:10010>**，按「欢迎使用」界面选好语言和学历即可开始。
 
-- 首次运行会自动安装依赖（需要几分钟）。电脑里没有 Python 3.10+ 或 Node.js（或版本太低）时，先自动下载到项目里的 `.tools/`；Python 依赖装在项目里的 `.venv`
-- 在同一个窗口中启动后端（<http://localhost:10011>）和前端（<http://localhost:10010>）
-- 在浏览器中打开 **<http://localhost:10010>**
-- 关闭窗口或按 **Ctrl + C** 同时停止前后端
+以后再启动时，运行 `offerTracker` 文件夹里的 `mac-start.sh` / `windows-start.bat`。详细说明见手册[第 3 章](docs/getting-started.zh-CN.md#3-启动退出与更新)。
 
-> [!IMPORTANT]
-> 定时同步、定时获取邮件、自动 AI 分析、定时发送等自动处理**只在应用运行期间**工作。
+## 使用手册
 
-## 首次设置与配置
+带截图的完整说明在 **[使用手册](docs/getting-started.zh-CN.md)**，可以直接在 GitHub 上阅读；应用左侧菜单的「使用手册」页面也是同样的内容。
 
-第一次打开时会显示「欢迎使用」界面，选择**语言**（界面语言和 AI 输出语言）和**学历**（学士 / 修士 / 博士，默认修士，公司背调时用来选取对比的新卒初任给档位）。之后都可以在「设置」里修改。
-
-「设置」页各部分（输入框在点击框外或按 Enter 后自动保存）：
-
-| 部分 | 内容 |
+| 想做的事 | 看哪一章 |
 |---|---|
-| 常规 | 界面语言（按浏览器保存）、AI 输出语言、学历、最想去的公司（以该公司的背调分为 100，其他公司按比例换算） |
-| AI 模型 | 选择 DeepSeek / ChatGPT、API Key 或登录、模型、测试（对话和联网搜索）、自动分析邮件和消息、自动公司背调 |
-| 求职网站 | OfferBox / TechOffer 账号（可选，保存后同步时在后台自动登录，不弹出窗口）、定时同步间隔 |
-| Gmail 邮箱 | 地址和应用专用密码、测试连接、发件人名称、签名、撤销发送、与 Gmail 同步、公司标签、AI 写信习惯、定时获取 |
-| 日历同步 | 连接 Google 日历 / Apple 日历（iCloud）、同步到哪个日历、定时同步 |
-| 系统管理 | 当前版本、更新系统、自动检查更新、自动更新 |
-
-详细步骤见 [入门指南](docs/getting-started.zh-CN.md#6-设置)。
-
-### 环境变量（可选）
-
-| 变量 | 说明 |
-|---|---|
-| `OFFER_DB` | 数据库路径（默认 `backend/data/offers.db`）。`images/`、`logos/`、`outbox_files/` 放在数据库所在目录；日志、`*_profile/`、`whisper/`、`search_cache/` 仍在 `backend/data` |
-| `DEEPSEEK_API_KEY` | DeepSeek API Key，优先于设置页的值（需重启后端） |
-| `DEEPSEEK_MODEL` | 尚未在设置页选择模型时的默认模型（默认 `deepseek-chat`） |
-| `DEEPSEEK_BASE_URL` | DeepSeek API 地址（默认 `https://api.deepseek.com`） |
-
-## 功能详解
-
-### Offer 管理
-
-**概览**：全部 Offer / 进行中 / 面谈・选考中 / 内定 / 近 7 天新增、需要处理的公司（有新消息、新邮件或未确认的待办）、状态分布、每月收到 Offer（近 6 个月）、来源效果（进入面谈+、内定、内定率）、即将到来的日程、回复截止、待办行动。
-
-**Offer 列表**
-
-- 搜索（公司、职位、标签、备注），按状态（进行中 / 全部）、来源、公司性质筛选
-- 排序：收到日期 / 最近更新 / 截止日期 / 月收 / 意向度 / 背调评分
-- 公司 logo、新消息 / 新邮件标记、背调判定为派遣・SES 的标记、最近的日程
-- 列表每行的「背调」按钮：点击后加入背调队列，依次调查
-
-**Offer 详情**
-
-- 标签页：「概览」「日程」「公司背调」「ES」「AI 分析」「消息」「邮件」「图片 / 视频」「备注」
-- 基本信息、公司性质（想去 / 关注 / 练手）、意向度（★1–5）、会社マイページ（网址・账号・密码）、下一步行动、进展记录
-- 图片和视频可以分组保存，视频和音频可以[交给 AI 分析](#视频与音频分析)
-- 状态只能向前推进（「选考中」和「暂挂」可以互相切换），每次变更自动写入进展记录。「内定」状态下点「下一步：已接受 →」设为已接受；顶部的「拒绝」「被拒绝」「结束」按钮可以在任何进行中的阶段结束 Offer
-
-```text
-考虑中 → 选考中 ⇄ 暂挂 → 内定 → 已接受
-任何进行中的阶段 → 已拒绝 / 被拒绝 / 已结束
-```
-
-也可以手动添加（左侧菜单的「新增 Offer」，只有公司名必填）。
-
-### 与 OfferBox / TechOffer 同步
-
-在「设置」→「求职网站」中，点 OfferBox 或 TechOffer 一栏的「⟳ 立即同步」：
-
-1. 启动同步专用的 Chrome（独立于平时用的 Chrome 配置，保存在 `backend/data/*_profile`）
-2. 登录：设置里保存了账号和密码时，在后台自动登录，不显示窗口，按钮上显示进度；没有保存时弹出 Chrome 窗口和同步对话框，在窗口里手动登录
-3. 读取 Offer 列表、募集要项（初任给等）和消息并保存，然后关闭 Chrome
-
-- 同步对话框里可以点「后台运行」关闭对话框。设置里的「定时同步」（每 30 分钟到每 24 小时）在后台运行，需要保存账号和密码
-- 按网站上的 ID 去重：新 Offer 自动新增；已有的 Offer 更新回复截止日期、网址和网站状态。工作地点、职位、标签只在为空时填入，不会覆盖你编辑过的内容
-- 网站状态变化时，只有在你没手动改过状态的情况下才会推进本地状态（不会倒退）
-- 读取时 OfferBox 会打开消息会话，TechOffer 只在需要时打开 Offer 页面，因此**在网站上会变成已读**；同步来的新消息在本应用里标为未读
-- 出错时查看 `backend/data/<网站名>_sync.log`（如 `offerbox_sync.log`）
-
-**写入网站的操作**（仅在你确认后执行）：
-
-- **回复消息**：把 AI 起草的回复填进网站的消息框并发送
-- **接受・辞退 Offer**：Offer 在网站上等待回复时，Offer 详情里会显示回复卡片，可以点「接受」（OfferBox 的「承認する」、TechOffer 的「受諾する」，TechOffer 还要选回答并可附言）或「辞退」（选择辞退理由并可附言）
-
-两者都会进入发送队列，由后台的 Chrome 执行。无法确认是否成功的会标为「失败」，**为了防止重复发送，不会自动重试**。
-
-### AI 功能
-
-在「设置 → AI 模型」选择使用的 AI：
-
-| AI | 认证方式 | 说明 |
-|---|---|---|
-| DeepSeek | 在 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建的 API Key（`sk-…`） | 按量计费，需要先充值 |
-| ChatGPT | 点「登录 ChatGPT」，用自己的 ChatGPT 账号登录 | 使用你自己订阅的额度；登录时会用到本机的 1455 或 1457 端口 |
-
-模型从下拉列表中选择（配置 API Key 或登录后获取）。点「测试」可以同时检查对话和联网搜索。AI 的结果按「AI 输出语言」输出。
-
-#### 公司背调
-
-在 Offer 详情的「公司背调」标签页，或列表页每行的「背调」按钮运行。每家公司约 1–5 分钟，在后台运行。
-
-- **调查方式**：用所选 AI 的联网搜索（DeepSeek Search API 或 ChatGPT 的联网搜索）查找公司，识别并抓取官网（会社概要、採用、福利厚生、数字で見る等），再读取 Mynavi、OpenWork、就活会議、転職会議、エン評判等页面。AI 先逐页提取事实，再汇总成报告；正文中的 `[n]` 链接到来源网页。搜索结果缓存一天（`backend/data/search_cache`）
-- **一手资料**：同步下来的募集要项和公司消息也会一起交给 AI。OfferBox 有结构化薪资表时，月薪、基本给、固定残業代直接取自募集要项
-- **报告内容**：就职信息（平均年收、初任给、赏与、加班、有休取得率、离职率 / 勤续年数、平均年龄、远程制度、福利）、薪资卡片（月薪总额、基本给 + 手当、赏与月数、预估首年年收、住房支援、对比新卒基准）、公司概况、财务、口碑、优点 / 风险、面谈时建议确认的问题，以及是否为派遣 / SES 公司的判定和依据
-- **数字核查**：计分用到的数字会与来源原文核对，原文里找不到的不显示也不计分；只出自员工口碑的薪资金额也不计入薪资分
-- **AI 记录**：可以查看与 AI 的完整交流（提示词、思考过程、输出），并导出 JSON
-- 报告按公司名保存，同名公司的多条 Offer 共用一份
-
-**评分**：6 个维度各 0–10 分，按权重换算为 0–100 总分（S ≥ 90，A ≥ 80，B ≥ 65，C ≥ 50，其余 D）。没有依据的维度不计入总分，报告会显示「数据依据」的占比。
-
-| 维度 | 权重 | 计分方式 |
-|---|---|---|
-| 薪资待遇 | 25% | 数据：（基本给 + 手当 + 住宅补贴）× 12 + 基本给 × 赏与月数，与按同样方式计算的厚生劳动省《令和7年赁金构造基本统计调查》新卒初任给（学士按大学卒 262,300 円，修士・博士按大学院卒 299,000 円）比较。平均水平 7 分，高 12% 满分；固定残業代不计，赏与未知按 4 个月 |
-| 工作生活平衡 | 20% | 数据：月均加班、年间休日、有休取得率（或天数） |
-| 经营稳定性 | 20% | 数据：离职率、平均勤续年数、员工数 |
-| 前景与个人成长 | 15% | AI：按写明的评分标准判断 |
-| 口碑与企业文化 | 15% | 数据：口碑评分（5 分制） |
-| 外国人友好度 | 5% | AI：按写明的评分标准判断 |
-
-数据计分是把各项指标在锚点之间线性插值后取平均。锚点校准为横河レンタ・リース水平（年休 127 天、加班 15.9 小时、有休 72%、离职率 2%、平均勤续 17.4 年、870 人、口碑 3.7–4.0）约 90 分；缺少指标的维度由 AI 判断。参数在 [`backend/app/research.py`](backend/app/research.py) 的 `DIMENSIONS` / `METRICS` / `SALARY_BASELINE` / `SALARY_SCORE_SLOPE`。设置了「最想去的公司」时，还会显示以该公司为 100 的相对分。
-
-> [!NOTE]
-> DeepSeek Search API 按成功的查询计费（约 0.75 美元 / 1000 次，一次背调约 15–25 次查询）。
-
-#### AI 分析（整理待办）
-
-在 Offer 详情的「AI 分析」标签页，把这家公司的消息和邮件放在一起读，整理出：
-
-- **待办**：带截止日期和优先级。读完点「已确认」即可折叠；需要发邮件的待办可以直接让 AI 起草邮件
-- **日程**：面试、说明会等时间，核对后加入日程，或忽略
-- **等对方**：正在等公司回复的事项
-- **会社マイページ**：读出邮件里的网址、账号、密码，一键填入会社マイページ卡片
-
-已经发出的回复、已登记的日程和エントリーシート也会告诉 AI，所以做完的事不会再列出来。第二次起只把还没读过的消息和邮件交给 AI（「从头分析」会全部重新分析）。概览的「需要处理的公司」里会显示每家公司还没确认的待办数量。打开设置里的「自动分析邮件和消息」后，每次导入新消息或新邮件都会自动分析。
-
-#### 起草与发送回复
-
-在 Offer 详情里可以写邮件（Gmail）或站内消息（OfferBox / TechOffer）。
-
-- 写下要说的事，或留空让 AI 根据往来和 AI 分析判断，AI 会起草主题和正文
-- 可以用「更简洁」「更礼貌」「日语更自然」等预设或自由指令微调，也可以只改写选中的部分
-- 草稿可以保存，**确认之前不会发送**。可立即发送或定时发送；应用关闭期间到时间的，下次启动时发送
-- 邮件通过 Gmail SMTP（与读取邮件相同的应用专用密码）发送，消息通过 Chrome 发送
-
-#### 视频与音频分析
-
-上传到「图片 / 视频」标签页的说明会录像等，会在本机用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper) 转成文字（不需要 ffmpeg），再由 AI 总结视频类型、概要、要点（带时间点）、注意事项、可以问的问题和需要做的事。
-
-- **只把文字稿发给 AI**，视频本身不会上传
-- 语音识别模型（默认 small）首次使用时下载到 `backend/data/whisper/`
-- 一次只转写一个文件；可以只重做 AI 分析，也可以从转写开始重做
-- 视频里要求你做的事（如「请另行发邮件联系」）也会加入 AI 分析的待办
-
-#### 自动处理
-
-| 开关 | 作用 |
-|---|---|
-| 自动分析邮件和消息 | 开启时先确认：会马上分析所有还有未分析邮件或消息的公司（产生 API 费用）。之后每导入新消息或新邮件，自动对该公司做 AI 分析 |
-| 自动公司背调 | 开启之后新增的 Offer 自动做公司背调（之前的 Offer 在列表中点每行的「背调」） |
-
-### 邮件（Gmail）
-
-1. 在 [Google 账号 → 安全性](https://myaccount.google.com/security) 开启两步验证，再创建[应用专用密码](https://myaccount.google.com/apppasswords)（不是 Google 账号密码）
-2. 在「设置 → Gmail 邮箱」填写地址和应用专用密码，点「测试连接」确认
-3. 在「邮件」页点「首次获取」读取收件箱里的全部邮件；之后点「获取新邮件」只读上次之后新收到的。设置里的「定时获取」可以自动获取（第一次需手动获取）
-
-- **获取**：读取收件箱和 Gmail 的「已发送」（在 Gmail 里写的和从这里发出的邮件）；获取本身不会改变 Gmail 里的邮件。按 Message-ID 去重，已读取的不会重复下载；中途停止或出错时，下次会从原来的位置继续
-- 收件箱之外（已归档的邮件等）读不到。超过 8 MB 的邮件只保存头部；附件只记录文件名，打开时从 Gmail 下载；正文以纯文本保存
-- **分配**：用「待分配」「已分配」「已忽略」「已剔除」「全部」标签管理（另有「已发送」「草稿」「定时」）。选择公司即可分配，同一发件人的其他待分配邮件会一起归入
-- **自动分配**（标「自动」）：按证据从强到弱 ① 主题、发件人名里的公司名，发件域名中的公司名（`recruit@sony.co.jp` → Sony），Offer 联系人里写的地址 ② 以前手动分配过的同一发件人（招聘网站的地址除外） ③ 正文开头的公司名。指向多家公司的邮件不自动分配；你手动分配、移出或忽略过的邮件不会被自动改动
-- **剔除发件人**：按地址或按域名（含子域名；gmail.com 等公共邮箱只能按地址）剔除后，该发件人已有的和以后的邮件都进入「已剔除」，不参与自动分配。**不会删除邮件**，随时可以取消
-- **与 Gmail 同步**（设置里，默认开启）：在邮件页标为已读、归档、删除会写回 Gmail（删除的邮件进 Gmail 的垃圾箱），在 Gmail 里改的已读和归档也会在获取时同步过来；「公司标签」开启时，归入公司的邮件在 Gmail 里加上「OfferManager/公司名」标签。关闭同步后这些操作只改本地，不动 Gmail
-- **写邮件**：点「写邮件」，或在打开的邮件里「回复」「全部回复」「转发」。可以设置格式、添加附件（合计 25 MB 以内）、选择关联公司；写到一半的邮件自动存进「草稿」。设置里的「撤销发送」秒数内可以点「撤销」取消发送；「定时发送」的邮件在「定时」标签里可以修改或放回草稿。设置里的「发件人名称」「签名」用于每封从这里写的邮件
-
-### 日程与日历
-
-- **日程**：面试 / 面谈 / 说明会 / 笔试・测试 / 适性检查 / 实习 / 截止 / 其他。分定时、全天、截止三种形式，可设置地点、会议链接、提醒和备注
-- **日历**：按月或按周显示所有公司的日程、回复截止和 ES 截止，并列出接下来 7 天的日程。点日历页顶栏的「🔔 开启桌面通知」并在浏览器里允许后，应用页面开着时会在日程前发出通知
-- **日历同步**：与 Google 日历或 Apple 日历（iCloud）双向同步
-  - Google：在自己的 Google Cloud 项目里启用 Calendar API，创建类型为「桌面应用」的 OAuth 客户端，填入客户端 ID 和密钥后连接。认证完成后会跳回本应用，所以请用 `localhost` 或 `127.0.0.1` 打开应用
-  - iCloud：用 Apple ID 和 App 专用密码（`xxxx-xxxx-xxxx-xxxx`）通过 CalDAV 连接
-  - 只有一边变了就复制到另一边，两边都变了以较新的为准；删除也会同步。日历里的事件只导入标题含公司名的（不导入重复事件）
-
-### エントリーシート
-
-- 「ES 报名表」页填写通用内容的**基础版**。在 Offer 详情的「ES」标签页点「从基础版创建」，复制出这家公司的**专用版**来修改「其他内容」：每一栏都可以用「AI 生成」按这家公司和职位改写、「对照基础版」，也可以添加只属于这家公司的栏目。专用版可以设置状态（草稿 / 已提交 / 通过 / 未通过）和提出期限；删除 Offer 时它的专用版一起删除
-- 内置参照索尼表单的**标准内容**（基本信息、学历、其他内容（自我 PR、研究、志望动机、编程语言）、所获资格・获奖经历），全部非必填，没有字数限制（定义在 [`backend/app/es_standard.py`](backend/app/es_standard.py)）
-- 学历和「其他内容」部分是卡片式的，可以添加（「＋ 添加学历」「＋ 添加模块」）、改名、删除、拖动排序
-- 输入后**自动保存**（显示字数）
-
-### 面谈提问
-
-为面试中的「有什么想问的吗？」准备问题（逆質問）。
-
-- 按分类整理，区分通用问题和针对某家公司的问题，★ 重点、搜索、复制
-- 「载入推荐问题」添加模板
-- 「✦ 根据背调生成问题」：AI 根据该公司的背调报告，以及消息和邮件的 AI 分析、视频分析的内容提出问题（需要先有背调报告；只添加勾选的）
-
-## 更新
-
-用 `git clone` 获取的应用可以用以下任一方式更新到最新版。有本地修改的文件时不会更新（请先提交或 `git stash`）。
-
-- **在应用内**：设置 → 系统管理 → **更新系统**。从 GitHub 拉取最新代码，安装有变动的依赖，然后自动重启后端并刷新页面（需要用启动脚本启动）
-- **自动检查更新**（每 1 / 3 / 7 天，默认每天）：发现新版本时只在侧边栏提示，不会自动安装
-- **自动更新**（默认关闭）：在自动检查更新发现新版本时立即安装并重启（需开启自动检查更新）
-- **在终端**：`windows-update.bat`（Windows，双击即可）/ `./mac-update.sh`（macOS）。显示更新内容并询问后更新，更新后自动重启应用
-
-## 数据存储与隐私
-
-所有数据都保存在本机的 `backend/data/` 里（设置了 `OFFER_DB` 时，数据库和 `images/`、`logos/`、`outbox_files/` 在数据库所在目录）。
-
-| 路径 | 内容 |
-|---|---|
-| `offers.db` | 数据库（Offer、消息、邮件、日程、ES、设置等） |
-| `images/` | 上传的图片和视频 |
-| `logos/` | 公司 logo 缩略图 |
-| `outbox_files/` | 写邮件时添加的附件（草稿和等待发送的邮件） |
-| `whisper/` | 语音识别模型 |
-| `search_cache/` | 联网搜索缓存（一天） |
-| `*_profile/` | 同步用 Chrome 的配置（含网站登录状态） |
-| `*_sync.log`、`*_reply.log`、`*_action.log` | 同步、网站上回复消息、接受・辞退的日志（失败时另存截图 `*_failed.png`） |
-
-**会发送到外部的内容**
-
-- 所选 AI（DeepSeek / OpenAI）：公司背调读取的网页，AI 分析、起草回复、学习写信习惯所涉及的消息和邮件，AI 生成时的 ES 内容，视频的文字稿
-- Gmail（IMAP / SMTP）、Google / iCloud 日历、OfferBox / TechOffer：仅在你配置并使用时
-- GitHub：检查和获取更新
-
-> [!CAUTION]
-> 求职网站密码、Gmail 应用专用密码、API Key 等以**明文**保存在本地数据库，设置页也会原样显示。不要在共用电脑上保存；不要把 `data` 文件夹交给别人或公开。
-
-**备份**：先关闭应用，再把整个 `data` 文件夹复制一份。
-
-## 开发者信息
-
-**技术栈**
-
-- 前端：Vue 3 + Vite + Vue Router + vue-i18n（黑色主题，无 UI 库依赖）
-- 后端：Python 3.10+ / FastAPI / Uvicorn
-- 数据库：SQLite
-- 浏览器自动化：Playwright（使用已安装的 Chrome）
-- 语音转写：faster-whisper
-
-**目录结构**
-
-```text
-offerTracker/
-├── backend/
-│   ├── app/
-│   │   ├── main.py            # FastAPI 应用，Offer、设置、同步的 API
-│   │   ├── database.py        # SQLite 表结构与设置
-│   │   ├── research.py        # 公司背调（评分计算）
-│   │   ├── webresearch.py     # 联网搜索与网页抓取
-│   │   ├── llm.py             # AI 提供方（DeepSeek / ChatGPT）
-│   │   ├── analyze.py         # AI 分析
-│   │   ├── auto_ai.py         # 自动分析、自动背调
-│   │   ├── schedules.py       # 日程
-│   │   ├── outbox.py          # 回复草稿与发送队列
-│   │   ├── site_action.py     # 网站上的接受・辞退
-│   │   ├── mail*.py / gmail_sync.py  # Gmail 读取、发送、分配、写信习惯、与 Gmail 同步
-│   │   ├── media.py           # 视频 / 音频分析
-│   │   ├── entry_sheets.py / es_standard.py      # エントリーシート
-│   │   ├── questions.py       # 面谈提问
-│   │   ├── sync_tasks.py      # 定时同步、定时获取
-│   │   ├── system.py          # 版本与更新
-│   │   ├── sync/              # OfferBox / TechOffer 的读取、回复、接受・辞退（Chrome）
-│   │   └── calsync/           # Google / iCloud 日历同步
-│   ├── serve.py               # 启动脚本用（更新后自动重启）
-│   └── requirements.txt
-├── frontend/src/
-│   ├── views/                 # 各页面
-│   ├── components/
-│   └── i18n/                  # 界面翻译（ja / zh / en）
-├── docs/                      # 入门指南（ja / zh-CN / en）与截图，「使用手册」页面也显示它
-├── mac-start.sh / windows-start.bat
-└── mac-update.sh / windows-update.bat
-```
-
-**API**
-
-运行时打开 <http://localhost:10011/docs> 可以查看并调用全部 API（Swagger UI）。主要接口：
-
-| 路径 | 内容 |
-|---|---|
-| `/api/offers`, `/api/events`, `/api/stats` | Offer、进展记录、概览统计 |
-| `/api/messages`, `/api/images`, `/api/image-groups` | 消息、图片・视频及视频分析 |
-| `/api/sync`, `/api/sync-tasks` | 网站同步、定时同步 / 定时获取 |
-| `/api/research` | 公司背调（单个、批量、最想去的公司基准） |
-| `/api/offers/{id}/analysis`, `/api/analyze/all` | AI 分析 |
-| `/api/schedules` | 日程 |
-| `/api/offers/{id}/reply`, `/api/offers/{id}/outbox`, `/api/outbox` | 回复草稿与发送队列 |
-| `/api/offers/{id}/site-action` | 网站上的接受・辞退 |
-| `/api/mail` | Gmail 获取、发送、分配、剔除 |
-| `/api/calendar` | 日历同步 |
-| `/api/entry-sheets` | エントリーシート |
-| `/api/questions` | 面谈提问 |
-| `/api/ai` | AI 提供方的登录、模型列表、测试 |
-| `/api/settings`, `/api/setup`, `/api/system` | 设置、首次设置、版本与更新 |
-
-## 常见问题
-
-更多问题见 [入门指南的 FAQ](docs/getting-started.zh-CN.md#17-常见问题faq)。
-
-| 现象 | 处理 |
-|---|---|
-| 启动时下载 Python / Node.js 失败 | 确认网络后重新启动，或自己安装 Python 3.10+ 和 Node.js（20.19+ 的 20.x，或 22.12+） |
-| 同步时 Chrome 没打开或同步失败 | 确认已安装 Google Chrome，并查看 `backend/data/<网站名>_sync.log` |
-| Gmail 测试连接失败 | 确认填的是应用专用密码，并且 Gmail 已启用 IMAP |
-| ChatGPT 登录失败 | 关闭其他占用 1455 / 1457 端口的应用（如 Codex）的登录页后重试 |
-| 无法更新 | 先提交本地修改或 `git stash`，再重试 |
+| 安装、启动、退出、更新应用 | [第 2 章 事先准备](docs/getting-started.zh-CN.md#2-事先准备)、[第 3 章 启动、退出与更新](docs/getting-started.zh-CN.md#3-启动退出与更新) |
+| 弄清楚界面上每个菜单去哪里 | [第 5 章 界面总览](docs/getting-started.zh-CN.md#5-界面总览) |
+| 连接 AI、求职网站、邮箱、日历 | [第 6 章 设置](docs/getting-started.zh-CN.md#6-设置) |
+| 把 Offer 加进来（同步或手动） | [第 7 章 添加 Offer](docs/getting-started.zh-CN.md#7-添加-offer) |
+| 查找、筛选、比较所有 Offer | [第 8 章 Offer 列表](docs/getting-started.zh-CN.md#8-offer-列表) |
+| 管理一家公司的状态、日程、资料、备注 | [第 9 章 Offer 详情页](docs/getting-started.zh-CN.md#9-offer-详情页) |
+| 让 AI 调查公司、整理消息里的待办 | [第 10 章 AI 功能](docs/getting-started.zh-CN.md#10-ai-功能) |
+| 收发邮件、让 AI 起草回复 | [第 11 章 邮件](docs/getting-started.zh-CN.md#11-邮件) |
+| 看所有公司的日程、设置提醒 | [第 12 章 日历与提醒](docs/getting-started.zh-CN.md#12-日历与提醒) |
+| 一眼看清整体进度 | [第 13 章 概览（仪表盘）](docs/getting-started.zh-CN.md#13-概览仪表盘) |
+| 写 ES、为每家公司准备专用版本 | [第 14 章 ES 报名表](docs/getting-started.zh-CN.md#14-es-报名表) |
+| 准备面试时的反向提问 | [第 15 章 面谈提问](docs/getting-started.zh-CN.md#15-面谈提问) |
+| 备份、迁移、清空数据 | [第 16 章 数据存放位置与备份](docs/getting-started.zh-CN.md#16-数据存放位置与备份) |
+| 遇到问题 | [第 17 章 常见问题（FAQ）](docs/getting-started.zh-CN.md#17-常见问题faq) |
+
+<details>
+<summary>完整目录</summary>
+
+1. [本手册的使用方法](docs/getting-started.zh-CN.md#1-本手册的使用方法)
+    - [1-1 最短上手路线](docs/getting-started.zh-CN.md#1-1-最短上手路线)
+    - [1-2 各章内容一览](docs/getting-started.zh-CN.md#1-2-各章内容一览)
+    - [1-3 本手册的写法约定](docs/getting-started.zh-CN.md#1-3-本手册的写法约定)
+2. [事先准备](docs/getting-started.zh-CN.md#2-事先准备)
+    - [2-1 必需的东西](docs/getting-started.zh-CN.md#2-1-必需的东西)
+    - [2-2 按需准备的东西](docs/getting-started.zh-CN.md#2-2-按需准备的东西)
+    - [2-3 获取应用](docs/getting-started.zh-CN.md#2-3-获取应用)
+3. [启动、退出与更新](docs/getting-started.zh-CN.md#3-启动退出与更新)
+    - [3-1 启动](docs/getting-started.zh-CN.md#3-1-启动)
+    - [3-2 启动失败时](docs/getting-started.zh-CN.md#3-2-启动失败时)
+    - [3-3 退出](docs/getting-started.zh-CN.md#3-3-退出)
+    - [3-4 更新应用](docs/getting-started.zh-CN.md#3-4-更新应用)
+    - [3-5 可选的环境变量](docs/getting-started.zh-CN.md#3-5-可选的环境变量)
+    - [3-6 安全注意事项](docs/getting-started.zh-CN.md#3-6-安全注意事项)
+4. [首次设置](docs/getting-started.zh-CN.md#4-首次设置)
+    - [4-1 界面上的内容](docs/getting-started.zh-CN.md#4-1-界面上的内容)
+    - [4-2 操作步骤](docs/getting-started.zh-CN.md#4-2-操作步骤)
+    - [4-3 可能遇到的情况](docs/getting-started.zh-CN.md#4-3-可能遇到的情况)
+    - [4-4 设置完成之后](docs/getting-started.zh-CN.md#4-4-设置完成之后)
+5. [界面总览](docs/getting-started.zh-CN.md#5-界面总览)
+    - [5-1 侧边栏的组成](docs/getting-started.zh-CN.md#5-1-侧边栏的组成)
+    - [5-2 导航项一览](docs/getting-started.zh-CN.md#5-2-导航项一览)
+    - [5-3 导航项上的角标](docs/getting-started.zh-CN.md#5-3-导航项上的角标)
+    - [5-4 收起和展开侧边栏](docs/getting-started.zh-CN.md#5-4-收起和展开侧边栏)
+    - [5-5 「新增 Offer」按钮](docs/getting-started.zh-CN.md#5-5-新增-offer按钮)
+    - [5-6 新版本提示框](docs/getting-started.zh-CN.md#5-6-新版本提示框)
+    - [5-7 窗口很窄时](docs/getting-started.zh-CN.md#5-7-窗口很窄时)
+    - [5-8 右下角的提示](docs/getting-started.zh-CN.md#5-8-右下角的提示)
+    - [5-9 确认对话框](docs/getting-started.zh-CN.md#5-9-确认对话框)
+    - [5-10 使用手册页的用法](docs/getting-started.zh-CN.md#5-10-使用手册页的用法)
+6. [设置](docs/getting-started.zh-CN.md#6-设置)
+    - [6-1 打开设置页与保存规则](docs/getting-started.zh-CN.md#6-1-打开设置页与保存规则)
+    - [6-2 常规](docs/getting-started.zh-CN.md#6-2-常规)
+    - [6-3 求职网站](docs/getting-started.zh-CN.md#6-3-求职网站)
+    - [6-4 Gmail 邮箱](docs/getting-started.zh-CN.md#6-4-gmail-邮箱)
+    - [6-5 日历同步](docs/getting-started.zh-CN.md#6-5-日历同步)
+    - [6-6 AI 模型](docs/getting-started.zh-CN.md#6-6-ai-模型)
+    - [6-7 系统管理](docs/getting-started.zh-CN.md#6-7-系统管理)
+7. [添加 Offer](docs/getting-started.zh-CN.md#7-添加-offer)
+    - [7-1 从求职网站同步（OfferBox / TechOffer）](docs/getting-started.zh-CN.md#7-1-从求职网站同步offerbox--techoffer)
+    - [7-2 手动添加](docs/getting-started.zh-CN.md#7-2-手动添加)
+8. [Offer 列表](docs/getting-started.zh-CN.md#8-offer-列表)
+    - [8-1 筛选与排序](docs/getting-started.zh-CN.md#8-1-筛选与排序)
+    - [8-2 表格的每一列](docs/getting-started.zh-CN.md#8-2-表格的每一列)
+9. [Offer 详情页](docs/getting-started.zh-CN.md#9-offer-详情页)
+    - [9-1 如何打开与页面结构](docs/getting-started.zh-CN.md#9-1-如何打开与页面结构)
+    - [9-2 头部信息与按钮](docs/getting-started.zh-CN.md#9-2-头部信息与按钮)
+    - [9-3 选考状态](docs/getting-started.zh-CN.md#9-3-选考状态)
+    - [9-4 标签页一览](docs/getting-started.zh-CN.md#9-4-标签页一览)
+    - [9-5 概览标签](docs/getting-started.zh-CN.md#9-5-概览标签)
+    - [9-6 日程标签](docs/getting-started.zh-CN.md#9-6-日程标签)
+    - [9-7 图片 / 视频标签](docs/getting-started.zh-CN.md#9-7-图片--视频标签)
+    - [9-8 备注标签](docs/getting-started.zh-CN.md#9-8-备注标签)
+    - [9-9 在求职网站上接受或辞退 Offer](docs/getting-started.zh-CN.md#9-9-在求职网站上接受或辞退-offer)
+10. [AI 功能](docs/getting-started.zh-CN.md#10-ai-功能)
+    - [10-1 使用前提](docs/getting-started.zh-CN.md#10-1-使用前提)
+    - [10-2 公司背调](docs/getting-started.zh-CN.md#10-2-公司背调)
+    - [10-3 AI 分析](docs/getting-started.zh-CN.md#10-3-ai-分析)
+    - [10-4 消息标签](docs/getting-started.zh-CN.md#10-4-消息标签)
+    - [10-5 视频与音频分析](docs/getting-started.zh-CN.md#10-5-视频与音频分析)
+    - [10-6 自动处理](docs/getting-started.zh-CN.md#10-6-自动处理)
+    - [10-7 AI 出错时怎么办](docs/getting-started.zh-CN.md#10-7-ai-出错时怎么办)
+11. [邮件](docs/getting-started.zh-CN.md#11-邮件)
+    - [11-1 使用前提](docs/getting-started.zh-CN.md#11-1-使用前提)
+    - [11-2 获取邮件](docs/getting-started.zh-CN.md#11-2-获取邮件)
+    - [11-3 获取邮件会不会改动 Gmail](docs/getting-started.zh-CN.md#11-3-获取邮件会不会改动-gmail)
+    - [11-4 邮件页的布局](docs/getting-started.zh-CN.md#11-4-邮件页的布局)
+    - [11-5 把邮件分配到公司](docs/getting-started.zh-CN.md#11-5-把邮件分配到公司)
+    - [11-6 Offer 详情里的邮件](docs/getting-started.zh-CN.md#11-6-offer-详情里的邮件)
+    - [11-7 回复、转发与写邮件](docs/getting-started.zh-CN.md#11-7-回复转发与写邮件)
+    - [11-8 用 AI 回复和起草](docs/getting-started.zh-CN.md#11-8-用-ai-回复和起草)
+    - [11-9 定时发送与发件箱](docs/getting-started.zh-CN.md#11-9-定时发送与发件箱)
+    - [11-10 回复求职网站上的消息](docs/getting-started.zh-CN.md#11-10-回复求职网站上的消息)
+    - [11-11 AI 学习写信习惯](docs/getting-started.zh-CN.md#11-11-ai-学习写信习惯)
+    - [11-12 注意事项](docs/getting-started.zh-CN.md#11-12-注意事项)
+12. [日历与提醒](docs/getting-started.zh-CN.md#12-日历与提醒)
+    - [12-1 打开日历与页面布局](docs/getting-started.zh-CN.md#12-1-打开日历与页面布局)
+    - [12-2 查看某一天和某个日程](docs/getting-started.zh-CN.md#12-2-查看某一天和某个日程)
+    - [12-3 在日历页添加、编辑和删除日程](docs/getting-started.zh-CN.md#12-3-在日历页添加编辑和删除日程)
+    - [12-4 提醒与桌面通知](docs/getting-started.zh-CN.md#12-4-提醒与桌面通知)
+    - [12-5 与外部日历同步后的行为](docs/getting-started.zh-CN.md#12-5-与外部日历同步后的行为)
+13. [概览（仪表盘）](docs/getting-started.zh-CN.md#13-概览仪表盘)
+    - [13-1 需要处理的公司](docs/getting-started.zh-CN.md#13-1-需要处理的公司)
+    - [13-2 五个数字卡片](docs/getting-started.zh-CN.md#13-2-五个数字卡片)
+    - [13-3 状态分布](docs/getting-started.zh-CN.md#13-3-状态分布)
+    - [13-4 每月收到 Offer](docs/getting-started.zh-CN.md#13-4-每月收到-offer)
+    - [13-5 来源效果](docs/getting-started.zh-CN.md#13-5-来源效果)
+    - [13-6 即将到来的日程](docs/getting-started.zh-CN.md#13-6-即将到来的日程)
+    - [13-7 回复截止](docs/getting-started.zh-CN.md#13-7-回复截止)
+    - [13-8 待办行动](docs/getting-started.zh-CN.md#13-8-待办行动)
+14. [ES 报名表](docs/getting-started.zh-CN.md#14-es-报名表)
+    - [14-1 基础版与公司专用版的关系](docs/getting-started.zh-CN.md#14-1-基础版与公司专用版的关系)
+    - [14-2 「ES 报名表」页的布局](docs/getting-started.zh-CN.md#14-2-es-报名表页的布局)
+    - [14-3 填写与自动保存](docs/getting-started.zh-CN.md#14-3-填写与自动保存)
+    - [14-4 「基本信息」分区](docs/getting-started.zh-CN.md#14-4-基本信息分区)
+    - [14-5 「学历」分区](docs/getting-started.zh-CN.md#14-5-学历分区)
+    - [14-6 「其他内容」分区](docs/getting-started.zh-CN.md#14-6-其他内容分区)
+    - [14-7 卡片的添加、改名、排序与删除](docs/getting-started.zh-CN.md#14-7-卡片的添加改名排序与删除)
+    - [14-8 在 Offer 详情页创建公司专用版](docs/getting-started.zh-CN.md#14-8-在-offer-详情页创建公司专用版)
+    - [14-9 公司专用版的编辑界面](docs/getting-started.zh-CN.md#14-9-公司专用版的编辑界面)
+    - [14-10 对照基础版与还原](docs/getting-started.zh-CN.md#14-10-对照基础版与还原)
+    - [14-11 添加和删除本公司专用模块](docs/getting-started.zh-CN.md#14-11-添加和删除本公司专用模块)
+    - [14-12 用 AI 按公司改写](docs/getting-started.zh-CN.md#14-12-用-ai-按公司改写)
+    - [14-13 删除与重新创建公司专用版](docs/getting-started.zh-CN.md#14-13-删除与重新创建公司专用版)
+    - [14-14 注意事项](docs/getting-started.zh-CN.md#14-14-注意事项)
+15. [面谈提问](docs/getting-started.zh-CN.md#15-面谈提问)
+    - [15-1 打开方式](docs/getting-started.zh-CN.md#15-1-打开方式)
+    - [15-2 页面布局](docs/getting-started.zh-CN.md#15-2-页面布局)
+    - [15-3 通用问题与公司专属问题](docs/getting-started.zh-CN.md#15-3-通用问题与公司专属问题)
+    - [15-4 载入推荐问题](docs/getting-started.zh-CN.md#15-4-载入推荐问题)
+    - [15-5 添加问题](docs/getting-started.zh-CN.md#15-5-添加问题)
+    - [15-6 编辑、标为重点、复制与删除](docs/getting-started.zh-CN.md#15-6-编辑标为重点复制与删除)
+    - [15-7 按范围查看：通用问题与公司专属问题](docs/getting-started.zh-CN.md#15-7-按范围查看通用问题与公司专属问题)
+    - [15-8 搜索与筛选](docs/getting-started.zh-CN.md#15-8-搜索与筛选)
+    - [15-9 问题的排列顺序](docs/getting-started.zh-CN.md#15-9-问题的排列顺序)
+    - [15-10 用 AI 根据公司背调生成专属问题](docs/getting-started.zh-CN.md#15-10-用-ai-根据公司背调生成专属问题)
+    - [15-11 记录对方的回答](docs/getting-started.zh-CN.md#15-11-记录对方的回答)
+    - [15-12 注意事项](docs/getting-started.zh-CN.md#15-12-注意事项)
+16. [数据存放位置与备份](docs/getting-started.zh-CN.md#16-数据存放位置与备份)
+    - [16-1 数据保存在哪里](docs/getting-started.zh-CN.md#16-1-数据保存在哪里)
+    - [16-2 data 文件夹里有什么](docs/getting-started.zh-CN.md#16-2-data-文件夹里有什么)
+    - [16-3 备份](docs/getting-started.zh-CN.md#16-3-备份)
+    - [16-4 从备份恢复](docs/getting-started.zh-CN.md#16-4-从备份恢复)
+    - [16-5 迁移到另一台电脑或另一个文件夹](docs/getting-started.zh-CN.md#16-5-迁移到另一台电脑或另一个文件夹)
+    - [16-6 重置（清空全部数据）](docs/getting-started.zh-CN.md#16-6-重置清空全部数据)
+    - [16-7 隐私注意事项](docs/getting-started.zh-CN.md#16-7-隐私注意事项)
+17. [常见问题（FAQ）](docs/getting-started.zh-CN.md#17-常见问题faq)
+    - [17-1 启动与更新](docs/getting-started.zh-CN.md#17-1-启动与更新)
+    - [17-2 首次设置与界面](docs/getting-started.zh-CN.md#17-2-首次设置与界面)
+    - [17-3 AI 配置](docs/getting-started.zh-CN.md#17-3-ai-配置)
+    - [17-4 同步 Offer](docs/getting-started.zh-CN.md#17-4-同步-offer)
+    - [17-5 Offer 列表与详情](docs/getting-started.zh-CN.md#17-5-offer-列表与详情)
+    - [17-6 公司背调与 AI 分析](docs/getting-started.zh-CN.md#17-6-公司背调与-ai-分析)
+    - [17-7 邮件](docs/getting-started.zh-CN.md#17-7-邮件)
+    - [17-8 日历与提醒](docs/getting-started.zh-CN.md#17-8-日历与提醒)
+    - [17-9 ES 报名表与面谈提问](docs/getting-started.zh-CN.md#17-9-es-报名表与面谈提问)
+
+</details>
 
 ## 注意事项
 
-- 本应用是个人使用的非官方工具，与 OfferBox、TechOffer 等服务无关。请先确认各网站的使用条款，自行承担使用责任。网站页面改版后，同步或回复功能可能失效
-- AI 分析和公司背调的结果仅供参考。薪资、选考日程等重要信息请以公司的通知为准
-- 默认只有运行应用的这台电脑能打开本应用。在「设置」→「系统管理」开启「允许其他设备访问」后，同一局域网中的其他设备也能打开它；应用没有登录保护，请只在可信的网络中开启
+- 求职网站密码、Gmail 应用专用密码、API Key 等以**明文**保存在本机数据库。不要在共用电脑上保存，不要公开 `backend/data` 文件夹
+- 默认只有运行应用的这台电脑能打开它。在「设置」→「系统管理」开启「允许其他设备访问」后，同一网络的其他设备也能打开；应用没有登录密码，请只在可信的网络中开启
+- 本应用是个人使用的非官方工具，与 OfferBox、TechOffer 等服务无关。请先确认各网站的使用条款，自行承担使用责任
+- AI 的分析和背调结果仅供参考，重要信息请以公司的通知为准
+- 开发者：前端 Vue 3 + Vite，后端 Python / FastAPI，数据库 SQLite；运行时 <http://localhost:10011/docs> 可查看全部 API
