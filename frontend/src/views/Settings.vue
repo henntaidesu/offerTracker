@@ -459,6 +459,25 @@ async function saveFromName(input) {
   if (!(await save({ mail_from_name: value }))) input.value = settings.value.mail_from_name ?? ''
 }
 
+// 允许其他设备访问: the page server (frontend/accessGuard.js) answers other devices of the network only while it is on;
+// the addresses they can use are this computer's network addresses with the port of this page
+const access = ref(null)
+const accessUrls = computed(() => (access.value?.addresses ?? []).map((ip) => `http://${ip}:${window.location.port || 80}`))
+async function loadAccess() {
+  try {
+    access.value = await api.systemAccess()
+  } catch {
+    access.value = null
+  }
+}
+async function saveAllowRemote(on) {
+  if (settings.value.allow_remote === on) return
+  if (on && !(await confirmDialog(t('settings.remoteConfirm'), {
+    title: t('settings.remoteTitle'), okText: t('settings.autoOn'), danger: true,
+  }))) return
+  if (await save({ allow_remote: on })) loadAccess()
+}
+
 async function saveAutoUpdate(on) {
   if (await save({ auto_update: on })) setAutoUpdate(on)
 }
@@ -472,6 +491,7 @@ async function showSystemCard() {
 watch(() => route.hash, showSystemCard)
 
 async function openSystem() {
+  loadAccess()
   await loadSystem()
   showSystemCard()
   // the page only shows what the last check found (automatic or 检查更新): opening it does not fetch anything
@@ -848,6 +868,23 @@ async function openSystem() {
                 <p v-else-if="settings.auto_update" class="note">{{ $t('settings.systemAutoUpdateNote') }}</p>
               </div>
             </div>
+            <div class="row">
+              <div class="label">{{ $t('settings.remoteTitle') }}</div>
+              <div class="ctl">
+                <div class="seg">
+                  <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: !!settings.allow_remote === on }"
+                    :aria-pressed="!!settings.allow_remote === on"
+                    @click="saveAllowRemote(on)">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                </div>
+                <p v-if="!settings.allow_remote" class="note">{{ $t('settings.remoteOffNote') }}</p>
+                <template v-else>
+                  <p class="note err">{{ $t('settings.remoteOnNote') }}</p>
+                  <p v-if="accessUrls.length" class="note">
+                    {{ $t('settings.remoteUrls') }} <code v-for="u in accessUrls" :key="u" class="url">{{ u }}</code>
+                  </p>
+                </template>
+              </div>
+            </div>
           </div>
         </div>
       </template>
@@ -910,6 +947,7 @@ async function openSystem() {
 .version { font-size: 13px; }
 .auto-check { max-width: 200px; }
 .version code, .commits code { font-size: 12px; }
+.url { margin-left: 6px; font-size: 12px; user-select: all; }
 .commits { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--text); max-height: 200px; overflow: auto; }
 .commits .when { color: var(--text-2); }
 

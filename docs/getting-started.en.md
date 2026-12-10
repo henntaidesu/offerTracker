@@ -15,16 +15,12 @@ Offer Tracker is a tool that runs on your own computer and helps you manage the 
     - [2-2 What you need only for some features](#2-2-what-you-need-only-for-some-features)
     - [2-3 Getting the app](#2-3-getting-the-app)
 3. [Starting, quitting and updating](#3-starting-quitting-and-updating)
-    - [3-1 What runs after you start the app](#3-1-what-runs-after-you-start-the-app)
-    - [3-2 Starting on macOS](#3-2-starting-on-macos)
-    - [3-3 Starting on Windows](#3-3-starting-on-windows)
-    - [3-4 What happens on the first start, and how long it takes](#3-4-what-happens-on-the-first-start-and-how-long-it-takes)
-    - [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start)
-    - [3-6 Quitting](#3-6-quitting)
-    - [3-7 Updating the app](#3-7-updating-the-app)
-    - [3-8 Optional environment variables](#3-8-optional-environment-variables)
-    - [3-9 Security notes](#3-9-security-notes)
-    - [3-10 Python and Node.js requirements of the start scripts](#3-10-python-and-nodejs-requirements-of-the-start-scripts)
+    - [3-1 Starting](#3-1-starting)
+    - [3-2 If the app fails to start](#3-2-if-the-app-fails-to-start)
+    - [3-3 Quitting](#3-3-quitting)
+    - [3-4 Updating the app](#3-4-updating-the-app)
+    - [3-5 Optional environment variables](#3-5-optional-environment-variables)
+    - [3-6 Security notes](#3-6-security-notes)
 4. [First-run setup](#4-first-run-setup)
     - [4-1 What the screen shows](#4-1-what-the-screen-shows)
     - [4-2 Steps](#4-2-steps)
@@ -262,7 +258,7 @@ Windows:
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-For what you see after running the command and the next steps, see [3-2 Starting on macOS](#3-2-starting-on-macos) and [3-3 Starting on Windows](#3-3-starting-on-windows).
+For what you see after running the command and the next steps, see [3-1 Starting](#3-1-starting).
 
 #### Downloading a ZIP file instead of using Git
 
@@ -279,298 +275,125 @@ To update, you have to download the app again and move `backend/data` from the o
 
 ## 3. Starting, quitting and updating
 
-### 3-1. What runs after you start the app
+### 3-1. Starting
 
-When you start the app with the start script, two parts run in the same window:
+1. Run the start script.
+   - macOS: open "Terminal", go to the app folder and run:
 
-| Part | Address | Description |
-|---|---|---|
-| Frontend (the pages you see) | <http://localhost:10010> | This is what you open in the browser |
-| Backend (saves data, sync, AI) | <http://localhost:10011> | Works in the background; you do not need to open it |
+     ```bash
+     ./mac-start.sh
+     ```
 
-These two port numbers are fixed and cannot be changed in the interface.
+   - Windows: double-click **`windows-start.bat`** in the app folder. A black command window appears.
 
-> [!IMPORTANT]
-> The app's automatic processing works **only while the app is running**: "Scheduled sync", Gmail's "Scheduled fetch", "Auto-analyze mail and messages", "Auto company research", "Schedule send" for mail, the automatic update check, and so on. They all stop once you quit the app (close the start window).
->
-> Event reminders have one more condition: they are shown by the app page open in your browser, so besides the app running, a browser tab with the app must be open.
-
-### 3-2. Starting on macOS
-
-1. Open "Terminal" and go to the app folder.
-
-   ```bash
-   cd offerTracker
-   ```
-
-2. Run the start script.
-
-   ```bash
-   ./mac-start.sh
-   ```
-
-3. Wait while the following progress lines appear in the terminal (on the first start, each step may pause for a while):
-   - `Python 3.10+ not found. Downloading Python ...`, `Node.js 20.19+ / 22.12+ not found. Downloading Node.js ...`: appear only when your computer has no suitable version, followed by a download progress bar.
-   - `Creating virtualenv at ...`, `Installing backend deps ...`: appear only on the first start (or after the environment was deleted).
-   - `Using python: ...`, `Using node: ...`: show the versions actually used this time.
-   - `Port 10011 is held by PID(s) ..., stopping ...`: appears only when the backend from last time was not shut down cleanly; the script stops it first.
-   - `[1/2] Starting backend (uvicorn :10011) ...`, followed by `waiting for backend.....`, which adds one dot per second and shows `ok` when the backend is ready. It waits up to about 120 seconds; after that it stops waiting and goes on to the next step.
-   - `[2/2] Preparing frontend dev server ...`; on the first start, `Installing frontend deps ...` is also shown.
-
-4. When you see the following, startup is complete. A few lines of the frontend server's own startup output also appear below it.
+2. When you see the following in the window, startup is complete. The first start takes **a few minutes**: the script automatically downloads Python and Node.js (only when your computer has no suitable version; they go into `.tools/` in the app folder and are not installed into the system), installs the components the app needs, and creates the database in `backend/data/`. From the second start on, it is much faster.
 
    ```text
    ========================================
      Frontend:  http://localhost:10010
      Backend :  http://localhost:10011  (API docs: /docs)
-     Press Ctrl+C to stop both.
    ========================================
    ```
 
-5. Type **<http://localhost:10010>** in your browser's address bar and open it. The app does not open the browser for you.
+3. Open **<http://localhost:10010>** in your browser. The app does not open the browser for you.
 
-Keep this terminal window open while you use the app.
-
-### 3-3. Starting on Windows
-
-1. Open the app folder and double-click **`windows-start.bat`**. A black command window appears.
-
-2. Wait while the progress lines appear in the window:
-   - `Python 3.10+ not found. Downloading Python ...`, `Node.js 20.19+ / 22.12+ not found. Downloading Node.js ...`: appear only when your computer has no suitable version.
-   - `Creating virtualenv at ...`, `Installing backend deps ...`: appear only on the first start (or after the environment was deleted).
-   - `Using python: ...`, `Using node: ...`: show the versions actually used this time.
-   - `Port 10011 is held by PID ..., stopping it ...`: appears only when the backend from last time was not shut down cleanly.
-   - `[1/2] Starting backend (uvicorn :10011) ...`, followed by `waiting for backend.....`, which gains one dot per second and shows `ok` when the backend is ready. It waits up to about 120 seconds; after that it shows `[!] Backend has not answered after 120 seconds, starting the frontend anyway ...` and continues.
-   - `[2/2] Preparing frontend dev server ...`; on the first start, `Installing frontend deps ...` is also shown.
-
-3. When you see the following, startup is complete. A few lines of the frontend server's own startup output appear below it, and the backend's log is also shown in this window.
-
-   ```text
-   ========================================
-     Frontend:  http://localhost:10010
-     Backend :  http://localhost:10011  (API docs: /docs)
-     Close this window or press Ctrl+C to stop both.
-   ========================================
-   ```
-
-4. Type **<http://localhost:10010>** in your browser's address bar and open it. The app does not open the browser for you.
-
-Keep this black window open while you use the app (you can minimize it).
+Keep the start window open while you use the app (you can minimize it).
 
 > [!NOTE]
-> If you open the page while the backend is not ready yet (or has already stopped), a red message appears: "Cannot reach the backend: it may still be starting up, or it has stopped. Wait a few seconds and reload the page; if this keeps happening, check the startup script window for errors or run the startup script again." Wait a few seconds and **reload the page** (press F5). On the first start, the "Welcome" screen pops up automatically once the backend is ready, so you do not need to reload by hand.
+> If a red message "Cannot reach the backend……" appears on the page, the backend is not ready yet; wait a few seconds and press F5 to reload. On the first start, the "Welcome" screen pops up automatically once the backend is ready.
 
-When an error occurs, the window shows a line starting with `[ERROR]`, and the window stops at a "Press any key to continue" prompt (the wording depends on the system language); after reading the error, press any key and the window closes. For specific errors, see [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start).
+> [!IMPORTANT]
+> Automatic processing such as scheduled sync, scheduled mail fetch, auto-analyze, auto company research, schedule send and the automatic update check works **only while the app is running**. Event reminders also need the app page to be open in your browser.
 
-### 3-4. What happens on the first start, and how long it takes
+### 3-2. If the app fails to start
 
-The first start takes **a few minutes** (depending on your connection speed). During that time the start script does the following automatically:
+When an error occurs, the window shows a line starting with `[ERROR]` (on Windows, the window stops at "Press any key to continue").
 
-1. Checks for Python, and downloads it to `.tools/python` if no suitable version is found.
-2. Creates a separate runtime environment `.venv` in the app folder and installs the components the backend needs.
-3. Checks for Node.js, and downloads it to `.tools/node` if no suitable version is found.
-4. Starts the backend. On its first run, the backend creates the database `offers.db` in `backend/data/`.
-5. Installs the components the pages need (`frontend/node_modules`).
-6. Starts the frontend.
-
-From the second start on, steps that are already done are skipped, so startup is much faster.
-
-The start script also does two things on every start:
-
-- First it checks whether port 10010 is already in use. If it is, the app is most likely already running; the script leaves the running app alone, shows the two lines below, and stops (on Windows it stops at "Press any key to continue"):
-
-  ```text
-  [ERROR] Port 10010 is already in use: Offer Tracker is probably running already.
-          Open http://localhost:10010 in the browser, or close the other start window first.
-  ```
-
-  (On macOS the second line is `Open http://localhost:10010 in the browser, or stop the other start script (Ctrl+C) first.`) In that case, just open <http://localhost:10010> in the browser; if you want to restart, close the other start window first.
-- If port 10011 is still held by another backend (usually one that was not shut down cleanly last time), it forcibly stops it before starting (the window shows `Port 10011 is held by ...`).
-
-### 3-5. If the app fails to start
-
-| Message in the window | Meaning and what to do |
+| Message in the window | What to do |
 |---|---|
-| `[ERROR] Downloading Python failed. Check the network and start again.` / `[ERROR] Downloading Node.js failed. Check the network and start again.` (macOS) | The download failed. Check your network and start again, or install Python 3.10 or later and Node.js 22.12 or later yourself; the start script uses them directly. |
-| `[ERROR] Download failed. Check the network and start again.` (Windows) | Same as above: downloading (or extracting) Python or Node.js failed. |
-| `[ERROR] Failed to create the virtualenv.` (Windows) | Creating the runtime environment failed. Delete `.venv` in the app folder and start again. |
-| `[ERROR] pip install failed.` | Installing the backend components failed, usually because of a network problem. Start again to retry. |
-| `[ERROR] npm install failed. Check the network or package.json` | Installing the page components failed, usually because of a network problem. Start again to retry. |
-| `[ERROR] Backend exited during startup, see the traceback above.` | The backend hit an error and exited during startup; the error is shown above this line. |
-| `[ERROR] Port 10010 is already in use: Offer Tracker is probably running already.` | The app is most likely already running (or another program is using port 10010); see [3-4 What happens on the first start, and how long it takes](#3-4-what-happens-on-the-first-start-and-how-long-it-takes). Open <http://localhost:10010>; if it is not Offer Tracker that is using the port, close the program using it and start again. |
-| `[ERROR] The frontend dev server stopped with an error, see the messages above.` (Windows) | The frontend exited unexpectedly while running; the reason is shown above this line. After reading it, press any key to close the window, then start again. |
+| `[ERROR] Port 10010 is already in use: ...` | The app is already running. Just open <http://localhost:10010>; if you want to restart, close the other start window first. |
+| `[ERROR] Downloading Python failed ...` / `Downloading Node.js failed ...` / `Download failed ...` | The download failed. Check your network and start again, or install Python 3.10 or later and Node.js 20.x from 20.19, or 22.12 or later yourself; the start script uses them directly. |
+| `[ERROR] Failed to create the virtualenv.` | Delete `.venv` in the app folder and start again. |
+| `[ERROR] pip install failed.` / `[ERROR] npm install failed ...` | Installing the components failed, usually because of a network problem. Start again to retry. |
+| `[ERROR] Backend exited during startup ...` / `[ERROR] The frontend dev server stopped with an error ...` | The reason is shown above this line. After reading it, start again. |
 
-### 3-6. Quitting
+You can safely delete `.tools/` and `.venv/`; they are prepared again on the next start.
 
-| How you started | How to quit |
-|---|---|
-| macOS start script | Press **Ctrl + C** in the terminal you used to start. `Stopping backend on port 10011 ...` is shown, and the frontend and backend stop together. |
-| Windows start script | Just close the black window. The message in the window also says you can press **Ctrl + C**: after the frontend stops, the script shows `Stopping backend on port 10011 ...` and stops the backend. |
+### 3-3. Quitting
 
-- Closing only the browser tab does **not** quit the app: the backend keeps running, and automatic processing such as scheduled sync continues (except event reminders, which need the page to be open). Open <http://localhost:10010> again to continue.
-- If the backend does not stop cleanly after you quit, do not worry: the start script stops it first on the next start (see [3-4 What happens on the first start, and how long it takes](#3-4-what-happens-on-the-first-start-and-how-long-it-takes)).
+- macOS: press **Ctrl + C** in the terminal you used to start.
+- Windows: close the black window (or press **Ctrl + C**).
 
-> [!TIP]
-> If a sync, company research or AI analysis is in progress when you quit, it is interrupted. It is best to wait until it finishes before quitting.
+The frontend and backend stop together. Closing only the browser tab does **not** quit the app. If a sync, company research or AI analysis is in progress when you quit, it is interrupted.
 
-### 3-7. Updating the app
+### 3-4. Updating the app
 
-An app obtained with `git clone` can be updated in three ways: manually in the app, automatically by the app, or with the update script.
-
-Whichever way you use, an update only updates the program itself and **does not touch your data** (`backend/data/`).
+An update only updates the program itself and **does not touch your data** (`backend/data/`). Only an app obtained with `git clone` can be updated.
 
 #### How the app tells you about a new version
 
-While the app is running, the backend checks GitHub for a new version by itself (once every 1 day by default; it also checks once about 1 minute after each start). When a new version is found:
-
-- At the bottom of the left menu, above the "New offer" button, a notice appears with the text "New version available (N updates)" and two buttons below it:
-  - **View and update**: opens the "Settings" page and scrolls down to the "System" card at the bottom, where you can review the changes and decide whether to update.
-  - **Later**: hides the notice. You are not notified about the same version again; the notice appears again when a newer version comes out. This choice is remembered only in the current browser.
-- A small blue "↑" mark appears to the right of "Settings" in the left menu. Hovering over it shows "New version available (N updates)". The mark stays after you click "Later", until the update is done.
-- When the menu is collapsed, or the browser window is narrow, the notice is not shown; only the "↑" mark remains.
+By default the app checks GitHub for a new version once a day. When a new version is found, a notice "New version available (N updates)" appears at the bottom of the left menu, and a blue "↑" mark appears next to "Settings". Click **View and update** to open the "System" card on the "Settings" page; click **Later** to hide the notice, and you are not notified about the same version again.
 
 ![The notice in the sidebar when a new version is found](images/guide/ch03-update-notice.png)
 
-The page asks the backend for the check result every 5 minutes (and once when the page opens), so the notice may appear a few minutes after the new version is actually found.
-
-> [!NOTE]
-> By default the app only **notifies** you and does not install anything on its own. It installs updates automatically only if you turn on "Update automatically".
-
 #### Updating manually in the app
 
-1. Open **Settings** in the left menu and scroll down to the **System** card at the bottom of the page (or click **View and update** in the notice).
+1. Open **Settings** and scroll down to the **System** card at the bottom.
 
    ![The "System" card at the bottom of the "Settings" page](images/guide/ch03-system-card.png)
 
-2. Look at the card:
-   - "Version": shows the version installed now (branch name · version number · commit time of that version).
-   - "Updates": has two buttons, **Check for updates** and **Update**, with the result of the latest check below them. Opening the "Settings" page does not check automatically; if no check has run since the app started, it shows "No update check has run since the app started. Click “Check for updates” to see if there is a new version."
-3. To check right away, click **Check for updates**. While checking, the button shows "Checking…" and neither button can be clicked. The result is one of these:
-   - "Up to date · checked (time)": there is no new version. The "Update" button is gray and cannot be clicked.
-   - "N new update(s):" followed by a list: each line shows the number, description and time of one update (up to 30 are listed; if the list is long, you can scroll inside it).
-   - Red text "Checking for updates failed at (time): (reason)": most likely there is no network; try again later. When a check you started with "Check for updates" fails, a red message with the reason also appears in the bottom-right corner.
+2. Click **Check for updates**. If there is a new version, the updates are listed; if not, "Up to date" is shown and the "Update" button is grayed out.
 
    ![What is shown when a new version is found](images/guide/ch03-update-found.png)
 
-   ![What is shown when the update check fails](images/guide/ch03-update-check-failed.png)
-
-4. If there is a new version, click **Update**. A confirmation dialog titled "Update" appears with the text "Pull the latest code from GitHub and install the dependencies that changed. The backend restarts afterwards, which stops any running sync or AI analysis. Update now?".
+3. Click **Update**, then click **Update** in the confirmation dialog.
 
    ![The confirmation dialog after clicking "Update"](images/guide/ch03-update-confirm.png)
 
-5. Click **Update** to start (click **Cancel** to do nothing). During the update the button shows "Updating…" and neither button can be clicked. If this update needs new components installed, it may take a few minutes.
-
-   ![Update in progress](images/guide/ch03-updating.png)
-
-6. When the update finishes:
-   - If the update changed the backend: the card shows "Updated. Restarting the backend…", and the backend restarts automatically (usually in a few seconds; the page waits up to 2 minutes).
-   - The bottom-right corner shows "Update complete. Reloading the page", and about 1 second later the page reloads automatically. The new version is now in effect.
+4. When the update finishes, the backend restarts automatically, the bottom-right corner shows "Update complete. Reloading the page", and the page reloads automatically.
 
    ![Update complete; the page reloads automatically](images/guide/ch03-update-done.png)
 
-Other messages that may appear in the bottom-right corner during an update:
-
-| Message | Meaning and what to do |
-|---|---|
-| "Already up to date" | You clicked update, but there was actually no new version. Nothing to do. |
-| "Frontend dependencies changed. If the page looks wrong, run the start script again" | The components used by the pages changed. If the page looks wrong after reloading, quit the app and run the start script again. |
-| "An update is already running" | A check or update happens to be running in the background. Wait a moment and click again. |
-| "The update timed out. Check the network and try again" | The network is too slow or was interrupted. Try again later. |
-| "git failed: (reason)" | An error occurred during the update; the reason follows the colon (usually a network problem). |
-| "The current branch has no remote branch to pull from" | Appears only if you changed Git's branch settings yourself. You need to fix it with Git yourself. |
-| "These files have local changes, so the update cannot run (commit them or git stash first): (file names)" | The app's program files have been changed. See the explanation below. |
-| "There are N local commits that are not on the server; the update cannot run" | The app folder contains changes you committed yourself. See the explanation below. |
-| "The code was updated, but installing dependencies (pip or npm) failed: (reason). The update and startup scripts will not install them again, so install them by hand in the project folder and restart the app: ……" | The new components were not installed; the parentheses say whether it was pip or npm, and neither the update script nor the start script installs them for you. Quit the app and install them by hand in the app folder: if pip failed, run `.venv\Scripts\python.exe -m pip install -r backend/requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS); if npm failed, go into the `frontend` folder and run `npm install`. Then start the app again. |
-| "The backend did not restart by itself. Close the app and run the start script again" | The backend had not come back after 2 minutes. Quit and run the start script again. |
-| "The code was updated, but the backend must be restarted: close the app and run the start script again" | The backend was not started by the start script, so it cannot restart automatically. Quit and start again. This does not happen with an app started by the start script. |
-
-The following text may also appear below the "Updates" row:
-
-- Red text "These files have local changes. Commit them or git stash before updating: (file names)": you (or another tool) changed the app's program files. Clicking "Update" then does not update; it only shows the red message from the table above. For most users, the simplest fix is to undo the changes; if you know Git, commit them or run `git stash` as suggested.
-- Red text "There are N local commits that are not on GitHub; the update cannot run": the app folder contains changes you committed yourself, which you need to handle with Git yourself.
-- Gray text "The backend was not started by the start script, so the app has to be restarted by hand after an update": this line does not appear for an app started by the start script.
-
-![Updating is not possible when program files have been changed](images/guide/ch03-update-dirty.png)
-
-If "Version" shows red text instead of a version number, this copy of the app cannot update itself, and the three rows "Updates", "Check for updates automatically" and "Update automatically" are not shown:
-
-| Red text | Meaning |
-|---|---|
-| "git was not found. Install Git to update from here" | Git is not installed on your computer. Install it as described in [2-1 What you need](#2-1-what-you-need), then restart the app. |
-| "The app folder is not a git checkout (get it with git clone), so it cannot update itself" | The app was obtained by downloading a ZIP file, not with `git clone`. |
-
 #### Automatic update check and automatic update
 
-These two settings are also in the "System" card on the "Settings" page. Changes are saved immediately, and "Saved" appears in the bottom-right corner.
+These are also in the "System" card. Changes are saved immediately.
 
-| Item | Control and options | Default | What it does |
+| Item | Options | Default | What it does |
 |---|---|---|---|
-| "Check for updates automatically" | Drop-down: "Off", "Every 1 d", "Every 3 d", "Every 7 d" | "Every 1 d" | Checks for a new version at this interval. It only checks and notifies; it does not install. |
-| "Update automatically" | Two buttons: "Off", "On" | "Off" | When on, a new version found by the automatic check is installed right away. |
-
-The "Check for updates automatically" drop-down has four options: "Off", "Every 1 d", "Every 3 d" and "Every 7 d".
-
-- When "Check for updates automatically" is set to "Off", the two "Update automatically" buttons are grayed out and cannot be clicked, and "Turn on "Check for updates automatically" first" is shown below them.
-
-  ![With the automatic check off, automatic update is unavailable](images/guide/ch03-auto-update-disabled.png)
-
-- When "Update automatically" is on, this explanation is shown below it: "A new version found by the automatic update check is installed right away, then the backend restarts and the page reloads. Any running sync or AI analysis is stopped".
-
-  ![The explanation shown when automatic update is on](images/guide/ch03-auto-update-on.png)
-
-- After an automatic update is installed, the backend restarts automatically if the update changed it. An open app page notices within about half a minute that the new version is installed, shows "Update complete. Reloading the page" in the bottom-right corner, and reloads automatically.
-- If you turn on "Update automatically" after a new version has already been found, you do not have to wait for the next interval; installation starts within about 1 minute.
-- If there are local changes or local commits (the two red messages in the previous section), automatic update does not install.
+| "Check for updates automatically" | "Off", "Every 1 d", "Every 3 d", "Every 7 d" | "Every 1 d" | Checks at this interval and notifies you; it does not install. |
+| "Update automatically" | "Off", "On" | "Off" | Installs a new version as soon as it is found and restarts the backend. Cannot be turned on while "Check for updates automatically" is off. |
 
 > [!WARNING]
 > Automatic update may restart the backend at any time, which interrupts any sync, company research or AI analysis in progress. If that bothers you, keep it "Off" and update manually at a time you choose.
 
 #### Updating with the update script
 
-You can update without opening the app page. You can also run the update script while the app is running; it restarts the app for you.
+You can update without opening the app page, even while the app is running.
 
-1. Run the update script.
-   - Windows: double-click **`windows-update.bat`** in the app folder.
-   - macOS: go to the app folder in Terminal and run:
+1. On Windows, double-click **`windows-update.bat`**; on macOS, run `./mac-update.sh` in Terminal.
+2. If there is a new version, the script lists the changes and asks `Update now? ... [Y/n]`; press **Enter** to start.
+3. When the update finishes, the script stops the running app and starts it again **in this window**. From then on, this window is the new start window. Go back to the browser and reload the page.
 
-     ```bash
-     ./mac-update.sh
-     ```
-
-2. The script shows `[1/4] Checking for updates ...` and checks online.
-   - No new version: it shows `Already up to date` and the current version, then ends (on Windows, press any key to close the window).
-   - New version available: it shows `N new update(s):` and a list of the changes.
-
-3. The script asks `Update now? The running app will be restarted. [Y/n]`.
-   - Press **Enter**, or type `y` and press Enter: the update starts.
-   - Type `n` and press Enter: `Update cancelled.` is shown and nothing is changed (on Windows, press any key to close the window).
-
-4. The script shows `[2/4] Pulling from git ...` (getting the new version), `[3/4] Dependencies ...` (installing only the components that changed) and `Updated to ...` (the version after the update), in that order.
-5. Finally it shows `[4/4] Restarting the app ...`: if the app is running, the script stops it (showing one `stopping the app on port ...` line for each one stopped; the original start script ends with it, and on Windows the original black window closes by itself), then starts the app **in the update script's window**. If the app was not running before the update, this step starts it as well. From then on, this window is the new start window; close it when you quit the app.
-
-6. Go back to the browser and reload the page.
-
-Errors the update script may show (on Windows, it stops and waits for you to press any key, then closes the window; on macOS, the script just ends):
+#### If the update fails
 
 | Message | What to do |
 |---|---|
-| `[ERROR] git not found. ...` | Git is not installed. Install it as described in [2-1 What you need](#2-1-what-you-need). |
-| `[ERROR] This folder is not a git checkout.` (Windows) / `[ERROR] (folder path) is not a git checkout. ...` (macOS) | The app was not obtained with `git clone`, so it cannot be updated. |
-| `[ERROR] The current branch has no remote branch to update from.` (Windows) / `[ERROR] The branch (branch name) has no remote branch to update from.` (macOS) | The current branch has no matching remote branch (appears only if you changed Git settings yourself). |
-| `[ERROR] git fetch failed (no network?).` | There is no network. Try again later. |
-| `[ERROR] These files have local changes:` | The program files listed below it have been changed. Undo the changes, or run `git stash` as suggested, then try again. |
-| `[ERROR] There are N local commit(s) that are not on the server, so the update cannot fast-forward.` | There are local commits, which you need to handle with Git yourself. |
-| `[ERROR] git pull failed.` | Getting the new version failed. Run the update script again. |
-| `[ERROR] pip install failed. Run it again with: …` / `[ERROR] npm install failed. Run it again with: …` | Installing the new components failed, usually because of a network problem. Reinstall by hand with the command given after the colon on this line: for pip it is `.venv\Scripts\python.exe -m pip install -r backend\requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS), run in the app folder; for npm it is `cd frontend && npm install`. |
+| "git was not found……" / `[ERROR] git not found` | Install Git as described in [2-1 What you need](#2-1-what-you-need), then restart the app. |
+| "The app folder is not a git checkout……" / `is not a git checkout` | The app was obtained by downloading a ZIP file, so it cannot be updated online. |
+| "Checking for updates failed", "The update timed out", "git failed" / `git fetch failed` | Usually a network problem. Try again later. |
+| "These files have local changes……" / `These files have local changes` | The app's program files have been changed. Undo the changes, or run `git stash`, then try again. |
+| "There are N local commits that are not on the server……" | The app folder contains commits you made yourself, which you need to handle with Git yourself. |
+| "The code was updated, but installing dependencies (pip or npm) failed……" / `pip install failed` / `npm install failed` | Quit the app and install them by hand in the app folder: for pip, run `.venv\Scripts\python.exe -m pip install -r backend/requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS); for npm, run `cd frontend && npm install`. Then start the app again. |
+| "The backend did not restart by itself……" | Quit and run the start script again. |
 
-### 3-8. Optional environment variables
+### 3-5. Optional environment variables
 
-Environment variables are startup options for advanced users; you normally do not need them. If you do, set them in the **same terminal window** where you run the start script, then run the start script. Changes take effect only after you restart the app. On Windows, variables set this way are not passed along when you start by double-clicking, so start the app from "Command Prompt" as in the example below.
+Startup options for advanced users; you normally do not need them. Set them in the **same terminal window** where you run the start script, then run the start script (on Windows, run it from "Command Prompt"; variables are not passed along when you start by double-clicking).
 
 | Variable | What it does | Default |
 |---|---|---|
-| `OFFER_DB` | The location of the database file. Uploaded images, videos and audio (`images/`), company logos (`logos/`) and attachments of mail waiting to be sent (`outbox_files/`) are also placed in its folder; other files, such as logs and the profile of the Chrome used for sync, stay in the original `backend/data` folder. | `backend/data/offers.db` |
-| `DEEPSEEK_API_KEY` | Your DeepSeek API Key. When set, it takes precedence over the key entered on the "Settings" page, and "(from the DEEPSEEK_API_KEY environment variable, which takes precedence over this setting)" is shown below the API Key field on the "Settings" page. | Not set |
+| `OFFER_DB` | The location of the database file. Uploaded images, videos and audio (`images/`), company logos (`logos/`) and attachments of mail waiting to be sent (`outbox_files/`) are also placed in its folder; other files, such as logs, stay in `backend/data`. | `backend/data/offers.db` |
+| `DEEPSEEK_API_KEY` | Your DeepSeek API Key. It takes precedence over the key entered on the "Settings" page. | Not set |
 | `DEEPSEEK_MODEL` | The DeepSeek model used when you have not yet chosen a model on the "Settings" page. | `deepseek-chat` |
 | `DEEPSEEK_BASE_URL` | The address of the DeepSeek API. | `https://api.deepseek.com` |
 
@@ -581,35 +404,17 @@ export OFFER_DB="/Users/yourname/Documents/offers.db"
 ./mac-start.sh
 ```
 
-Example (Windows Command Prompt; first use `cd` to go to the app folder):
+Example (Windows Command Prompt):
 
 ```bat
 set OFFER_DB=D:\MyData\offers.db
 windows-start.bat
 ```
 
-### 3-9. Security notes
+### 3-6. Security notes
 
 > [!CAUTION]
-> When the app runs with the start script, other devices on the same network (the same Wi-Fi) can also open your app at "your computer's IP address:10010", and the app has **no login password**. Be careful when you use it on public networks such as at school or in a café; if you are concerned, use it only on your home network.
-
-### 3-10. Python and Node.js requirements of the start scripts
-
-You only need this section if you want to install them yourself, or if the automatic download fails.
-
-| Component | Requirement | Version downloaded automatically if missing | Downloaded to |
-|---|---|---|---|
-| Python | 3.10 or later | 3.12.16 | `.tools/python` |
-| Node.js (with npm) | 20.x from 20.19, or 22.12 or later | 26.15.0 | `.tools/node` |
-
-- The start script looks for Python 3.13, 3.12, 3.11, 3.10 and 3.14 already on your computer, in that order, and uses the first suitable one it finds.
-- The Python that comes with macOS is 3.9, which is too old, so it is downloaded automatically if you have never installed another Python.
-- On Windows, the Python from Anaconda / Miniconda is skipped.
-- Even if a conda environment is active, the start script only shows a line `Ignoring active conda env ...` and then uses the app's own environment.
-- The Python components the app needs are installed in `.venv/` inside the app folder, and the components the pages need are installed in `frontend/node_modules/`. Nothing is installed into the system.
-- If `.venv/` was created with a Python that is too old (on Windows, also with a conda Python), the start script deletes and recreates it automatically.
-- You can safely delete `.tools/` and `.venv/`; they are prepared again on the next start (which takes a few more minutes).
-- On Windows, the automatic download uses the `curl.exe` and `tar.exe` that come with the system (in `C:\Windows\System32`).
+> By default only the computer running the app can open it. After you turn on "Allow other devices" in Settings → System, other devices on the same network (the same Wi-Fi) can also open the app at "your computer's IP address:10010", and the app has **no login password**: they can see and change all of your data. Turn it on only on a network you trust, such as your home network, and turn it off when you do not need it.
 
 ---
 
@@ -1626,6 +1431,9 @@ View the current version, and check for and install app updates. This card is at
 | "Updates" | Two buttons, **Check for updates** and **Update**, with the result of the latest check below (for example "Up to date · checked XX", or "N new update(s):" followed by a list of the updates). When the latest check confirmed you are up to date, **Update** is gray. |
 | "Check for updates automatically" | Drop-down list: "Off", "Every 1 d", "Every 3 d", "Every 7 d". The default is "Every 1 d". It only checks and notifies; it does not install. |
 | "Update automatically" | "Off", "On"; the default is "Off". When on, the app checks on the "Check for updates automatically" schedule, installs a new version automatically as soon as it finds one, restarts the backend if needed, and the page reloads automatically. When "Check for updates automatically" is "Off", these two buttons are grayed out and cannot be clicked, and "Turn on "Check for updates automatically" first" is shown below. |
+| "Allow other devices" | "Off" / "On", "Off" by default. While it is off, only this computer can open the app; other devices only get a page saying so. A confirmation appears before it is turned on; once it is on, the addresses other devices can use (for example `http://192.168.1.5:10010`) are shown below it. See [3-6 Security notes](#3-6-security-notes). |
+
+![The addresses shown once "Allow other devices" is on](images/guide/ch06-system-remote.png)
 
 Opening the Settings page does not check for updates automatically. If no check has run since the app started, "No update check has run since the app started. Click “Check for updates” to see if there is a new version." is shown below "Updates"; just click **Check for updates**.
 
@@ -1633,9 +1441,9 @@ Opening the Settings page does not check for updates automatically. If no check 
 
 When the backend was not started by the start script, an extra line of gray text appears below "Updates": "The backend was not started by the start script, so the app has to be restarted by hand after an update". This line does not appear for an app started with the start script.
 
-If the app folder was not obtained with git, or Git is not installed on the computer, the app cannot update itself: the card shows only the "Version" row, with red text explaining why.
+If the app folder was not obtained with git, or Git is not installed on the computer, the app cannot update itself: the card shows only the "Version" and "Allow other devices" rows, with red text explaining why.
 
-The steps for each button, all the messages that may appear during an update, and the red text shown when the app cannot update itself are all described in [3-7 Updating the app](#3-7-updating-the-app).
+The steps for each button, all the messages that may appear during an update, and the red text shown when the app cannot update itself are all described in [3-4 Updating the app](#3-4-updating-the-app).
 
 > [!WARNING]
 > With "Update automatically" on, an update may happen at any time, interrupting any sync, research, or AI analysis in progress, which then has to be run again (a note to the same effect is also shown below this item when it is on). If you often leave the app running long batches of research, we recommend keeping it "Off" and clicking **Update** by hand when the app is idle.
@@ -6555,7 +6363,7 @@ Its location is `backend/data/` inside the app folder.
 This folder is created automatically the first time the app starts. Updating the app does not touch it.
 
 > [!NOTE]
-> If you set the environment variable `OFFER_DB` when starting (see [3-8 Optional environment variables](#3-8-optional-environment-variables)), the database `offers.db` and the three folders `images/`, `logos/` and `outbox_files/` are stored at the location you specified instead, while the other files stay in `backend/data/`. In that case, include both places when backing up, moving or resetting as described in this chapter.
+> If you set the environment variable `OFFER_DB` when starting (see [3-5 Optional environment variables](#3-5-optional-environment-variables)), the database `offers.db` and the three folders `images/`, `logos/` and `outbox_files/` are stored at the location you specified instead, while the other files stay in `backend/data/`. In that case, include both places when backing up, moving or resetting as described in this chapter.
 
 ### 16-2. What is in the data folder
 
@@ -6586,7 +6394,7 @@ Besides the `data` folder, a few preferences are **kept only in the browser** an
 
 ### 16-3. Backing up
 
-1. Quit the app (see [3-6 Quitting](#3-6-quitting)). **Always quit first**: copying while it runs may leave the database copy incomplete.
+1. Quit the app (see [3-3 Quitting](#3-3-quitting)). **Always quit first**: copying while it runs may leave the database copy incomplete.
 2. Copy the whole `data` folder somewhere else (for example an external drive). It is a good idea to put the date in the folder name, such as `data-backup-2026-12-10`.
 
 3. Start the app again and carry on.
@@ -6668,13 +6476,13 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | Symptom | Cause and what to do |
 |---|---|
 | Downloading Python / Node.js fails at startup (the window shows `[ERROR] Download failed. Check the network and start again.` or similar) | Check your network and start again. You can also install Python 3.10 or later and Node.js 20.19 or later (20.x) or 22.12 or later yourself; the start script will use them directly. |
-| <http://localhost:10010> does not open in the browser | Make sure the startup window already shows `Frontend:  http://localhost:10010`. If not, look at the line starting with `[ERROR]` in the window and follow [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start). |
+| <http://localhost:10010> does not open in the browser | Make sure the startup window already shows `Frontend:  http://localhost:10010`. If not, look at the line starting with `[ERROR]` in the window and follow [3-2 If the app fails to start](#3-2-if-the-app-fails-to-start). |
 | The page opens, but "Welcome" never appears, or "Cannot reach the backend: …" or "Failed to load: …" appears | The backend is not ready yet (the first start is slower). "Welcome" pops up automatically once the backend is ready; on other pages, wait a moment and reload. If it does not work for a long time, look at the error in the startup window. |
 | The startup window shows `Port 10011 is held by ...` | Normal: the start script is cleaning up a backend that was not shut down properly last time. |
 | The start window shows `[ERROR] Port 10010 is already in use: Offer Tracker is probably running already.` | The app is most likely already running, and the running app is not affected. Just open <http://localhost:10010> in the browser; if you want to restart, close the other start window first. If it is not Offer Tracker that is using the port, close the program using it and start again. |
 | After updating yourself with `git pull`, startup complains about missing modules | The start script installs the backend components only when core components are missing, and the page components only when `frontend/node_modules` does not exist. From now on, use the update script or "Update" in the app; this time, delete `.venv` (and also `frontend/node_modules` if the page shows errors) and start again, and the start script reinstalls them. |
 | The "Update" button is gray | The latest check result was "Up to date". Click "Check for updates" first. |
-| "System" shows only a line of red text and no update button | The red text is "git was not found. Install Git to update from here" or "The app folder is not a git checkout (get it with git clone), so it cannot update itself": Git is not installed on the computer, or the app was not obtained with `git clone`. See [3-7 Updating the app](#3-7-updating-the-app). |
+| "System" shows only a line of red text and no update button | The red text is "git was not found. Install Git to update from here" or "The app folder is not a git checkout (get it with git clone), so it cannot update itself": Git is not installed on the computer, or the app was not obtained with `git clone`. See [3-4 Updating the app](#3-4-updating-the-app). |
 | Updating shows "These files have local changes, so the update cannot run (commit them or git stash first): …" | The app's program files have been modified. Revert the changes, or run `git stash`, then update. |
 | "System" shows "There are N local commits that are not on GitHub; the update cannot run" | There are commits you made yourself locally that diverge from the remote, and updating only supports fast-forward. Sort it out with git yourself (push, rebase or undo those commits), then update. |
 | Checking for updates shows "The current branch has no remote branch to pull from" | The git branch you are on has no matching remote branch. Switch back to a branch with a remote (e.g. `git checkout main`) and check again. |
@@ -6686,7 +6494,7 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | I clicked "Later", but the "↑" on "Settings" is still there | Normal. "Later" only hides the notice in the sidebar; the "↑" goes away once the update is done. |
 | With "Update automatically" on, a sync or AI analysis was cut off midway | Automatic updates check on the "Check for updates automatically" cycle, and when a new version is found it is installed immediately and the backend restarts. If that bothers you, turn it off and update by hand at a time you choose. |
 | The "Update automatically" switch is grayed out and cannot be clicked | It shows "Turn on "Check for updates automatically" first" below: set "Check for updates automatically" to a cycle first. |
-| Other devices on the same Wi-Fi can open my app | The app is open to the local network and has no login password. Be careful on public networks; see [3-9 Security notes](#3-9-security-notes). |
+| Phones or other devices on the same Wi-Fi cannot open my app | By default only the computer running the app may open it. Turn on "Allow other devices" in Settings → System and open the address shown there; see [3-6 Security notes](#3-6-security-notes). |
 
 ### 17-2. First-run setup and the interface
 

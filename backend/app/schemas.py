@@ -118,6 +118,7 @@ class SettingsPatch(BaseModel):
     auto_research: bool | None = None
     update_check: Literal[0, 1440, 4320, 10080] | None = None  # minutes between update checks (1, 3, 7 days), 0 = off (system.py)
     auto_update: bool | None = None  # install a new version as soon as it is found (system.py)
+    allow_remote: bool | None = None  # other devices of the network may open the app (frontend/accessGuard.js)
     mail_from_name: str | None = Field(None, max_length=100)  # '' = the 氏名 of the エントリーシート
     mail_signature: str | None = Field(None, max_length=5000)
     undo_seconds: Literal[0, 5, 10, 20, 30] | None = None  # database.UNDO_CHOICES

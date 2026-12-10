@@ -457,6 +457,8 @@ DEFAULT_SETTINGS = {
     "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git (1, 3 or 7 days), 0 = off (system.py);
     # it only tells, the update itself waits for the user — unless auto_update is on
     "auto_update": False,  # 自动更新: what 自动检查更新 finds is installed at once, and the backend restarts (system.py)
+    "allow_remote": False,  # 允许其他设备访问: the page server (vite, port 10010) also answers other devices of the network;
+    # off = only this computer (frontend/accessGuard.js asks GET /api/system/access)
     "mail_from_name": "",  # the name sent mail shows with the Gmail address; '' = the 氏名 of the エントリーシート (mail_reply.py)
     "mail_signature": "",  # 签名: put under the text of every mail written here, as Gmail does ('' = none)
     "undo_seconds": 5,  # 撤销发送: a mail sent "now" waits this long, so it can still be taken back (Gmail: 5 / 10 / 20 / 30)

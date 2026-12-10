@@ -395,4 +395,4 @@ More answers in the [FAQ of the getting-started guide](docs/getting-started.en.m
 
 - This is an unofficial tool for personal use and is not affiliated with OfferBox, TechOffer or any other service. Check each site's terms of use and use it at your own risk. Sync and replies may stop working when a site changes its pages
 - AI analysis and company research are for reference only. Always confirm important information such as pay and selection dates with what the company tells you
-- With the startup scripts, the frontend listens on `0.0.0.0`, so other devices on the same local network can open the app. The app has no login protection, so use it only on networks you trust
+- By default only the computer running the app can open it. After "Allow other devices" is turned on in Settings → System, other devices on the same local network can open it too; the app has no login protection, so turn it on only on networks you trust

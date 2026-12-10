@@ -223,6 +223,7 @@ export const api = {
   saveSettings: (data) => request('PUT', '/settings', data),
   // 系统管理: the installed version, and the update from git (backend/app/system.py)
   systemVersion: () => request('GET', '/system/version'),
+  systemAccess: () => request('GET', '/system/access'), // 允许其他设备访问: {allow_remote, addresses}
   checkUpdate: () => request('POST', '/system/check'), // fetches: {behind, ahead, commits, latest, dirty}
   updateSystem: () => request('POST', '/system/update'), // git pull + changed deps: {updated, current, restart, manual_restart, ...}
   restartSystem: () => request('POST', '/system/restart'), // the backend stops and backend/serve.py starts it again

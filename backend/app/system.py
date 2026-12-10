@@ -12,6 +12,7 @@ nothing either.
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -101,6 +102,35 @@ def fetch() -> dict:
     log = git("log", f"-{SHOWN_COMMITS}", "--format=%h%x1f%cI%x1f%s", "HEAD..@{u}")
     commits = [dict(zip(("short", "date", "subject"), line.split("\x1f"))) for line in log.splitlines() if line]
     return {"upstream": remote, "behind": behind, "ahead": ahead, "commits": commits, "latest": commit("@{u}")}
+
+
+def lan_addresses() -> list[str]:
+    """This computer's IPv4 addresses that other devices of the network can reach (no loopback / link-local).
+    The UDP "connect" only picks the outgoing interface: nothing is sent."""
+    found = set()
+    try:
+        found |= {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        pass
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            found.add(s.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(ip for ip in found if not ip.startswith(("127.", "169.254.", "0.")))
+
+
+@router.get("/access")
+def access():
+    """允许其他设备访问: asked every few seconds by the page server (frontend/accessGuard.js), which turns away the
+    requests of other devices while it is off; the settings page shows the addresses they can use."""
+    db = connect()
+    try:
+        allow = get_settings(db)["allow_remote"]
+    finally:
+        db.close()
+    return {"allow_remote": allow, "addresses": lan_addresses()}
 
 
 @router.get("/version")
