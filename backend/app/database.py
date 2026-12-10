@@ -447,9 +447,10 @@ DEFAULT_SETTINGS = {
     "locale": None,  # zh / en / ja: the AI output language, picked on the first-run screen (POST /api/setup) and changed on the
     # settings page; None = not set up. The interface language is separate (browser-local, switchable in settings).
     "degree": "master",  # bachelor / master / doctor — picks the matching 初任給 row when syncing salaries
-    "ai_provider": "deepseek",  # deepseek / chatgpt: the AI every chat call goes to (llm.py); settings page picks it
+    "ai_provider": "deepseek",  # deepseek / chatgpt / qwen: the AI every chat call goes to (llm.py); settings page picks it
     "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model of each provider; settings page picks it
     "chatgpt_model": "gpt-6.1-terra",
+    "qwen_model": "",  # whatever the user's own server serves: picked from its model list
     "benchmark_company": "",  # the most wanted company (typed in): its research total counts as 100, the others relative to it
     "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); the settings page has no picker, so it stays small
     "auto_analyze": False,  # 自动 AI 分析: new messages and mails are analyzed by themselves (auto_ai.py)
@@ -473,7 +474,7 @@ UNDO_CHOICES = (0, 5, 10, 20, 30)
 def get_settings(db: sqlite3.Connection) -> dict:
     stored = {r["key"]: json.loads(r["value"]) for r in db.execute("SELECT key, value FROM settings")}
     out = {**DEFAULT_SETTINGS, **{k: v for k, v in stored.items() if k in DEFAULT_SETTINGS}}
-    if out["ai_provider"] not in ("deepseek", "chatgpt"):  # Gemini was dropped: whoever had it picked is on DeepSeek again
+    if out["ai_provider"] not in ("deepseek", "chatgpt", "qwen"):  # Gemini was dropped: whoever had it picked is on DeepSeek again
         out["ai_provider"] = DEFAULT_SETTINGS["ai_provider"]
     if out["update_check"] not in UPDATE_CHECKS:  # the old 1 / 6 hour choices are gone: they check daily now
         out["update_check"] = DEFAULT_SETTINGS["update_check"] if out["update_check"] else 0

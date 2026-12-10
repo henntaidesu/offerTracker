@@ -1,10 +1,12 @@
-"""AI providers next to the DeepSeek API key (settings page), both on the user's own subscription, not an API key:
+"""AI providers next to the DeepSeek API key (settings page): two on the user's own subscription, not an API key —
 ChatGPT signed in the way the Codex CLI does it, and Gemini on a Google account signed in the way the Gemini CLI does
-it (Code Assist quota, including Google AI Pro / Ultra).
+it (Code Assist quota, including Google AI Pro / Ultra) — and Qwen run by the user on a server of their own that
+speaks the OpenAI API (vLLM, SGLang, Ollama, LM Studio, llama.cpp …).
 
 research._chat sends every chat call to the provider chosen on the settings page; the calls here stream the answer
 into a Trace call dict (reasoning, content, finish_reason, usage) the same way the DeepSeek one does.
-Tokens are kept in the settings table (ai_chatgpt / ai_gemini, outside DEFAULT_SETTINGS) and refreshed when they expire.
+Tokens are kept in the settings table (ai_chatgpt / ai_gemini, outside DEFAULT_SETTINGS) and refreshed when they expire;
+the Qwen server's address and optional key in ai_qwen.
 """
 import base64
 import http.client
@@ -30,7 +32,9 @@ from pydantic import BaseModel, Field
 from .database import connect, get_db, get_settings
 from .i18n import get_lang
 
-PROVIDERS = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}
+PROVIDERS = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini", "qwen": "Qwen"}
+# providers that search with the DeepSeek Search API (and its key): a model run locally has no web search of its own
+DEEPSEEK_SEARCH = ("deepseek", "qwen")
 TIMEOUT = 300
 LOGIN_TTL = 15 * 60  # a login page left open longer than this is not accepted any more
 
@@ -130,13 +134,16 @@ def ready(provider: str) -> bool:
         from .research import api_key  # research imports this module
         return api_key() is not None
     cfg = _load(provider)
+    if provider == "qwen":
+        return bool(cfg.get("base_url"))
     return bool(cfg.get("refresh_token") and (provider != "gemini" or cfg.get("project")))
 
 
 def status(db: sqlite3.Connection) -> dict:
     """The account logins for the settings page. Gemini: needs_project = signed in, but Google wants a Cloud project
-    of the user's own (Workspace / Standard accounts; GOOGLE_CLOUD_PROJECT in the Gemini CLI)."""
-    chatgpt, gemini = get_config(db, "chatgpt"), get_config(db, "gemini")
+    of the user's own (Workspace / Standard accounts; GOOGLE_CLOUD_PROJECT in the Gemini CLI).
+    Qwen: the server address and key as typed (the settings page shows them)."""
+    chatgpt, gemini, qwen = get_config(db, "chatgpt"), get_config(db, "gemini"), get_config(db, "qwen")
     return {
         "chatgpt": {"connected": bool(chatgpt.get("refresh_token")), "account": chatgpt.get("email", ""),
                     "plan": chatgpt.get("plan", ""), "error": _login_errors.get("chatgpt")},
@@ -145,6 +152,7 @@ def status(db: sqlite3.Connection) -> dict:
                    "account": gemini.get("email", ""), "tier": gemini.get("tier_name", ""),
                    "user_project": gemini.get("user_project", ""), "project_reason": gemini.get("project_reason", ""),
                    "error": _login_errors.get("gemini")},
+        "qwen": {"connected": bool(qwen.get("base_url")), "base_url": qwen.get("base_url", ""), "api_key": qwen.get("api_key", "")},
     }
 
 
@@ -670,6 +678,93 @@ def _gemini_models() -> list[str]:
     return sorted(i for i in ids if i and i.startswith("gemini")) or GEMINI_MODELS
 
 
+# ---------- Qwen (run by the user: any server with the OpenAI chat API) ----------
+
+def qwen_base_url(url: str) -> str:
+    """What was typed -> the API root the paths are added to: a bare host gets /v1 (Ollama, LM Studio, vLLM all serve
+    it there), a pasted .../chat/completions loses that part."""
+    url = url.strip().rstrip("/")
+    if not url:
+        return ""
+    if not re.match(r"https?://", url, re.I):
+        url = f"http://{url}"
+    url = re.sub(r"/chat/completions$", "", url)
+    return url if urllib.parse.urlsplit(url).path.strip("/") else f"{url}/v1"
+
+
+def set_qwen(base_url: str, api_key: str) -> None:
+    """Settings page: the server address ('' forgets Qwen) and its key ('' = the server wants none)."""
+    base_url, api_key = qwen_base_url(base_url), api_key.strip()
+    _store("qwen", {"base_url": base_url, **({"api_key": api_key} if api_key else {})} if base_url else {})
+
+
+def _qwen_auth() -> tuple[str, dict]:
+    cfg = _load("qwen")
+    if not cfg.get("base_url"):
+        raise LLMError("research.qwen_not_configured")
+    return cfg["base_url"], {"Authorization": f"Bearer {cfg['api_key']}"} if cfg.get("api_key") else {}
+
+
+def _qwen_unreachable(e: Exception) -> LLMError:
+    return LLMError("research.llm_unreachable", provider="Qwen", reason=str(getattr(e, "reason", e)))
+
+
+def _think_split(text: str) -> tuple[str, str]:
+    """A server without a reasoning parser leaves Qwen's thinking in the content as <think>…</think> (the newer
+    thinking models only write the closing tag: the chat template opens it) -> (thinking, answer)."""
+    if "</think>" in text:
+        thinking, answer = text.split("</think>", 1)
+        return thinking.replace("<think>", "", 1).strip(), answer.lstrip()
+    if text.lstrip().startswith("<think>"):
+        return text.lstrip()[len("<think>"):].strip(), ""
+    return "", text
+
+
+def _qwen_chat(messages: list[dict], model: str, temperature: float, call: dict) -> None:
+    """One streamed /chat/completions call. No response_format: not every server takes json_object (LM Studio only a
+    schema, and vLLM would bind the thinking to it too); _parse_json picks the object out of the answer. The thinking
+    comes as reasoning_content (vLLM / SGLang), reasoning (Ollama, newer vLLM) or <think> in the content."""
+    base, headers = _qwen_auth()
+    if not model:
+        raise LLMError("research.qwen_no_model")
+    body = {"model": model, "messages": messages, "temperature": temperature, "stream": True,
+            "stream_options": {"include_usage": True}}
+    req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body, ensure_ascii=False).encode(),
+                                 headers={**headers, "Content-Type": "application/json", "Accept": "text/event-stream"})
+    reasoning, content = "", ""
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as res:
+            for ev in _sse(res):
+                if ev.get("usage"):
+                    call["usage"] = ev["usage"]
+                for choice in ev.get("choices") or []:
+                    delta = choice.get("delta") or {}
+                    reasoning += delta.get("reasoning_content") or delta.get("reasoning") or ""
+                    content += delta.get("content") or ""
+                    thinking, call["content"] = _think_split(content)
+                    call["reasoning"] = "\n\n".join(filter(None, [reasoning, thinking]))
+                    if choice.get("finish_reason"):
+                        call["finish_reason"] = choice["finish_reason"]
+    except urllib.error.HTTPError as e:
+        raise _http_error("qwen", e) from e
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        raise _qwen_unreachable(e) from e
+
+
+def _qwen_models() -> list[str]:
+    """GET /models: whatever the server has loaded (usually the one model it was started with)."""
+    base, headers = _qwen_auth()
+    try:
+        data = _get(f"{base}/models", headers)
+    except urllib.error.HTTPError as e:
+        raise _http_error("qwen", e) from e
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        raise _qwen_unreachable(e) from e
+    except ValueError as e:  # a page that is not JSON: the address is not the API root
+        raise LLMError("research.qwen_not_openai", url=base) from e
+    return [m["id"] for m in data.get("data") or [] if isinstance(m, dict) and m.get("id")]
+
+
 # ---------- web search (company research) ----------
 
 SEARCH_PROMPT = """你是网络检索助手。用网络搜索查找用户给出的检索词（日本公司的就职信息），尽量多打开不同网站的相关网页（日语网页优先：公司官网、招聘网站、口碑网站、政府数据库等）。
@@ -862,14 +957,13 @@ def _setting(key: str):
 # ---------- used by research._chat / the settings page ----------
 
 def stream_chat(provider: str, messages: list[dict], model: str, temperature: float, call: dict) -> None:
-    """ChatGPT / Gemini: stream one answer into call (reasoning, content, finish_reason, usage)."""
-    if provider == "chatgpt":
-        return _chatgpt_chat(messages, model, temperature, call)
-    return _gemini_chat(messages, model, temperature, call)
+    """ChatGPT / Gemini / Qwen: stream one answer into call (reasoning, content, finish_reason, usage)."""
+    chat = {"chatgpt": _chatgpt_chat, "gemini": _gemini_chat, "qwen": _qwen_chat}[provider]
+    return chat(messages, model, temperature, call)
 
 
 def list_models(provider: str) -> list[str]:
-    return _chatgpt_models() if provider == "chatgpt" else _gemini_models()
+    return {"chatgpt": _chatgpt_models, "gemini": _gemini_models, "qwen": _qwen_models}[provider]()
 
 
 # ---------- routes ----------
@@ -934,8 +1028,9 @@ def ai_test(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_la
     def search():
         results = _search(TEST_QUERY, provider)  # not cached: the search itself is what is tested
         if results is None:
-            raise SearchUnavailable("research.llm_search_unavailable" if provider != "deepseek" else "research.search_unavailable",
-                                    **({"provider": PROVIDERS[provider]} if provider != "deepseek" else {}))
+            own = provider not in DEEPSEEK_SEARCH
+            raise SearchUnavailable("research.llm_search_unavailable" if own else "research.search_unavailable",
+                                    **({"provider": PROVIDERS[provider]} if own else {}))
         return {"count": len(results), "sample": [{"url": u, "title": t} for u, t, _ in results[:3]]}
 
     def run(fn):
@@ -953,6 +1048,18 @@ def ai_test(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_la
         chat_res, search_res = pool.map(run, [chat, search])
     return {"provider": provider, "provider_name": PROVIDERS[provider], "model": model, "query": TEST_QUERY,
             "chat": chat_res, "search": search_res}
+
+
+class QwenIn(BaseModel):
+    base_url: str = Field("", max_length=300)  # '' forgets Qwen
+    api_key: str = Field("", max_length=300)  # '' = the server wants none
+
+
+@router.put("/qwen")
+def qwen_server(payload: QwenIn, db: sqlite3.Connection = Depends(get_db)):
+    """The address (and key, if it wants one) of the server the user runs Qwen on."""
+    set_qwen(payload.base_url, payload.api_key)
+    return status(db)
 
 
 class ProjectIn(BaseModel):

@@ -18,7 +18,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from .database import connect, get_settings, now_iso, save_settings
-from .llm import PROVIDERS, LLMError, active_provider, current_model, ready, stream_chat
+from .llm import DEEPSEEK_SEARCH, PROVIDERS, LLMError, active_provider, current_model, ready, stream_chat
 from .schemas import ACTIVE_STATUSES
 from .webresearch import SearchUnavailable, gather, gather_followup
 
@@ -82,7 +82,7 @@ EMPLOYMENT_GROUPS = [
 
 # a missing / expired key or login: every later call would fail the same way, so a run stops instead of skipping pages
 FATAL_CODES = {"research.no_api_key", "research.llm_not_logged_in", "research.llm_login_expired",
-               "research.gemini_project_required"}
+               "research.gemini_project_required", "research.qwen_not_configured", "research.qwen_no_model"}
 
 # codes the frontend translates (meta): the Chinese labels above only appear inside the prompts
 GROUP_CODES = {
@@ -910,7 +910,7 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
         extra = []
     for n, page in enumerate(extra, len(pages) + 1):
         page["n"] = n
-        page["ai_text"] = bool(page.get("from_search")) and (trace.provider if trace else None) not in (None, "deepseek")
+        page["ai_text"] = bool(page.get("from_search")) and (trace.provider if trace else None) not in (None, *DEEPSEEK_SEARCH)
     with ThreadPoolExecutor(EXTRACT_WORKERS) as pool:
         for page, got in zip(extra, pool.map(lambda p: extract_page(company, p, model, trace), extra)):
             page.update(got)
@@ -1504,6 +1504,8 @@ def research_offer(db: sqlite3.Connection, offer: dict, progress=None, lang: str
     Search and chat both go to the AI chosen on the settings page."""
     provider = active_provider(db)
     if not ready(provider):
+        if provider == "qwen":
+            raise ResearchError("research.qwen_not_configured")
         raise ResearchError("research.no_api_key" if provider == "deepseek" else "research.llm_not_logged_in",
                             **({} if provider == "deepseek" else {"provider": PROVIDERS[provider]}))
     trace = trace or Trace()
@@ -1536,7 +1538,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     except SearchUnavailable as e:
         raise ResearchError(e.code, **e.params) from e
     for page in pages:  # ChatGPT / Gemini: a search result's text is the AI's account of the page, not the page
-        page["ai_text"] = bool(page.get("from_search")) and trace.provider not in (None, "deepseek")
+        page["ai_text"] = bool(page.get("from_search")) and trace.provider not in (None, *DEEPSEEK_SEARCH)
     if not pages:
         # no web material at all: a report built on nothing would look like a real assessment, so don't save it
         raise ResearchError("research.no_pages")

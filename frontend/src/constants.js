@@ -184,6 +184,7 @@ export function aiProviderName(model) {
   if (!model) return 'AI'
   if (model.startsWith('deepseek')) return 'DeepSeek'
   if (model.startsWith('gemini')) return 'Gemini'
+  if (/qwen/i.test(model)) return 'Qwen'
   return 'ChatGPT'
 }
 

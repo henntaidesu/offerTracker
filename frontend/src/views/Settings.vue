@@ -68,6 +68,10 @@ async function loadModels({ force = false } = {}) {
   try {
     models.value = (await api.aiModels()).models
     modelsError.value = ''
+    // Qwen has no default model (it is whatever the user's server serves): the first one listed until another is picked
+    if (settings.value.ai_provider === 'qwen' && !settings.value.qwen_model && models.value.length) {
+      await save({ qwen_model: models.value[0] })
+    }
   } catch (e) {
     models.value = []
     modelsError.value = e.message
@@ -297,10 +301,36 @@ async function saveKey() {
   if (value !== (settings.value.deepseek_api_key ?? '') && !(await save({ deepseek_api_key: value }))) return
   keyInput.value = null
   if (settings.value.ai_provider === 'deepseek') loadModels()
+  else aiTestResult.value = null // Qwen: the search part of the test used the key
 }
 
-// ---- AI provider: DeepSeek (API key), ChatGPT (subscription login) ----
-const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }]
+// Qwen on the user's own server: the address (and key, if the server wants one), saved when a field is left
+const qwenInput = ref({ base_url: null, api_key: null }) // null = untouched (the saved value is shown)
+
+function qwenField(field) {
+  return qwenInput.value[field] ?? settings.value.ai.qwen[field] ?? ''
+}
+
+async function saveQwen() {
+  const saved = settings.value.ai.qwen
+  const next = { base_url: qwenField('base_url').trim(), api_key: qwenField('api_key').trim() }
+  if (next.base_url === saved.base_url && next.api_key === saved.api_key) {
+    qwenInput.value = { base_url: null, api_key: null }
+    return
+  }
+  try {
+    settings.value = { ...settings.value, ai: await api.aiQwen(next) }
+    qwenInput.value = { base_url: null, api_key: null }
+    toast(t('settings.saved'))
+  } catch (e) {
+    return toast(e.message, 'err')
+  }
+  aiTestResult.value = null
+  if (settings.value.ai_provider === 'qwen') loadModels()
+}
+
+// ---- AI provider: DeepSeek (API key), ChatGPT (subscription login), Qwen (the user's own server) ----
+const AI_PROVIDERS = [{ key: 'deepseek', label: 'DeepSeek' }, { key: 'chatgpt', label: 'ChatGPT' }, { key: 'qwen', label: 'Qwen' }]
 const currentModel = computed(() => settings.value?.[`${settings.value.ai_provider}_model`] ?? '')
 const waitingLogin = ref('') // provider whose login window is open
 let loginTimer
@@ -770,10 +800,11 @@ async function openSystem() {
               </div>
             </div>
 
-            <div v-if="settings.ai_provider === 'deepseek'" class="row site">
+            <!-- Qwen searches the web with the DeepSeek Search API: its key is asked for there too -->
+            <div v-if="settings.ai_provider === 'deepseek' || settings.ai_provider === 'qwen'" class="row site">
               <div class="label">DeepSeek</div>
               <div class="fields">
-                <label class="field-label" for="deepseek-key">{{ $t('settings.keyLabel') }}</label>
+                <label class="field-label" for="deepseek-key">{{ $t(settings.ai_provider === 'qwen' ? 'settings.qwenSearchKey' : 'settings.keyLabel') }}</label>
                 <PasswordInput id="deepseek-key" :model-value="keyInput ?? settings.deepseek_api_key ?? ''" placeholder="sk-..."
                   @update:model-value="keyInput = $event" @change="saveKey" />
                 <p v-if="settings.deepseek_key_from_env" class="note">{{ $t('settings.keyFromEnv') }}</p>
@@ -793,6 +824,21 @@ async function openSystem() {
                     {{ waitingLogin === 'chatgpt' ? $t('settings.aiWaiting') : $t('settings.aiLoginChatgpt') }}
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <div v-if="settings.ai_provider === 'qwen'" class="row site">
+              <div class="label">Qwen</div>
+              <div class="fields">
+                <label class="field-label" for="qwen-url">{{ $t('settings.qwenUrl') }}</label>
+                <input id="qwen-url" :value="qwenField('base_url')" class="input" autocomplete="off" spellcheck="false"
+                  placeholder="http://127.0.0.1:11434/v1"
+                  @input="qwenInput.base_url = $event.target.value" @change="saveQwen" @keyup.enter="$event.target.blur()" />
+                <label class="field-label" for="qwen-key">{{ $t('settings.qwenKey') }}</label>
+                <PasswordInput id="qwen-key" :model-value="qwenField('api_key')" :placeholder="$t('settings.qwenKeyPlaceholder')"
+                  @update:model-value="qwenInput.api_key = $event" @change="saveQwen" />
+                <p class="note">{{ $t('settings.qwenHelp') }}</p>
+                <p v-if="!settings.deepseek_key" class="note err">{{ $t('settings.qwenNoSearch') }}</p>
               </div>
             </div>
 

@@ -214,14 +214,17 @@ class SearchUnavailable(Exception):
 
 def _search(query: str, provider: str) -> list[tuple[str, str, str]] | None:
     """One query -> [(url, title, page text)], None when it could not be answered.
-    A rejected key / login or an exhausted balance stops the run: the chat calls after it would fail the same way."""
-    if provider != "deepseek":
+    A rejected key / login or an exhausted balance stops the run: the chat calls after it would fail the same way.
+    Qwen (run locally, no search of its own) searches with the DeepSeek Search API too."""
+    from .llm import DEEPSEEK_SEARCH
+
+    if provider not in DEEPSEEK_SEARCH:
         return _llm_search(query, provider)
     from .research import BASE_URL, api_key  # research imports this module
 
     key = api_key()
     if not key:
-        raise SearchUnavailable("research.no_api_key")
+        raise SearchUnavailable("research.no_api_key" if provider == "deepseek" else "research.qwen_no_search")
     body = json.dumps({"query": query[:128], "count": SEARCH_COUNT, "need_content": True}).encode()
     for attempt in range(SEARCH_RETRIES):
         if attempt:
@@ -284,7 +287,7 @@ def _with_page(result: tuple[str, str, str]) -> tuple[str, str, str]:
 def _cached(query: str, provider: str, fresh: bool = False) -> list[tuple[str, str, str]] | None:
     """fresh: search again even when a cached answer is there (a research run: researching again must not show the same
     pages as the last run); the answer is cached all the same."""
-    source = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}[provider]
+    source = {"deepseek": "DeepSeek", "qwen": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini"}[provider]
     path = SEARCH_CACHE / (hashlib.sha1(f"{source}|{query}".encode()).hexdigest() + ".json")
     try:
         if not fresh and time.time() - path.stat().st_mtime < SEARCH_CACHE_TTL:
@@ -302,18 +305,18 @@ def search_all(queries: list[str], progress=None, done: int = 0, total: int | No
                provider: str | None = None, fresh: bool = False) -> list[list[tuple[str, str, str]]]:
     """Run the queries, a few at a time. -> results per query: [(url, title, page text)].
     done / total place these queries in a longer search stage for the progress bar."""
-    from .llm import PROVIDERS, active_provider
+    from .llm import DEEPSEEK_SEARCH, PROVIDERS, active_provider
 
     say = progress or (lambda *_: None)
     total = total or len(queries)
     provider = provider or active_provider()  # one provider for the whole batch (a research run passes its own)
     out = []
-    with ThreadPoolExecutor(SEARCH_WORKERS if provider == "deepseek" else LLM_SEARCH_WORKERS) as pool:
+    with ThreadPoolExecutor(SEARCH_WORKERS if provider in DEEPSEEK_SEARCH else LLM_SEARCH_WORKERS) as pool:
         for i, results in enumerate(pool.map(lambda q: _cached(q, provider, fresh), queries), 1):
             out.append(results)
             say("research.stage_search", done + i, total)
     if queries and all(r is None for r in out):
-        if provider == "deepseek":
+        if provider in DEEPSEEK_SEARCH:
             raise SearchUnavailable("research.search_unavailable")
         raise SearchUnavailable("research.llm_search_unavailable", provider=PROVIDERS[provider])
     return [r or [] for r in out]
