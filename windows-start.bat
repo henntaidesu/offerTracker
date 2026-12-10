@@ -90,9 +90,9 @@ for /f "delims=" %%v in ('node --version') do echo Using node: %%v
 
 rem ---- already running? ----
 rem A second start would stop the running backend and then fail on the frontend port, leaving nothing working.
-netstat -ano | findstr ":%WEB_PORT% " | findstr LISTENING >nul 2>&1
-if not errorlevel 1 (
-    echo [ERROR] Port %WEB_PORT% is already in use: Offer Tracker is probably running already.
+call :port_pid %WEB_PORT% WEB_PID
+if defined WEB_PID (
+    echo [ERROR] Port %WEB_PORT% is already in use by PID %WEB_PID%: Offer Tracker is probably running already.
     echo         Open http://localhost:%WEB_PORT% in the browser, or close the other start window first.
     pause
     exit /b 1
@@ -100,9 +100,10 @@ if not errorlevel 1 (
 
 rem ---- stale backend ----
 rem A backend left over from a killed window still holds the port, and the new one would fail to bind.
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do (
-    echo [*] Port %API_PORT% is held by PID %%a, stopping it ...
-    taskkill /T /F /PID %%a >nul 2>&1
+call :port_pid %API_PORT% API_PID
+if defined API_PID (
+    echo [*] Port %API_PORT% is held by PID %API_PID%, stopping it ...
+    taskkill /T /F /PID %API_PID% >nul 2>&1
 )
 
 rem ---- backend ----
@@ -180,7 +181,8 @@ popd
 :stop_backend
 echo.
 echo Stopping backend on port %API_PORT% ...
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do taskkill /T /F /PID %%a >nul 2>&1
+call :port_pid %API_PORT% API_PID
+if defined API_PID taskkill /T /F /PID %API_PID% >nul 2>&1
 rem the backend's exit leaves its marker file behind
 timeout /t 1 /nobreak >nul
 if exist "%BACKEND_EXITED%" del "%BACKEND_EXITED%" >nul 2>&1
@@ -191,6 +193,14 @@ if defined FAILED (
     exit /b 1
 )
 endlocal
+exit /b 0
+
+rem ---- PID listening on port %1, into variable %2 (empty when the port is free) ----
+rem netstat is not used: on some Windows builds it leaves listeners out or shows them as PID 0, and keeps
+rem showing a PID 0 "LISTENING" line after the process is gone, which looked like Offer Tracker still running.
+:port_pid
+set "%~2="
+for /f %%a in ('powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort %~1 -ErrorAction SilentlyContinue | Where-Object { $_.RemotePort -eq 0 -and $_.OwningProcess -ne 0 } | Select-Object -ExpandProperty OwningProcess -First 1"') do set "%~2=%%a"
 exit /b 0
 
 rem ---- Vite needs Node.js ^20.19 or >=22.12 ----

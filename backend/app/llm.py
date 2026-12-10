@@ -6,7 +6,7 @@ speaks the OpenAI API (vLLM, SGLang, Ollama, LM Studio, llama.cpp …).
 research._chat sends every chat call to the provider chosen on the settings page; the calls here stream the answer
 into a Trace call dict (reasoning, content, finish_reason, usage) the same way the DeepSeek one does.
 Tokens are kept in the settings table (ai_chatgpt / ai_gemini, outside DEFAULT_SETTINGS) and refreshed when they expire;
-the Qwen server's address and optional key in ai_qwen.
+the Qwen server's address, its optional key and the key Qwen searches with in ai_qwen (apart from DeepSeek's own).
 """
 import base64
 import http.client
@@ -33,7 +33,8 @@ from .database import connect, get_db, get_settings
 from .i18n import get_lang
 
 PROVIDERS = {"deepseek": "DeepSeek", "chatgpt": "ChatGPT", "gemini": "Gemini", "qwen": "Qwen"}
-# providers that search with the DeepSeek Search API (and its key): a model run locally has no web search of its own
+# providers that search with the DeepSeek Search API: a model run locally has no web search of its own (Qwen keeps a
+# key for it in its own settings, not the DeepSeek provider's)
 DEEPSEEK_SEARCH = ("deepseek", "qwen")
 TIMEOUT = 300
 LOGIN_TTL = 15 * 60  # a login page left open longer than this is not accepted any more
@@ -142,7 +143,7 @@ def ready(provider: str) -> bool:
 def status(db: sqlite3.Connection) -> dict:
     """The account logins for the settings page. Gemini: needs_project = signed in, but Google wants a Cloud project
     of the user's own (Workspace / Standard accounts; GOOGLE_CLOUD_PROJECT in the Gemini CLI).
-    Qwen: the server address and key as typed (the settings page shows them)."""
+    Qwen: the server address and keys as typed (the settings page shows them)."""
     chatgpt, gemini, qwen = get_config(db, "chatgpt"), get_config(db, "gemini"), get_config(db, "qwen")
     return {
         "chatgpt": {"connected": bool(chatgpt.get("refresh_token")), "account": chatgpt.get("email", ""),
@@ -152,7 +153,8 @@ def status(db: sqlite3.Connection) -> dict:
                    "account": gemini.get("email", ""), "tier": gemini.get("tier_name", ""),
                    "user_project": gemini.get("user_project", ""), "project_reason": gemini.get("project_reason", ""),
                    "error": _login_errors.get("gemini")},
-        "qwen": {"connected": bool(qwen.get("base_url")), "base_url": qwen.get("base_url", ""), "api_key": qwen.get("api_key", "")},
+        "qwen": {"connected": bool(qwen.get("base_url")), "base_url": qwen.get("base_url", ""), "api_key": qwen.get("api_key", ""),
+                 "search_key": qwen.get("search_key", "")},
     }
 
 
@@ -692,10 +694,15 @@ def qwen_base_url(url: str) -> str:
     return url if urllib.parse.urlsplit(url).path.strip("/") else f"{url}/v1"
 
 
-def set_qwen(base_url: str, api_key: str) -> None:
-    """Settings page: the server address ('' forgets Qwen) and its key ('' = the server wants none)."""
-    base_url, api_key = qwen_base_url(base_url), api_key.strip()
-    _store("qwen", {"base_url": base_url, **({"api_key": api_key} if api_key else {})} if base_url else {})
+def set_qwen(base_url: str, api_key: str, search_key: str) -> None:
+    """Settings page: the server address ('' = Qwen not set up), its key ('' = the server wants none) and the
+    DeepSeek Search API key Qwen searches the web with ('' = no web search). All empty forgets Qwen."""
+    values = {"base_url": qwen_base_url(base_url), "api_key": api_key.strip(), "search_key": search_key.strip()}
+    _store("qwen", {k: v for k, v in values.items() if v})
+
+
+def qwen_search_key() -> str | None:
+    return _load("qwen").get("search_key") or None
 
 
 def _qwen_auth() -> tuple[str, dict]:
@@ -1053,12 +1060,13 @@ def ai_test(db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_la
 class QwenIn(BaseModel):
     base_url: str = Field("", max_length=300)  # '' forgets Qwen
     api_key: str = Field("", max_length=300)  # '' = the server wants none
+    search_key: str = Field("", max_length=300)  # DeepSeek Search API key for research; '' = no web search
 
 
 @router.put("/qwen")
 def qwen_server(payload: QwenIn, db: sqlite3.Connection = Depends(get_db)):
-    """The address (and key, if it wants one) of the server the user runs Qwen on."""
-    set_qwen(payload.base_url, payload.api_key)
+    """The address (and key, if it wants one) of the server the user runs Qwen on, and the key it searches with."""
+    set_qwen(payload.base_url, payload.api_key, payload.search_key)
     return status(db)
 
 

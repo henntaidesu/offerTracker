@@ -301,11 +301,12 @@ async function saveKey() {
   if (value !== (settings.value.deepseek_api_key ?? '') && !(await save({ deepseek_api_key: value }))) return
   keyInput.value = null
   if (settings.value.ai_provider === 'deepseek') loadModels()
-  else aiTestResult.value = null // Qwen: the search part of the test used the key
 }
 
-// Qwen on the user's own server: the address (and key, if the server wants one), saved when a field is left
-const qwenInput = ref({ base_url: null, api_key: null }) // null = untouched (the saved value is shown)
+// Qwen on the user's own server, a form of its own (nothing shared with DeepSeek's): the address, the key if the server
+// wants one, and the DeepSeek Search API key it searches the web with; saved when a field is left
+const QWEN_FIELDS = ['base_url', 'api_key', 'search_key']
+const qwenInput = ref({ base_url: null, api_key: null, search_key: null }) // null = untouched (the saved value is shown)
 
 function qwenField(field) {
   return qwenInput.value[field] ?? settings.value.ai.qwen[field] ?? ''
@@ -313,14 +314,15 @@ function qwenField(field) {
 
 async function saveQwen() {
   const saved = settings.value.ai.qwen
-  const next = { base_url: qwenField('base_url').trim(), api_key: qwenField('api_key').trim() }
-  if (next.base_url === saved.base_url && next.api_key === saved.api_key) {
-    qwenInput.value = { base_url: null, api_key: null }
+  const next = Object.fromEntries(QWEN_FIELDS.map((f) => [f, qwenField(f).trim()]))
+  const untouched = { base_url: null, api_key: null, search_key: null }
+  if (QWEN_FIELDS.every((f) => next[f] === saved[f])) {
+    qwenInput.value = untouched
     return
   }
   try {
     settings.value = { ...settings.value, ai: await api.aiQwen(next) }
-    qwenInput.value = { base_url: null, api_key: null }
+    qwenInput.value = untouched
     toast(t('settings.saved'))
   } catch (e) {
     return toast(e.message, 'err')
@@ -447,12 +449,12 @@ async function testGmail() {
   }
 }
 
-// ---- 系统管理: version, 自动检查更新, and the update from git (state shared with App.vue's notice: systemUpdate.js) ----
+// ---- 系统管理: version, 自动更新, and the update from git (state shared with App.vue's notice: systemUpdate.js) ----
 const UPDATE_CHECKS = [0, 1440, 4320, 10080] // minutes between automatic checks (1, 3, 7 days), 0 = off; they only look,
 // unless 自动更新 is on: then what they find is installed
 const system = computed(() => updateState.system)
 
-// 自动更新: what 自动检查更新 finds is installed at once (and the backend restarts); the page follows (systemUpdate.js)
+// 自动更新 → 自动安装: what the automatic check finds is installed at once (and the backend restarts); the page follows (systemUpdate.js)
 // 写信习惯: how far the learning is; a run started here is followed until it is over, then the rules it wrote are shown
 const styleState = ref(null)
 let styleTimer
@@ -775,7 +777,6 @@ async function openSystem() {
                   <button v-for="p in AI_PROVIDERS" :key="p.key" type="button" :class="{ on: settings.ai_provider === p.key }"
                     :aria-pressed="settings.ai_provider === p.key" @click="pickProvider(p.key)">{{ p.label }}</button>
                 </div>
-                <p v-if="!providerReady(settings.ai_provider)" class="note err">{{ $t('settings.aiNotReady') }}</p>
               </div>
             </div>
             <div class="row">
@@ -800,11 +801,10 @@ async function openSystem() {
               </div>
             </div>
 
-            <!-- Qwen searches the web with the DeepSeek Search API: its key is asked for there too -->
-            <div v-if="settings.ai_provider === 'deepseek' || settings.ai_provider === 'qwen'" class="row site">
+            <div v-if="settings.ai_provider === 'deepseek'" class="row site">
               <div class="label">DeepSeek</div>
               <div class="fields">
-                <label class="field-label" for="deepseek-key">{{ $t(settings.ai_provider === 'qwen' ? 'settings.qwenSearchKey' : 'settings.keyLabel') }}</label>
+                <label class="field-label" for="deepseek-key">{{ $t('settings.keyLabel') }}</label>
                 <PasswordInput id="deepseek-key" :model-value="keyInput ?? settings.deepseek_api_key ?? ''" placeholder="sk-..."
                   @update:model-value="keyInput = $event" @change="saveKey" />
                 <p v-if="settings.deepseek_key_from_env" class="note">{{ $t('settings.keyFromEnv') }}</p>
@@ -837,8 +837,10 @@ async function openSystem() {
                 <label class="field-label" for="qwen-key">{{ $t('settings.qwenKey') }}</label>
                 <PasswordInput id="qwen-key" :model-value="qwenField('api_key')" :placeholder="$t('settings.qwenKeyPlaceholder')"
                   @update:model-value="qwenInput.api_key = $event" @change="saveQwen" />
-                <p class="note">{{ $t('settings.qwenHelp') }}</p>
-                <p v-if="!settings.deepseek_key" class="note err">{{ $t('settings.qwenNoSearch') }}</p>
+                <label class="field-label" for="qwen-search-key">{{ $t('settings.qwenSearchKey') }}</label>
+                <PasswordInput id="qwen-search-key" :model-value="qwenField('search_key')" placeholder="sk-..."
+                  @update:model-value="qwenInput.search_key = $event" @change="saveQwen" />
+                <p :class="['note', { err: !settings.ai.qwen.search_key }]">{{ $t('settings.qwenSearchHelp') }}</p>
               </div>
             </div>
 
@@ -891,27 +893,28 @@ async function openSystem() {
                 <p v-if="!system.supervised" class="note">{{ $t('settings.systemNotSupervised') }}</p>
               </div>
             </div>
-            <div v-if="system.supported" class="row">
-              <div class="label">{{ $t('settings.systemAutoCheck') }}</div>
-              <div class="ctl">
-                <select class="input auto-check" :value="settings.update_check"
-                  @change="save({ update_check: Number($event.target.value) })">
-                  <option v-for="m in UPDATE_CHECKS" :key="m" :value="m">
-                    {{ m ? $t('settings.taskEvery', { interval: $t('settings.taskDays', { n: m / 1440 }) }) : $t('settings.taskOff') }}
-                  </option>
-                </select>
-              </div>
-            </div>
+            <!-- 自动更新: how often to check (or off), and whether what is found is only told or installed at once -->
             <div v-if="system.supported" class="row">
               <div class="label">{{ $t('settings.systemAutoUpdate') }}</div>
               <div class="ctl">
-                <div class="seg">
-                  <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.auto_update === on }"
-                    :aria-pressed="settings.auto_update === on" :disabled="!settings.update_check"
-                    @click="settings.auto_update !== on && saveAutoUpdate(on)">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                <div class="inline">
+                  <select class="input auto-check" :value="settings.update_check"
+                    @change="save({ update_check: Number($event.target.value) })">
+                    <option v-for="m in UPDATE_CHECKS" :key="m" :value="m">
+                      {{ m ? $t('settings.taskEvery', { interval: $t('settings.taskDays', { n: m / 1440 }) }) : $t('settings.taskOff') }}
+                    </option>
+                  </select>
+                  <div v-if="settings.update_check" class="seg">
+                    <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings.auto_update === on }"
+                      :aria-pressed="settings.auto_update === on"
+                      @click="settings.auto_update !== on && saveAutoUpdate(on)">
+                      {{ $t(on ? 'settings.systemAutoInstall' : 'settings.systemAutoNotify') }}
+                    </button>
+                  </div>
                 </div>
-                <p v-if="!settings.update_check" class="note">{{ $t('settings.systemAutoUpdateNeedsCheck') }}</p>
-                <p v-else-if="settings.auto_update" class="note">{{ $t('settings.systemAutoUpdateNote') }}</p>
+                <p v-if="settings.update_check" class="note">
+                  {{ $t(settings.auto_update ? 'settings.systemAutoUpdateNote' : 'settings.systemAutoNotifyNote') }}
+                </p>
               </div>
             </div>
             <div class="row">
@@ -924,7 +927,6 @@ async function openSystem() {
                 </div>
                 <p v-if="!settings.allow_remote" class="note">{{ $t('settings.remoteOffNote') }}</p>
                 <template v-else>
-                  <p class="note err">{{ $t('settings.remoteOnNote') }}</p>
                   <p v-if="accessUrls.length" class="note">
                     {{ $t('settings.remoteUrls') }} <code v-for="u in accessUrls" :key="u" class="url">{{ u }}</code>
                   </p>

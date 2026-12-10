@@ -215,14 +215,14 @@ class SearchUnavailable(Exception):
 def _search(query: str, provider: str) -> list[tuple[str, str, str]] | None:
     """One query -> [(url, title, page text)], None when it could not be answered.
     A rejected key / login or an exhausted balance stops the run: the chat calls after it would fail the same way.
-    Qwen (run locally, no search of its own) searches with the DeepSeek Search API too."""
-    from .llm import DEEPSEEK_SEARCH
+    Qwen (run locally, no search of its own) searches with the DeepSeek Search API too, with the key of its own form."""
+    from .llm import DEEPSEEK_SEARCH, qwen_search_key
 
     if provider not in DEEPSEEK_SEARCH:
         return _llm_search(query, provider)
     from .research import BASE_URL, api_key  # research imports this module
 
-    key = api_key()
+    key = api_key() if provider == "deepseek" else qwen_search_key()
     if not key:
         raise SearchUnavailable("research.no_api_key" if provider == "deepseek" else "research.qwen_no_search")
     body = json.dumps({"query": query[:128], "count": SEARCH_COUNT, "need_content": True}).encode()

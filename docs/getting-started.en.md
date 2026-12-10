@@ -354,14 +354,14 @@ By default the app checks GitHub for a new version once a day. When a new versio
 
    ![Update complete; the page reloads automatically](images/guide/ch03-update-done.png)
 
-#### Automatic update check and automatic update
+#### Automatic updates
 
-These are also in the "System" card. Changes are saved immediately.
+This is the "Automatic updates" row, also in the "System" card. Changes are saved immediately.
 
-| Item | Options | Default | What it does |
+| Control | Options | Default | What it does |
 |---|---|---|---|
-| "Check for updates automatically" | "Off", "Every 1 d", "Every 3 d", "Every 7 d" | "Every 1 d" | Checks at this interval and notifies you; it does not install. |
-| "Update automatically" | "Off", "On" | "Off" | Installs a new version as soon as it is found and restarts the backend. Cannot be turned on while "Check for updates automatically" is off. |
+| Drop-down list | "Off", "Every 1 d", "Every 3 d", "Every 7 d" | "Every 1 d" | How often to check for a new version. With "Off" there is no automatic check, and the buttons to its right are hidden. |
+| Segmented buttons | "Notify only", "Install" | "Notify only" | "Notify only": a new version is shown in the sidebar and installed only when you click **Update**. "Install": a new version is installed as soon as it is found and the backend restarts. |
 
 > [!WARNING]
 > Automatic update may restart the backend at any time, which interrupts any sync, company research or AI analysis in progress. If that bothers you, keep it "Off" and update manually at a time you choose.
@@ -681,9 +681,9 @@ The Settings page has no single "Save" button. Each item is saved on its own, as
 
 | Type | Items on the page | When it is saved |
 |---|---|---|
-| Segmented buttons (several options side by side; the selected one is highlighted) | "Interface language", "Education", "AI provider", "Auto-analyze mail and messages", "Auto company research", "Sync with Gmail", "Company labels", "Learn automatically", "Update automatically" | The moment you click |
+| Segmented buttons (several options side by side; the selected one is highlighted) | "Interface language", "Education", "AI provider", "Auto-analyze mail and messages", "Auto company research", "Sync with Gmail", "Company labels", "Learn automatically", "Automatic updates" | The moment you click |
 | Segmented buttons that need confirmation | "AI output language" | After you click, only when you click **Change** in the confirmation dialog |
-| Drop-down lists | "Scheduled sync", "Scheduled fetch", "Undo send", "Model", "Check for updates automatically", and the calendar's "Sync with", "Live sync" and "Scheduled sync" | The moment you select an option |
+| Drop-down lists | "Scheduled sync", "Scheduled fetch", "Undo send", "Model", "Automatic updates", and the calendar's "Sync with", "Live sync" and "Scheduled sync" | The moment you select an option |
 | Single-line text boxes | "Account" and "Password" for job sites and Gmail, "Sender name", and DeepSeek's "API Key" | After typing, when you click outside the box (it loses focus) or press Enter |
 | Multi-line text boxes | "Signature", "AI writing habits" | After typing, when you click outside the box (pressing Enter only starts a new line and does not save) |
 | Need a button click | "Most wanted company" (click **Save** or press Enter), Google Calendar's "Client ID" and "Client secret" (saved when you click **Connect Google Calendar**), iCloud's "Apple ID" and "App-specific password" (saved when you click **Connect iCloud Calendar** or press Enter) | When you click the button |
@@ -1429,8 +1429,7 @@ View the current version, and check for and install app updates. This card is at
 |---|---|
 | "Version" | The version currently installed, shown as "branch name · version number · date and time". When reporting a problem to someone, you can give them this line. |
 | "Updates" | Two buttons, **Check for updates** and **Update**, with the result of the latest check below (for example "Up to date · checked XX", or "N new update(s):" followed by a list of the updates). When the latest check confirmed you are up to date, **Update** is gray. |
-| "Check for updates automatically" | Drop-down list: "Off", "Every 1 d", "Every 3 d", "Every 7 d". The default is "Every 1 d". It only checks and notifies; it does not install. |
-| "Update automatically" | "Off", "On"; the default is "Off". When on, the app checks on the "Check for updates automatically" schedule, installs a new version automatically as soon as it finds one, restarts the backend if needed, and the page reloads automatically. When "Check for updates automatically" is "Off", these two buttons are grayed out and cannot be clicked, and "Turn on "Check for updates automatically" first" is shown below. |
+| "Automatic updates" | On the left, a drop-down list: "Off", "Every 1 d", "Every 3 d", "Every 7 d", "Every 1 d" by default, sets how often to check. When it is not "Off", two buttons appear on the right, "Notify only" and "Install", "Notify only" by default: the app only checks and notifies, it does not install, and "A new version is shown in the sidebar; it is installed only when you press Update" is shown below. With "Install", a new version is installed automatically as soon as it is found, the backend restarts if needed, and the page reloads automatically. |
 | "Allow other devices" | "Off" / "On", "Off" by default. While it is off, only this computer can open the app; other devices only get a page saying so. A confirmation appears before it is turned on; once it is on, the addresses other devices can use (for example `http://192.168.1.5:10010`) are shown below it. See [3-6 Security notes](#3-6-security-notes). |
 
 ![The addresses shown once "Allow other devices" is on](images/guide/ch06-system-remote.png)
@@ -1446,7 +1445,7 @@ If the app folder was not obtained with git, or Git is not installed on the comp
 The steps for each button, all the messages that may appear during an update, and the red text shown when the app cannot update itself are all described in [3-4 Updating the app](#3-4-updating-the-app).
 
 > [!WARNING]
-> With "Update automatically" on, an update may happen at any time, interrupting any sync, research, or AI analysis in progress, which then has to be run again (a note to the same effect is also shown below this item when it is on). If you often leave the app running long batches of research, we recommend keeping it "Off" and clicking **Update** by hand when the app is idle.
+> With "Automatic updates" set to "Install", an update may happen at any time, interrupting any sync, research, or AI analysis in progress, which then has to be run again (a note to the same effect is also shown below this item). If you often leave the app running long batches of research, we recommend keeping it on "Notify only" and clicking **Update** by hand when the app is idle.
 
 ![The note shown after turning on automatic updates](images/guide/ch06-system-auto-update-on.png)
 
@@ -6492,8 +6491,8 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | "System" shows "The backend was not started by the start script, so the app has to be restarted by hand after an update" | The backend was not started with `windows-start.bat` / `mac-start.sh`, so it cannot restart automatically after an update. Restart the app yourself after the update, or start it with the start script instead. |
 | "Frontend dependencies changed. If the page looks wrong, run the start script again" appears | The update brought new page components. If the page looks fine, there is nothing to do; if it looks wrong, quit the app and run the start script again. |
 | I clicked "Later", but the "↑" on "Settings" is still there | Normal. "Later" only hides the notice in the sidebar; the "↑" goes away once the update is done. |
-| With "Update automatically" on, a sync or AI analysis was cut off midway | Automatic updates check on the "Check for updates automatically" cycle, and when a new version is found it is installed immediately and the backend restarts. If that bothers you, turn it off and update by hand at a time you choose. |
-| The "Update automatically" switch is grayed out and cannot be clicked | It shows "Turn on "Check for updates automatically" first" below: set "Check for updates automatically" to a cycle first. |
+| With "Automatic updates" set to "Install", a sync or AI analysis was cut off midway | "Install" checks on the cycle chosen in the drop-down list, and when a new version is found it is installed immediately and the backend restarts. If that bothers you, switch to "Notify only" and update by hand at a time you choose. |
+| The "Notify only" / "Install" buttons are missing from the "Automatic updates" row | The drop-down list is "Off": choose a check interval first and the buttons appear. |
 | Phones or other devices on the same Wi-Fi cannot open my app | By default only the computer running the app may open it. Turn on "Allow other devices" in Settings → System and open the address shown there; see [3-6 Security notes](#3-6-security-notes). |
 
 ### 17-2. First-run setup and the interface

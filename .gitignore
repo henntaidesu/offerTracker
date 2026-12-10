@@ -16,3 +16,4 @@ build/
 *.spec
 .DS_Store
 .tools/
+paper
