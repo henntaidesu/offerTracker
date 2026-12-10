@@ -82,7 +82,7 @@ git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && 
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-以后再启动时，直接运行 / 双击 `offerTracker` 文件夹里的 `mac-start.sh`（macOS）或 `windows-start.bat`（Windows）。电脑里装了 Node.js 的话，也可以在该文件夹里运行 `npm start`，它会自动识别系统并运行对应的脚本。
+以后再启动时，直接运行 / 双击 `offerTracker` 文件夹里的 `mac-start.sh`（macOS）或 `windows-start.bat`（Windows）。
 
 - 首次运行会自动安装依赖（需要几分钟）。电脑里没有 Python 3.10+ 或 Node.js（或版本太低）时，先自动下载到项目里的 `.tools/`；Python 依赖装在项目里的 `.venv`
 - 在同一个窗口中启动后端（<http://localhost:10011>）和前端（<http://localhost:10010>）
@@ -91,10 +91,6 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 
 > [!IMPORTANT]
 > 定时同步、定时获取邮件、自动 AI 分析、定时发送等自动处理**只在应用运行期间**工作。
-
-### 打包版（OfferManager.exe）
-
-拿到的是 Windows 打包版 `OfferManager.exe` 时，不需要安装 Python 和 Node.js。双击运行后打开 <http://127.0.0.1:10010> 即可。数据保存在 exe 同目录下的 `data/`。
 
 ## 首次设置与配置
 
@@ -151,7 +147,7 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 
 ### 与 OfferBox / TechOffer 同步
 
-在「Offer 列表」点「⟳ 从 OfferBox 同步」或「⟳ 从 TechOffer 同步」：
+在「设置」→「求职网站」中，点 OfferBox 或 TechOffer 一栏的「⟳ 立即同步」：
 
 1. 弹出一个同步专用的 Chrome 窗口（独立于平时用的 Chrome 配置，保存在 `backend/data/*_profile`）
 2. 在窗口里登录；设置里保存了账号时会自动登录
@@ -294,11 +290,9 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 - **自动更新**（默认关闭）：在自动检查更新发现新版本时立即安装并重启（需开启自动检查更新）
 - **在终端**：`windows-update.bat`（Windows，双击即可）/ `./mac-update.sh`（macOS）。显示更新内容并询问后更新，更新后自动重启应用
 
-打包版（`OfferManager.exe`）请下载新版本替换。
-
 ## 数据存储与隐私
 
-所有数据都保存在本机：用启动脚本时在 `backend/data/`，打包版在 exe 同目录的 `data/`。
+所有数据都保存在本机的 `backend/data/` 里。
 
 | 路径 | 内容 |
 |---|---|
@@ -356,17 +350,14 @@ offerTracker/
 │   │   ├── sync/              # OfferBox / TechOffer 的读取、回复、承認・辞退（Chrome）
 │   │   └── calsync/           # Google / iCloud 日历同步
 │   ├── serve.py               # 启动脚本用（更新后自动重启）
-│   ├── launcher.py            # 打包版（PyInstaller）入口
 │   └── requirements.txt
 ├── frontend/src/
 │   ├── views/                 # 各页面
 │   ├── components/
 │   └── i18n/                  # 界面翻译（ja / zh / en）
 ├── docs/                      # 入门指南（ja / zh-CN / en）与截图，「使用手册」页面也显示它
-├── start.js                   # npm start（按系统运行启动脚本）
 ├── mac-start.sh / windows-start.bat
-├── mac-update.sh / windows-update.bat
-└── pyinstaller.bat            # 构建打包版（Windows）
+└── mac-update.sh / windows-update.bat
 ```
 
 **API**
@@ -389,8 +380,6 @@ offerTracker/
 | `/api/questions` | 面谈提问 |
 | `/api/ai` | AI 提供方的登录、模型列表、测试 |
 | `/api/settings`, `/api/setup`, `/api/system` | 设置、首次设置、版本与更新 |
-
-**构建打包版**：在 Windows 上运行 `pyinstaller.bat`，会构建前端并生成 `Releases/<版本>/OfferManager.exe`。
 
 ## 常见问题
 

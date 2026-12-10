@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
 import StatusBadge from '../components/StatusBadge.vue'
-import SyncDialog from '../components/SyncDialog.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import CompanyLogo from '../components/CompanyLogo.vue'
 import UnreadTags from '../components/UnreadTags.vue'
@@ -31,7 +30,6 @@ const filters = ref({
 })
 const offers = ref([])
 const loading = ref(true)
-const syncing = ref(null) // { source, label } while the sync dialog is open
 
 // 其他 is the stored value for "other" sources; show it translated
 const sourceLabel = (s) => (s === '其他' ? t('common.other') : s)
@@ -146,66 +144,6 @@ function queuePos(o) {
 api.batchResearchStatus().then((s) => { batch.value = s; if (s.running) pollBatch() }).catch(() => {})
 onUnmounted(() => clearTimeout(poller))
 
-// ---- site syncs: run in the background, the button shows the progress; the dialog only opens for a manual login or on click ----
-const SYNC_SOURCES = [{ source: 'offerbox', label: 'OfferBox' }, { source: 'techoffer', label: 'TechOffer' }]
-const SYNC_RUNNING = ['starting', 'waiting_login', 'fetching', 'saving']
-const syncJobs = ref({}) // source -> latest status, while followed
-const syncTimers = {}
-
-const syncRunning = (source) => SYNC_RUNNING.includes(syncJobs.value[source]?.state)
-const syncMessage = (job) => (job?.code && te(`backend.${job.code}`) ? t(`backend.${job.code}`, job.params ?? {}) : '')
-
-async function pollSync(s) {
-  clearTimeout(syncTimers[s.source])
-  const prev = syncJobs.value[s.source]
-  let job
-  try {
-    job = await api.syncStatus(s.source)
-  } catch (e) {
-    toast(e.message, 'err')
-    delete syncJobs.value[s.source]
-    return
-  }
-  syncJobs.value[s.source] = job
-  if (SYNC_RUNNING.includes(job.state)) {
-    // logging in by hand needs the Chrome window and its hint, so bring the dialog up once
-    if (job.state === 'waiting_login' && prev?.state !== 'waiting_login' && !syncing.value) syncing.value = s
-    syncTimers[s.source] = setTimeout(() => pollSync(s), 1500)
-    return
-  }
-  delete syncJobs.value[s.source]
-  if (!prev) return // nothing was running when this page started following it
-  if (job.state === 'done') load()
-  if (job.state !== 'cancelled') toast(`${s.label} ${syncMessage(job)}`, job.state === 'done' ? 'ok' : 'err', 6000)
-}
-
-async function startSync(s) {
-  if (syncRunning(s.source)) {
-    syncing.value = s // already running: show its progress
-    return
-  }
-  try {
-    syncJobs.value[s.source] = await api.syncStart(s.source)
-  } catch (e) {
-    // "already running" (e.g. a scheduled sync) is not an error: follow it
-    const status = await api.syncStatus(s.source).catch(() => null)
-    if (!status || !SYNC_RUNNING.includes(status.state)) {
-      toast(e.message, 'err')
-      return
-    }
-    syncJobs.value[s.source] = status
-  }
-  pollSync(s)
-}
-
-// a sync started elsewhere (another tab, the scheduler) is followed too
-for (const s of SYNC_SOURCES) {
-  api.syncStatus(s.source).then((job) => {
-    if (SYNC_RUNNING.includes(job.state)) { syncJobs.value[s.source] = job; pollSync(s) }
-  }).catch(() => {})
-}
-onUnmounted(() => Object.values(syncTimers).forEach(clearTimeout))
-
 // hover text of the latest-progress cell: next step with its type, date and note
 function nextActionTitle(o) {
   if (!o.next_action) return undefined
@@ -257,12 +195,6 @@ function scheduleHint(sc) {
         <option v-for="s in sortOptions" :key="s.key" :value="s.key">{{ $t('offers.sortBy', { label: s.label }) }}</option>
       </select>
       <button v-if="filters.q || filters.status || filters.source || filters.interest" class="btn ghost" @click="resetFilters">{{ $t('offers.clearFilters') }}</button>
-      <div class="sync-actions">
-        <button v-for="s in SYNC_SOURCES" :key="s.source" class="btn" :class="{ busy: syncRunning(s.source) }"
-          :title="syncMessage(syncJobs[s.source]) || undefined" @click="startSync(s)">
-          {{ syncRunning(s.source) ? $t('offers.syncing', { source: s.label }) : $t('offers.syncFrom', { source: s.label }) }}
-        </button>
-      </div>
     </div>
 
     <div class="card table-wrap">
@@ -335,15 +267,10 @@ function scheduleHint(sc) {
       </table>
       <div v-if="!loading && !offers.length" class="empty">{{ $t('offers.empty') }}</div>
     </div>
-
-    <SyncDialog v-if="syncing" :source="syncing.source" :label="syncing.label"
-      @close="syncing = null" @started="(job) => { syncJobs[syncing.source] = job; pollSync(syncing) }" />
   </div>
 </template>
 
 <style scoped>
-.sync-actions { display: flex; gap: 10px; margin-left: auto; }
-.sync-actions .btn.busy { border-color: var(--accent); }
 .score { font-weight: 600; }
 .dispatch-tag { font: 600 11px var(--font); padding: 0 6px; margin-right: 4px; border-radius: 4px; background: var(--danger-soft); color: var(--danger); }
 .research-btn { height: 24px; padding: 0 10px; font-size: 12px; font-weight: 500; }

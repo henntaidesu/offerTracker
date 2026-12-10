@@ -82,7 +82,7 @@ git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && 
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-2 回目以降は、`offerTracker` フォルダーにある `mac-start.sh`（macOS）または `windows-start.bat`（Windows）を実行 / ダブルクリックしてください。Node.js がインストール済みなら、そのフォルダーで `npm start` を実行しても構いません（OS を判別して対応するスクリプトを実行します）。
+2 回目以降は、`offerTracker` フォルダーにある `mac-start.sh`（macOS）または `windows-start.bat`（Windows）を実行 / ダブルクリックしてください。
 
 - 初回は依存パッケージを自動でインストールします（数分かかります）。Python 3.10+ や Node.js がない（またはバージョンが古い）場合は、先にプロジェクト内の `.tools/` へ自動でダウンロードします。Python のパッケージはプロジェクト内の `.venv` に入ります
 - バックエンド（<http://localhost:10011>）とフロントエンド（<http://localhost:10010>）を同じウィンドウで起動します
@@ -91,10 +91,6 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 
 > [!IMPORTANT]
 > 定期同期・メールの定期取得・自動 AI 分析・予約送信などの自動処理は、**アプリが起動している間だけ**動きます。
-
-### 配布版（OfferManager.exe）
-
-Windows 向けの配布版 `OfferManager.exe` を受け取った場合は、Python と Node.js のインストールは不要です。ダブルクリックして <http://127.0.0.1:10010> を開いてください。データは exe と同じフォルダーの `data/` に保存されます。
 
 ## 初回セットアップと設定
 
@@ -151,7 +147,7 @@ Windows 向けの配布版 `OfferManager.exe` を受け取った場合は、Pyth
 
 ### OfferBox / TechOffer との同期
 
-「Offer 一覧」の「⟳ OfferBox から同期」「⟳ TechOffer から同期」を押すと：
+「設定」→「就活サイト」で、OfferBox / TechOffer の行の「⟳ 今すぐ同期」を押すと：
 
 1. 同期用の Chrome ウィンドウが開きます（普段の Chrome とは別のプロファイル。`backend/data/*_profile` に保存）
 2. そのウィンドウでログインします。設定でアカウントを保存していれば自動でログインします
@@ -294,11 +290,9 @@ Windows 向けの配布版 `OfferManager.exe` を受け取った場合は、Pyth
 - **自動更新**（既定：オフ）：更新の自動確認で新しいバージョンが見つかったら、すぐにインストールして再起動します（更新の自動確認がオンの場合のみ）
 - **ターミナルから**：`windows-update.bat`（Windows、ダブルクリック）/ `./mac-update.sh`（macOS）。更新内容を表示して確認し、更新後はアプリを再起動します
 
-配布版（`OfferManager.exe`）は、新しいリリースをダウンロードして置き換えてください。
-
 ## データの保存場所とプライバシー
 
-データはすべてパソコン内に保存されます。起動スクリプトの場合は `backend/data/`、配布版の場合は exe と同じフォルダーの `data/` です。
+データはすべてパソコン内の `backend/data/` に保存されます。
 
 | パス | 内容 |
 |---|---|
@@ -356,17 +350,14 @@ offerTracker/
 │   │   ├── sync/              # OfferBox / TechOffer の読み取り・返信・承認 / 辞退（Chrome）
 │   │   └── calsync/           # Google / iCloud カレンダー同期
 │   ├── serve.py               # 起動スクリプト用（更新後に再起動）
-│   ├── launcher.py            # 配布版（PyInstaller）のエントリーポイント
 │   └── requirements.txt
 ├── frontend/src/
 │   ├── views/                 # 各ページ
 │   ├── components/
 │   └── i18n/                  # 画面の翻訳（ja / zh / en）
 ├── docs/                      # はじめてガイド（ja / zh-CN / en）とスクリーンショット。「使い方ガイド」ページにも表示
-├── start.js                   # npm start（OS ごとの起動スクリプトを実行）
 ├── mac-start.sh / windows-start.bat
-├── mac-update.sh / windows-update.bat
-└── pyinstaller.bat            # 配布版のビルド（Windows）
+└── mac-update.sh / windows-update.bat
 ```
 
 **API**
@@ -389,8 +380,6 @@ offerTracker/
 | `/api/questions` | 逆質問 |
 | `/api/ai` | AI プロバイダーのログイン・モデル一覧・テスト |
 | `/api/settings`, `/api/setup`, `/api/system` | 設定、初回セットアップ、バージョンと更新 |
-
-**配布版のビルド**：Windows で `pyinstaller.bat` を実行すると、フロントエンドをビルドして `Releases/<バージョン>/OfferManager.exe` を作成します。
 
 ## 困ったときは
 

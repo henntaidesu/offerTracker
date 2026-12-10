@@ -82,7 +82,7 @@ git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && 
 cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTracker && windows-start.bat"
 ```
 
-After that, start it by running / double-clicking `mac-start.sh` (macOS) or `windows-start.bat` (Windows) in the `offerTracker` folder. If Node.js is installed, `npm start` in that folder works too: it detects the OS and runs the matching script.
+After that, start it by running / double-clicking `mac-start.sh` (macOS) or `windows-start.bat` (Windows) in the `offerTracker` folder.
 
 - The first run installs the dependencies automatically (takes a few minutes). If Python 3.10+ or Node.js is missing (or too old), it is downloaded into `.tools/` in the project first; the Python packages go into `.venv` in the project
 - The backend (<http://localhost:10011>) and the frontend (<http://localhost:10010>) start in the same window
@@ -91,10 +91,6 @@ After that, start it by running / double-clicking `mac-start.sh` (macOS) or `win
 
 > [!IMPORTANT]
 > Scheduled syncs, scheduled mail fetches, automatic AI analysis, scheduled sends and other background jobs **only run while the app is running**.
-
-### Packaged version (OfferManager.exe)
-
-If you received the packaged Windows build `OfferManager.exe`, you don't need Python or Node.js. Double-click it and open <http://127.0.0.1:10010>. Data is kept in a `data/` folder next to the exe.
 
 ## First-run setup and settings
 
@@ -151,7 +147,7 @@ Offers can also be added by hand ("New offer" in the side menu; only the company
 
 ### Syncing with OfferBox / TechOffer
 
-Click "⟳ Sync from OfferBox" or "⟳ Sync from TechOffer" on the offer list:
+In Settings → "Job sites", click "⟳ Sync now" on the OfferBox or TechOffer row:
 
 1. A Chrome window for syncing opens (a profile separate from your everyday Chrome, stored in `backend/data/*_profile`)
 2. Sign in in that window. If an account is saved in Settings, it signs in automatically
@@ -294,11 +290,9 @@ If you got the app with `git clone`, any of these updates it to the latest versi
 - **Automatic updates** (default: off): a new version found by the automatic update check is installed right away, then the app restarts (needs automatic update checks on)
 - **From a terminal**: `windows-update.bat` (Windows, double-click) / `./mac-update.sh` (macOS). Shows what changed, asks, and restarts the app after updating
 
-For the packaged version (`OfferManager.exe`), download the new release and replace it.
-
 ## Data storage and privacy
 
-All data is stored on your computer: in `backend/data/` with the startup scripts, or in a `data/` folder next to the exe for the packaged version.
+All data is stored on your computer, in `backend/data/`.
 
 | Path | Contents |
 |---|---|
@@ -356,17 +350,14 @@ offerTracker/
 │   │   ├── sync/              # OfferBox / TechOffer reading, replies, approve / decline (Chrome)
 │   │   └── calsync/           # Google / iCloud calendar sync
 │   ├── serve.py               # used by the startup scripts (restarts after an update)
-│   ├── launcher.py            # entry point of the packaged version (PyInstaller)
 │   └── requirements.txt
 ├── frontend/src/
 │   ├── views/                 # pages
 │   ├── components/
 │   └── i18n/                  # interface translations (ja / zh / en)
 ├── docs/                      # getting-started guide (ja / zh-CN / en) and screenshots, also shown on the "User guide" page
-├── start.js                   # npm start (runs the startup script for the OS)
 ├── mac-start.sh / windows-start.bat
-├── mac-update.sh / windows-update.bat
-└── pyinstaller.bat            # builds the packaged version (Windows)
+└── mac-update.sh / windows-update.bat
 ```
 
 **API**
@@ -389,8 +380,6 @@ While the app runs, <http://localhost:10011/docs> lists every endpoint and lets 
 | `/api/questions` | Questions to ask |
 | `/api/ai` | AI provider sign-in, model list, test |
 | `/api/settings`, `/api/setup`, `/api/system` | Settings, first-run setup, version and updates |
-
-**Building the packaged version**: run `pyinstaller.bat` on Windows. It builds the frontend and creates `Releases/<version>/OfferManager.exe`.
 
 ## Troubleshooting
 

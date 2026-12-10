@@ -7,6 +7,7 @@ import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import PasswordInput from '../components/PasswordInput.vue'
 import CalendarSyncCard from '../components/CalendarSyncCard.vue'
+import SiteSyncButton from '../components/SiteSyncButton.vue'
 import { scoreColor } from '../constants'
 import { LOCALES, setLocale } from '../i18n'
 import { setupState } from '../setup'
@@ -503,6 +504,7 @@ async function openSystem() {
                     <option v-if="extraSchedule(site.key)" :value="extraSchedule(site.key).value">{{ extraSchedule(site.key).label }}</option>
                     <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
                   </select>
+                  <SiteSyncButton :source="site.key" :label="site.label" />
                   <span v-if="taskOf(site.key)" class="sync-next">
                     {{ $t('settings.taskNext', { time: clock(taskOf(site.key).next_run_at) }) }}
                   </span>
