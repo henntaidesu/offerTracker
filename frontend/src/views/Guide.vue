@@ -1,7 +1,12 @@
 <script setup>
 // 使用手册: the user guide of docs/ (getting-started.<lang>.md and its screenshots), shown in the interface language.
 // The same files are what GitHub shows; Vite bundles them into the build.
-// The guide's own table of contents is left out: the page lists the headings beside the text instead.
+// The guide is shown one part at a time: a chapter's opening ("## …" up to its first "### …") with the list of its
+// sections, or one section ("### …" up to the next heading of level 2 or 3). What comes before the first chapter (the
+// title, the links to the other languages, the introduction) is for readers of the file on GitHub and is left out: the
+// page shows the guide in the interface language.
+// The contents list on the left shows the chapters; a chapter's sections are listed once it is opened.
+// The guide's own table of contents is left out: the list on the left stands in for it.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -13,7 +18,6 @@ const IMAGES = import.meta.glob('../../../docs/images/**/*.{png,jpg,jpeg,gif,web
 })
 // interface language -> the file's suffix; a language without its own guide falls back to Japanese
 const FILES = { ja: 'ja', zh: 'zh-CN', en: 'en' }
-const SUFFIX_LANG = Object.fromEntries(Object.entries(FILES).map(([k, v]) => [v, k]))
 // relative links of the guide (../README.md) are opened where they live on GitHub
 const REPO_DOCS = 'https://github.com/henntaidesu/offerTracker/blob/main/docs/'
 const TOC_TITLES = new Set(['目次', '目录', 'contents', 'table of contents'])
@@ -22,16 +26,19 @@ const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-const html = ref('')
-const headings = ref([])
 const failed = ref('')
-const activeId = ref('')
+// the parts of the guide in reading order: { key, level (2 chapter, 3 section), chapter, html }
+const parts = ref([])
+// every id inside the guide -> the key of the part that holds it
+const where = ref(new Map())
+// chapters for the contents list: { id, text, sections: [{ id, text }] }
+const chapters = ref([])
+const expanded = ref(new Set())
 const zoomed = ref(null) // { src, alt } of the screenshot shown full size
 const body = ref(null)
 const toc = ref(null)
 
-// ?lang= (the language links at the top of the guide) wins over the interface language
-const lang = computed(() => (FILES[route.query.lang] ? route.query.lang : locale.value))
+const lang = computed(() => locale.value)
 
 function docPath(code) {
   return `../../../docs/getting-started.${FILES[code] ?? 'ja'}.md`
@@ -43,10 +50,48 @@ function imageUrl(src) {
 
 function linkTarget(href) {
   if (href.startsWith('#')) return { href, external: false }
-  const other = /^(?:\.\/)?getting-started\.([\w-]+)\.md$/.exec(href)
-  if (other && SUFFIX_LANG[other[1]]) return { href: `/guide?lang=${SUFFIX_LANG[other[1]]}`, external: false }
   if (/^[a-z]+:/i.test(href)) return { href, external: true }
   return { href: new URL(href, REPO_DOCS).href, external: true }
+}
+
+function hashId(hash) {
+  const id = (hash || '').replace(/^#/, '')
+  try {
+    return decodeURIComponent(id)
+  } catch {
+    return id // a malformed hash is used as it is
+  }
+}
+
+// cuts the rendered guide at its "##" and "###" headings
+function split(html, headings) {
+  const root = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body.firstElementChild
+  const list = [{ key: '', level: 1, chapter: '', nodes: [] }]
+  let chapter = ''
+  for (const node of [...root.childNodes]) {
+    const tag = node.nodeType === 1 ? node.tagName : ''
+    if (tag === 'H2' || tag === 'H3') {
+      if (tag === 'H2') chapter = node.id
+      list.push({ key: node.id, level: tag === 'H2' ? 2 : 3, chapter, nodes: [] })
+    }
+    list.at(-1).nodes.push(node)
+  }
+  const ids = new Map()
+  const out = list.slice(1).map(({ nodes, ...part }) => {
+    while (nodes.length && (nodes.at(-1).nodeType !== 1 || nodes.at(-1).tagName === 'HR')) nodes.pop() // the rule between chapters
+    for (const n of nodes) {
+      if (n.nodeType !== 1) continue
+      if (n.id) ids.set(n.id, part.key)
+      for (const el of n.querySelectorAll('[id]')) ids.set(el.id, part.key)
+    }
+    return { ...part, html: nodes.map((n) => (n.nodeType === 1 ? n.outerHTML : n.textContent)).join('') }
+  })
+  const tree = []
+  for (const h of headings) {
+    if (h.level === 2) tree.push({ id: h.id, text: h.text, sections: [] })
+    else tree.at(-1)?.sections.push({ id: h.id, text: h.text })
+  }
+  return { out, ids, tree }
 }
 
 async function load() {
@@ -54,61 +99,103 @@ async function load() {
   try {
     const loader = DOCS[docPath(lang.value)] ?? DOCS[docPath('ja')]
     const source = await loader()
-    const out = renderGuide(source, {
+    const rendered = renderGuide(source, {
       image: imageUrl,
       link: linkTarget,
       alert: (type) => t(`guide.alert.${type}`, {}, { locale: lang.value }), // in the guide's language, not the interface's
       skip: (title) => TOC_TITLES.has(title.trim().toLowerCase()),
     })
-    html.value = out.html
-    headings.value = out.headings
+    const { out, ids, tree } = split(rendered.html, rendered.headings)
+    parts.value = out
+    where.value = ids
+    chapters.value = tree
   } catch (e) {
     failed.value = e?.message || String(e)
-    html.value = ''
-    headings.value = []
+    parts.value = []
+    chapters.value = []
     return
   }
-  await nextTick()
-  if (route.hash) scrollToHash(route.hash, 'auto')
-  else window.scrollTo({ top: 0 })
-  onScroll()
+  show(route.hash, 'auto')
 }
 
-// The screenshots come in after the text, and each one above a heading pushes it down: after a jump the heading is
-// kept at the top while the guide changes size, until the reader scrolls or a few seconds have passed.
+// the part the address points at; #目录 / #contents and anything unknown show the first chapter
+const current = computed(() => {
+  const key = where.value.get(hashId(route.hash)) ?? ''
+  return parts.value.find((p) => p.key === key) ?? parts.value[0] ?? null
+})
+const index = computed(() => parts.value.indexOf(current.value))
+const prev = computed(() => (index.value > 0 ? parts.value[index.value - 1] : null))
+const next = computed(() => (index.value >= 0 ? parts.value[index.value + 1] ?? null : null))
+const chapterOf = (part) => chapters.value.find((c) => c.id === part?.chapter) ?? null
+const currentChapter = computed(() => chapterOf(current.value))
+// below a chapter's opening: its sections
+const children = computed(() => (current.value?.level === 2 ? currentChapter.value?.sections ?? [] : []))
+
+// the page's own words follow the guide's language, like the alert titles
+const g = (key) => t(`guide.${key}`, {}, { locale: lang.value })
+
+function titleOf(part) {
+  if (!part) return ''
+  const c = chapterOf(part)
+  return part.level === 2 ? c?.text ?? '' : c?.sections.find((s) => s.id === part.key)?.text ?? ''
+}
+
+// The screenshots come in after the text, and each one above a heading pushes it down: after a jump to a heading
+// inside the part, it is kept at the top while the part changes size, until the reader scrolls or a few seconds pass.
 let pinned = ''
+let shownChapter = null // the chapter of the part shown last (null: none shown yet)
 let pinTimer = 0
 const unpin = () => { pinned = '' }
 const resizes = new ResizeObserver(() => {
   if (pinned) document.getElementById(pinned)?.scrollIntoView({ block: 'start' })
 })
 
-function scrollToHash(hash, behavior = 'smooth') {
-  let id = hash.replace(/^#/, '')
-  try {
-    id = decodeURIComponent(id)
-  } catch {
-    // a malformed hash is used as it is
+// shows the part of the hash: from its top, or at the heading the hash names inside it
+async function show(hash, behavior = 'smooth') {
+  const id = hashId(hash)
+  // entering another chapter folds the others; within a chapter, what the reader unfolded stays as it is
+  const chapter = currentChapter.value?.id ?? ''
+  if (chapter !== shownChapter) {
+    shownChapter = chapter
+    expanded.value = new Set(chapter ? [chapter] : [])
   }
-  const el = document.getElementById(id)
-  if (!el) {
-    // #目录 / #目次 / #contents: the guide's own contents section is left out, the page's contents list stands in
-    if (TOC_TITLES.has(id.replace(/-/g, ' ').trim().toLowerCase())) showContents(behavior)
-    return
+  await nextTick()
+  unpin()
+  const el = id && id !== current.value?.key ? document.getElementById(id) : null
+  if (el && body.value?.contains(el)) {
+    el.scrollIntoView({ behavior, block: 'start' })
+    pinned = id
+    clearTimeout(pinTimer)
+    pinTimer = setTimeout(unpin, 8000)
+  } else {
+    window.scrollTo({ top: 0 })
   }
-  el.scrollIntoView({ behavior, block: 'start' })
-  pinned = id
-  clearTimeout(pinTimer)
-  pinTimer = setTimeout(unpin, 8000)
+  const link = toc.value?.querySelector('a.on')
+  if (link) {
+    const list = toc.value
+    if (link.offsetTop < list.scrollTop || link.offsetTop + link.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = link.offsetTop - list.clientHeight / 3
+    }
+  }
 }
 
-// beside the text the list stays in view (sticky), so the page goes back to the top; above the text (narrow window)
-// the page scrolls to the list
-function showContents(behavior) {
-  unpin()
-  const list = toc.value
-  if (list && getComputedStyle(list).position !== 'sticky') list.scrollIntoView({ behavior, block: 'start' })
-  else window.scrollTo({ top: 0, behavior })
+function goTo(id) {
+  const hash = id ? `#${id}` : ''
+  if (route.hash === hash) show(hash)
+  else router.push({ hash })
+}
+
+function toggle(id) {
+  const set = new Set(expanded.value)
+  if (set.has(id)) set.delete(id)
+  else set.add(id)
+  expanded.value = set
+}
+
+// a chapter's name opens the chapter (and lists its sections); on the open chapter it folds or unfolds the list
+function openChapter(c) {
+  if (current.value?.key === c.id) toggle(c.id)
+  else goTo(c.id)
 }
 
 // links inside the guide: #anchors and the other languages stay on this page
@@ -123,29 +210,11 @@ function onClick(e) {
   const href = a.getAttribute('href') || ''
   if (href.startsWith('#')) {
     e.preventDefault()
-    if (route.hash === href) scrollToHash(href)
-    else router.replace({ query: route.query, hash: href })
+    goTo(hashId(href))
   } else if (href.startsWith('/')) {
     e.preventDefault()
     router.push(href)
   }
-}
-
-function goTo(id) {
-  const hash = `#${id}`
-  if (route.hash === hash) scrollToHash(hash)
-  else router.replace({ query: route.query, hash })
-}
-
-// the heading the reader is in: the last one whose top has passed the top of the window
-function onScroll() {
-  let current = headings.value[0]?.id ?? ''
-  for (const h of headings.value) {
-    const el = document.getElementById(h.id)
-    if (el && el.getBoundingClientRect().top <= 96) current = h.id
-    else if (el) break
-  }
-  activeId.value = current
 }
 
 function onKey(e) {
@@ -154,32 +223,19 @@ function onKey(e) {
 }
 
 watch(lang, load)
-watch(() => route.hash, (hash) => hash && nextTick(() => scrollToHash(hash)))
-// keeps the current heading in view in the contents list; moves the list only (scrollIntoView would also stop a smooth
-// scroll of the page that is under way)
-watch(activeId, (id) => {
-  const list = toc.value
-  const a = list?.querySelector(`a[data-id="${CSS.escape(id)}"]`)
-  if (!a) return
-  if (a.offsetTop < list.scrollTop) list.scrollTop = a.offsetTop - 8
-  else if (a.offsetTop + a.offsetHeight > list.scrollTop + list.clientHeight) {
-    list.scrollTop = a.offsetTop + a.offsetHeight - list.clientHeight + 8
-  }
-})
+watch(() => route.hash, (hash) => show(hash))
 
 const USER_SCROLL = ['wheel', 'touchstart', 'mousedown']
 
 onMounted(() => {
   load()
   if (body.value) resizes.observe(body.value)
-  window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('keydown', onKey)
   for (const ev of USER_SCROLL) window.addEventListener(ev, unpin, { passive: true })
 })
 onBeforeUnmount(() => {
   resizes.disconnect()
   clearTimeout(pinTimer)
-  window.removeEventListener('scroll', onScroll)
   window.removeEventListener('keydown', onKey)
   for (const ev of USER_SCROLL) window.removeEventListener(ev, unpin)
 })
@@ -189,19 +245,59 @@ onBeforeUnmount(() => {
   <div class="page guide-page">
     <div v-if="failed" class="card empty">{{ $t('guide.loadFailed', { message: failed }) }}</div>
     <div v-else class="layout">
-      <!-- v-html: rendered by guideMarkdown.js, which escapes every piece of text of the file -->
-      <article ref="body" class="doc" v-html="html" @click="onClick" />
-      <aside v-if="headings.length" ref="toc" class="toc" :aria-label="$t('guide.toc')">
-        <p class="toc-title">{{ $t('guide.toc') }}</p>
-        <a
-          v-for="h in headings"
-          :key="h.id"
-          :href="`#${h.id}`"
-          :data-id="h.id"
-          :class="['lv' + h.level, { on: h.id === activeId }]"
-          @click.prevent="goTo(h.id)"
-        >{{ h.text }}</a>
-      </aside>
+      <nav v-if="chapters.length" ref="toc" class="toc" :aria-label="g('toc')">
+        <p class="toc-title">{{ g('toc') }}</p>
+        <div v-for="c in chapters" :key="c.id" class="chapter">
+          <div :class="['ch-row', { open: currentChapter?.id === c.id }]">
+            <button
+              v-if="c.sections.length"
+              type="button"
+              class="caret"
+              :aria-expanded="expanded.has(c.id)"
+              :aria-label="g(expanded.has(c.id) ? 'collapse' : 'expand')"
+              @click="toggle(c.id)"
+            >{{ expanded.has(c.id) ? '▾' : '▸' }}</button>
+            <span v-else class="caret" />
+            <a
+              :href="`#${c.id}`"
+              :class="['lv2', { on: current?.key === c.id }]"
+              @click.prevent="openChapter(c)"
+            >{{ c.text }}</a>
+          </div>
+          <div v-if="expanded.has(c.id)" class="sections">
+            <a
+              v-for="s in c.sections"
+              :key="s.id"
+              :href="`#${s.id}`"
+              :class="['lv3', { on: current?.key === s.id }]"
+              @click.prevent="goTo(s.id)"
+            >{{ s.text }}</a>
+          </div>
+        </div>
+      </nav>
+
+      <div class="guide-main">
+        <p v-if="current?.level === 3 && currentChapter" class="crumb">
+          <a :href="`#${currentChapter.id}`" @click.prevent="goTo(currentChapter.id)">{{ currentChapter.text }}</a>
+        </p>
+        <!-- v-html: rendered by guideMarkdown.js, which escapes every piece of text of the file -->
+        <article ref="body" class="doc" v-html="current?.html ?? ''" @click="onClick" />
+
+        <div v-if="children.length" class="children">
+          <p class="children-title">{{ g('sections') }}</p>
+          <a v-for="c in children" :key="c.id" :href="`#${c.id}`" @click.prevent="goTo(c.id)">{{ c.text }}</a>
+        </div>
+
+        <div v-if="prev || next" class="pager">
+          <a v-if="prev" class="prev" :href="`#${prev.key}`" @click.prevent="goTo(prev.key)">
+            <span>{{ g('prev') }}</span>{{ titleOf(prev) }}
+          </a>
+          <span v-else />
+          <a v-if="next" class="next" :href="`#${next.key}`" @click.prevent="goTo(next.key)">
+            <span>{{ g('next') }}</span>{{ titleOf(next) }}
+          </a>
+        </div>
+      </div>
     </div>
 
     <div v-if="zoomed" class="zoom" role="dialog" :aria-label="zoomed.alt" @click="zoomed = null">
@@ -213,21 +309,47 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.layout { display: grid; grid-template-columns: minmax(0, 860px) 230px; gap: 40px; justify-content: center; }
+.layout { display: grid; grid-template-columns: 260px minmax(0, 860px); gap: 40px; justify-content: center; }
 .toc {
   position: sticky; top: 24px; align-self: start;
   max-height: calc(100vh - 48px); overflow-y: auto;
   display: flex; flex-direction: column; gap: 1px;
-  padding-left: 12px; border-left: 1px solid var(--border);
+  padding-right: 12px; border-right: 1px solid var(--border);
 }
 .toc-title { margin: 0 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; }
 .toc a {
-  padding: 4px 8px; border-radius: var(--radius-sm);
+  display: block; padding: 5px 8px; border-radius: var(--radius-sm);
   color: var(--text-2); font-size: 13px; line-height: 1.45;
 }
-.toc a.lv3 { padding-left: 20px; font-size: 12px; color: var(--muted); }
+.ch-row { display: flex; align-items: flex-start; gap: 2px; }
+.ch-row a { flex: 1; min-width: 0; }
+.ch-row.open a.lv2 { color: var(--text); font-weight: 600; }
+.caret {
+  flex: none; width: 20px; height: 28px; padding: 0;
+  background: none; border: 0; color: var(--muted); font-size: 13px; cursor: pointer;
+}
+button.caret:hover { color: var(--text); }
+.sections { display: flex; flex-direction: column; gap: 1px; margin: 1px 0 6px 22px; padding-left: 8px; border-left: 1px solid var(--border); }
+.toc a.lv3 { font-size: 12px; color: var(--muted); }
 .toc a:hover { background: var(--surface-2); color: var(--text); }
 .toc a.on { background: var(--accent-soft); color: var(--text); }
+
+.guide-main { min-width: 0; }
+.crumb { margin: 0 0 6px; font-size: 12px; }
+.crumb a { color: var(--muted); }
+.crumb a:hover { color: var(--accent); }
+.children { display: flex; flex-direction: column; gap: 2px; margin: 20px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); }
+.children-title { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.children a { padding: 5px 8px; border-radius: var(--radius-sm); color: var(--accent); font-size: 14px; }
+.children a:hover { background: var(--surface-2); }
+.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 32px 0 8px; padding-top: 20px; border-top: 1px solid var(--border); }
+.pager a {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); font-size: 14px;
+}
+.pager a span { color: var(--muted); font-size: 12px; }
+.pager a:hover { border-color: var(--accent); }
+.pager .next { text-align: right; }
 
 .zoom {
   position: fixed; inset: 0; z-index: 200;
@@ -238,12 +360,12 @@ onBeforeUnmount(() => {
 .zoom p { margin: 0; color: var(--text-2); font-size: 13px; }
 .zoom .close { position: absolute; top: 16px; right: 16px; }
 
-/* no room beside the text: the contents list goes above it (the guide's own 目录 section is left out, see TOC_TITLES) */
-@media (max-width: 1180px) {
-  .layout { grid-template-columns: minmax(0, 860px); gap: 24px; }
+/* no room beside the text: the contents list goes above it */
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: minmax(0, 860px); gap: 16px; }
   .toc {
-    position: relative; order: -1; max-height: 40vh; /* relative: the links' offsetTop counts from the list */
-    padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px;
+    position: relative; top: auto; max-height: 45vh; /* relative: the links' offsetTop counts from the list */
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px;
   }
 }
 </style>

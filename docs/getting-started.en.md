@@ -11,11 +11,9 @@ Offer Tracker is a tool that runs on your own computer and helps you manage the 
     - [1-2 What each chapter covers](#1-2-what-each-chapter-covers)
     - [1-3 Conventions used in this guide](#1-3-conventions-used-in-this-guide)
 2. [Before you start](#2-before-you-start)
-    - [2-1 Supported systems](#2-1-supported-systems)
-    - [2-2 What you need](#2-2-what-you-need)
-    - [2-3 Python and Node.js requirements of the start scripts](#2-3-python-and-nodejs-requirements-of-the-start-scripts)
-    - [2-4 What you need only for some features](#2-4-what-you-need-only-for-some-features)
-    - [2-5 Getting the app](#2-5-getting-the-app)
+    - [2-1 What you need](#2-1-what-you-need)
+    - [2-2 What you need only for some features](#2-2-what-you-need-only-for-some-features)
+    - [2-3 Getting the app](#2-3-getting-the-app)
 3. [Starting, quitting and updating](#3-starting-quitting-and-updating)
     - [3-1 What runs after you start the app](#3-1-what-runs-after-you-start-the-app)
     - [3-2 Starting on macOS](#3-2-starting-on-macos)
@@ -26,6 +24,7 @@ Offer Tracker is a tool that runs on your own computer and helps you manage the 
     - [3-7 Updating the app](#3-7-updating-the-app)
     - [3-8 Optional environment variables](#3-8-optional-environment-variables)
     - [3-9 Security notes](#3-9-security-notes)
+    - [3-10 Python and Node.js requirements of the start scripts](#3-10-python-and-nodejs-requirements-of-the-start-scripts)
 4. [First-run setup](#4-first-run-setup)
     - [4-1 What the screen shows](#4-1-what-the-screen-shows)
     - [4-2 Steps](#4-2-steps)
@@ -216,46 +215,12 @@ The app is usable with only the first two steps done: adding offers by hand, man
 
 Offer Tracker is an app that runs on your own computer: you run a start script on your computer, then open a local address in your browser to use it. It is not a website. There is no account to register and no login password, and all your data stays on your computer.
 
-### 2-1. Supported systems
+### 2-1. What you need
 
-| System | How to use it |
-|---|---|
-| macOS (both Apple silicon and Intel) | Run the start script `mac-start.sh` in "Terminal" |
-| Windows (both regular 64-bit PCs and ARM PCs) | Double-click the start script `windows-start.bat` |
+- **Git**: for downloading and updating the app. Windows: <https://git-scm.com/download/win>; macOS: run `xcode-select --install` in Terminal.
+- **Google Chrome**: used for syncing with OfferBox / TechOffer. <https://www.google.com/chrome/>
 
-There is only one way to use the app: download the app folder, then start it with the start script inside it.
-
-### 2-2. What you need
-
-| What | What it is for | How to get it |
-|---|---|---|
-| A computer with internet access | Downloads the components needed to run on the first start; AI, sync, mail and updates also need the internet later | — |
-| A browser | Opens the app's pages | The one that came with your computer is fine |
-| Google Chrome | When syncing with OfferBox / TechOffer, or replying and handling offers on those sites, the app starts a dedicated Chrome | <https://www.google.com/chrome/> |
-| Git | Downloading the app the recommended way, and updating it later | Windows: <https://git-scm.com/download/win>; macOS: run `xcode-select --install` in Terminal |
-
-> [!NOTE]
-> You do not need to install Python or Node.js beforehand. The start script first looks for a usable version on your computer. If it finds none (or the version is too old), it downloads one into `.tools/` inside the app folder automatically; nothing is installed into the system.
-
-### 2-3. Python and Node.js requirements of the start scripts
-
-You only need this section if you want to install them yourself, or if the automatic download fails.
-
-| Component | Requirement | Version downloaded automatically if missing | Downloaded to |
-|---|---|---|---|
-| Python | 3.10 or later | 3.12.16 | `.tools/python` |
-| Node.js (with npm) | 20.x from 20.19, or 22.12 or later | 26.15.0 | `.tools/node` |
-
-- The start script looks for Python 3.13, 3.12, 3.11, 3.10 and 3.14 already on your computer, in that order, and uses the first suitable one it finds.
-- The Python that comes with macOS is 3.9, which is too old, so it is downloaded automatically if you have never installed another Python.
-- On Windows, the Python from Anaconda / Miniconda is skipped.
-- Even if a conda environment is active, the start script only shows a line `Ignoring active conda env ...` and then uses the app's own environment.
-- The Python components the app needs are installed in `.venv/` inside the app folder, and the components the pages need are installed in `frontend/node_modules/`. Nothing is installed into the system.
-- If `.venv/` was created with a Python that is too old (on Windows, also with a conda Python), the start script deletes and recreates it automatically.
-- You can safely delete `.tools/` and `.venv/`; they are prepared again on the next start (which takes a few more minutes).
-- On Windows, the automatic download uses the `curl.exe` and `tar.exe` that come with the system (in `C:\Windows\System32`).
-
-### 2-4. What you need only for some features
+### 2-2. What you need only for some features
 
 You need these only when you use the matching feature, so you can prepare them later.
 
@@ -266,7 +231,7 @@ You need these only when you use the matching feature, so you can prepare them l
 | A Gmail "app password" | Importing, sending and receiving mail | [6-4 Gmail](#6-4-gmail) |
 | A Google Cloud OAuth client, or an Apple "App-specific password" | Calendar sync | [6-5 Calendar sync](#6-5-calendar-sync) |
 
-### 2-5. Getting the app
+### 2-3. Getting the app
 
 Downloading with Git is recommended, because only then can you update with one click later.
 
@@ -531,7 +496,7 @@ If "Version" shows red text instead of a version number, this copy of the app ca
 
 | Red text | Meaning |
 |---|---|
-| "git was not found. Install Git to update from here" | Git is not installed on your computer. Install it as described in [2-2 What you need](#2-2-what-you-need), then restart the app. |
+| "git was not found. Install Git to update from here" | Git is not installed on your computer. Install it as described in [2-1 What you need](#2-1-what-you-need), then restart the app. |
 | "The app folder is not a git checkout (get it with git clone), so it cannot update itself" | The app was obtained by downloading a ZIP file, not with `git clone`. |
 
 #### Automatic update check and automatic update
@@ -589,7 +554,7 @@ Errors the update script may show (on Windows, it stops and waits for you to pre
 
 | Message | What to do |
 |---|---|
-| `[ERROR] git not found. ...` | Git is not installed. Install it as described in [2-2 What you need](#2-2-what-you-need). |
+| `[ERROR] git not found. ...` | Git is not installed. Install it as described in [2-1 What you need](#2-1-what-you-need). |
 | `[ERROR] This folder is not a git checkout.` (Windows) / `[ERROR] (folder path) is not a git checkout. ...` (macOS) | The app was not obtained with `git clone`, so it cannot be updated. |
 | `[ERROR] The current branch has no remote branch to update from.` (Windows) / `[ERROR] The branch (branch name) has no remote branch to update from.` (macOS) | The current branch has no matching remote branch (appears only if you changed Git settings yourself). |
 | `[ERROR] git fetch failed (no network?).` | There is no network. Try again later. |
@@ -627,6 +592,24 @@ windows-start.bat
 
 > [!CAUTION]
 > When the app runs with the start script, other devices on the same network (the same Wi-Fi) can also open your app at "your computer's IP address:10010", and the app has **no login password**. Be careful when you use it on public networks such as at school or in a café; if you are concerned, use it only on your home network.
+
+### 3-10. Python and Node.js requirements of the start scripts
+
+You only need this section if you want to install them yourself, or if the automatic download fails.
+
+| Component | Requirement | Version downloaded automatically if missing | Downloaded to |
+|---|---|---|---|
+| Python | 3.10 or later | 3.12.16 | `.tools/python` |
+| Node.js (with npm) | 20.x from 20.19, or 22.12 or later | 26.15.0 | `.tools/node` |
+
+- The start script looks for Python 3.13, 3.12, 3.11, 3.10 and 3.14 already on your computer, in that order, and uses the first suitable one it finds.
+- The Python that comes with macOS is 3.9, which is too old, so it is downloaded automatically if you have never installed another Python.
+- On Windows, the Python from Anaconda / Miniconda is skipped.
+- Even if a conda environment is active, the start script only shows a line `Ignoring active conda env ...` and then uses the app's own environment.
+- The Python components the app needs are installed in `.venv/` inside the app folder, and the components the pages need are installed in `frontend/node_modules/`. Nothing is installed into the system.
+- If `.venv/` was created with a Python that is too old (on Windows, also with a conda Python), the start script deletes and recreates it automatically.
+- You can safely delete `.tools/` and `.venv/`; they are prepared again on the next start (which takes a few more minutes).
+- On Windows, the automatic download uses the `curl.exe` and `tar.exe` that come with the system (in `C:\Windows\System32`).
 
 ---
 
@@ -840,17 +823,15 @@ Click **User guide** in the sidebar to read this guide right in the app, with no
 
 ![The "User guide" page](images/guide/ch05-guide-page.png)
 
-- **Language**: the guide is shown in the current interface language by default (Japanese / Chinese / English). Below the guide title is a line of language links; click one to read only the guide in another language, without changing the interface language.
+- **Language**: the guide is shown in the current interface language (Japanese / Chinese / English). To read it in another language, change the interface language in Settings; see [6-2 General](#6-2-general).
 
-  ![The language links at the top of the guide](images/guide/ch05-guide-lang.png)
+- **Contents and pages**: the "Contents" are on the left of the page. The guide is shown one chapter or section at a time, so you never have to scroll through the whole guide.
+  - By default the contents list only the chapters. Click a chapter to show its opening and the "In this chapter" list on the right; its sections also unfold in the contents, and a chapter unfolded before folds up when you enter another one. The ▸ / ▾ left of a chapter name only unfolds or folds its sections without changing the page; clicking the name of the chapter that is already open does the same.
+  - Click a section to show only that section on the right, with the name of its chapter above it (click it to go back to the chapter). The contents highlight the chapter or section you are on.
+  - At the bottom of each page, **Previous** and **Next** turn the pages in the guide's order. Links in the text open the page they point to; the browser's Back button returns to the page you were on.
+  - When the browser window is 1000 pixels wide or less, the contents are shown in a box above the text instead (you can scroll inside the box when there is a lot). Links in the text that point to the "Contents" open chapter 1.
 
-- **Contents**: on the right of the page is a "Contents" column listing the guide's chapters and sections.
-  - Click any item in the contents to scroll the page to that position.
-  - As you read down, the contents automatically highlight the section you are reading.
-  - When the browser window is 1180 pixels wide or less, the contents are shown in a box above the text instead (you can scroll inside the box when there is a lot).
-  - Links in the guide text that point to the "Contents" jump to these contents (when the window is wide, they go back to the top of the page).
-
-  ![The "Contents" on the right highlights the section being read](images/guide/ch05-guide-toc.png)
+  ![The contents on the left: only the current chapter is unfolded, and the section being read is highlighted](images/guide/ch05-guide-toc.png)
 
   ![In a narrower window the contents appear above the text](images/guide/ch05-guide-toc-narrow.png)
 
@@ -6626,7 +6607,7 @@ For a minimal backup, copy at least `offers.db` and `images/`.
 ### 16-5. Moving to another computer or folder
 
 1. Quit the app at the old location and copy out the whole `data` folder as described above.
-2. On the new computer (or in the new folder), set up the app as in [2-5 Getting the app](#2-5-getting-the-app). **Do not start it yet**; if you already have, quit it and delete the `data` folder that was created automatically at the new location.
+2. On the new computer (or in the new folder), set up the app as in [2-3 Getting the app](#2-3-getting-the-app). **Do not start it yet**; if you already have, quit it and delete the `data` folder that was created automatically at the new location.
 3. Put the copied `data` folder into the `backend/` folder at the new location.
 
 4. Start the app. Your offers, mail, schedules and all settings appear as they were, and the "Welcome" screen does not appear again.
