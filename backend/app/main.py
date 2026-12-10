@@ -43,6 +43,7 @@ from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
 from .schedules import LIVE_OFFER, SCHEDULE_SELECT, offer_schedules, schedule_dict, schedules_changed
 from .site_action import router as site_action_router
+from .slack import router as slack_router
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
 from .sync_tasks import router as sync_tasks_router
@@ -97,6 +98,7 @@ app.include_router(site_action_router)
 app.include_router(analyze_router)
 app.include_router(media_router)
 app.include_router(ai_router)
+app.include_router(slack_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:10010", "http://127.0.0.1:10010"],

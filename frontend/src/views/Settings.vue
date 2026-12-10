@@ -7,6 +7,7 @@ import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import PasswordInput from '../components/PasswordInput.vue'
 import CalendarSyncCard from '../components/CalendarSyncCard.vue'
+import SlackCard from '../components/SlackCard.vue'
 import SiteSyncButton from '../components/SiteSyncButton.vue'
 import { scoreColor } from '../constants'
 import { LOCALES, setLocale } from '../i18n'
@@ -743,6 +744,9 @@ async function openSystem() {
             </div>
           </template>
         </CalendarSyncCard>
+
+        <!-- Slack 通知: new mail / messages / 日程 and reminders posted to a channel -->
+        <SlackCard />
 
         <div class="card">
           <div class="card-head">

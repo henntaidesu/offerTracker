@@ -12,6 +12,7 @@ from .calsync.engine import JOBS as CALENDAR_JOBS
 from .database import connect, get_db, now_iso
 from .mail import mail_fetch, read_cursor
 from .schemas import SyncTaskIn, SyncTaskPatch
+from .slack import remind_due
 from .sync import JOBS
 from .sync.base import get_login
 
@@ -86,6 +87,10 @@ def _loop() -> None:
         except Exception:  # a broken tick must not end the schedule
             traceback.print_exc()
         run_auto()  # 自动 AI 分析 / 自动背调 of what the syncs above (or ones by hand) brought in
+        try:
+            remind_due()  # Slack 通知: 日程 whose reminder time has come
+        except Exception:
+            traceback.print_exc()
 
 
 def start_scheduler() -> None:

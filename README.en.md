@@ -99,6 +99,7 @@ The full illustrated guide is the **[User guide](docs/getting-started.en.md)**, 
     - [6-5 Calendar sync](docs/getting-started.en.md#6-5-calendar-sync)
     - [6-6 AI model](docs/getting-started.en.md#6-6-ai-model)
     - [6-7 System](docs/getting-started.en.md#6-7-system)
+    - [6-8 Slack notifications](docs/getting-started.en.md#6-8-slack-notifications)
 7. [Adding offers](docs/getting-started.en.md#7-adding-offers)
     - [7-1 Syncing from a job site (OfferBox / TechOffer)](docs/getting-started.en.md#7-1-syncing-from-a-job-site-offerbox--techoffer)
     - [7-2 Adding by hand](docs/getting-started.en.md#7-2-adding-by-hand)

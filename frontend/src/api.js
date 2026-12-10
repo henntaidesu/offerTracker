@@ -246,4 +246,7 @@ export const api = {
   syncCalendar: (provider) => request('POST', `/calendar/${provider}/sync`),
   setCalendarAutoSync: (provider, enabled) => request('PUT', `/calendar/${provider}/auto`, { enabled }), // 实时同步
   disconnectCalendar: (provider) => request('DELETE', `/calendar/${provider}`),
+  slackStatus: () => request('GET', '/slack'), // {connected, hint, mail, messages, schedules, remind, sent_at, error}
+  saveSlack: (data) => request('PUT', '/slack', data), // {webhook?} ('' disconnects; a new one is tested) and what is posted
+  testSlack: () => request('POST', '/slack/test'),
 }

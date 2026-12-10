@@ -99,6 +99,7 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
     - [6-5 カレンダー同期](docs/getting-started.ja.md#6-5-カレンダー同期)
     - [6-6 AI モデル](docs/getting-started.ja.md#6-6-ai-モデル)
     - [6-7 システム管理](docs/getting-started.ja.md#6-7-システム管理)
+    - [6-8 Slack 通知](docs/getting-started.ja.md#6-8-slack-通知)
 7. [Offer の追加](docs/getting-started.ja.md#7-offer-の追加)
     - [7-1 就活サイトから同期（OfferBox / TechOffer）](docs/getting-started.ja.md#7-1-就活サイトから同期offerbox--techoffer)
     - [7-2 手動で追加](docs/getting-started.ja.md#7-2-手動で追加)

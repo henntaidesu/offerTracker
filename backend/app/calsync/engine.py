@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from ..database import add_coded_event, connect, now_iso
 from ..schedules import EVENT_TYPE, EVENT_WHERE, get_schedule, sync_event
 from ..schemas import ACTIVE_STATUSES
+from ..slack import notify_schedules
 
 PAST_DAYS = 30      # the window of events read from the calendar / pushed to it, from today
 FUTURE_DAYS = 365
@@ -281,6 +282,7 @@ def sync_calendar(db, provider: str, client=None, now: datetime | None = None) -
         settle(sid, link)
 
     # calendar events not linked yet: those naming an offer's company come in
+    imported = []
     local = schedules()
     linked = links()
     linked_remote = {lk["remote_id"] for lk in linked.values()}
@@ -307,6 +309,8 @@ def sync_calendar(db, provider: str, client=None, now: datetime | None = None) -
         linked[s["id"]] = True
         db.commit()
         stats["pulled_new"] += 1
+        imported.append(s["id"])
+    notify_schedules(db, imported, provider)  # Slack 通知: one post for all of them
 
     # schedules in the window not in the calendar yet
     lo_s, hi_s = lo.isoformat(timespec="seconds"), hi.isoformat(timespec="seconds")

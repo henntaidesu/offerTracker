@@ -11,6 +11,7 @@ from ..database import DATA_DIR, add_coded_event, connect, get_settings, now_iso
 from ..logos import cached_logo, forget_logo, store_logo
 from ..mail_match import auto_assign
 from ..schemas import can_move
+from ..slack import notify_messages
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 RUNNING = ("starting", "waiting_login", "fetching", "saving")
@@ -222,7 +223,10 @@ class SyncJob:
     def _upsert(self, items: list[dict]) -> dict:
         created = updated = postings = messages = 0
         db = connect()
+        news = []  # (offer_id, the new messages of the company) for Slack 通知
         try:
+            # the first sync of a site brings in every old message: Slack is not flooded with them
+            first = db.execute("SELECT 1 FROM messages WHERE source = ? LIMIT 1", (self.source,)).fetchone() is None
             for it in items:
                 if not it.get("external_id") or not it.get("company"):
                     continue
@@ -232,7 +236,7 @@ class SyncJob:
                 elif it.get("_changed"):
                     updated += 1
                 postings += self._save_postings(db, offer_id, it)
-                messages += self._save_messages(db, offer_id, it)
+                messages += self._save_messages(db, offer_id, it, news)
                 if it.get("logo_data"):  # the logo image as the logged-in browser read it (base64)
                     try:
                         store_logo(offer_id, base64.b64decode(it["logo_data"]))
@@ -240,6 +244,8 @@ class SyncJob:
                         pass
             assigned = auto_assign(db) if created else 0  # mails waiting for the new companies go to them
             db.commit()
+            if not first:
+                notify_messages(db, self.label, news)
         finally:
             db.close()
         if assigned:
@@ -264,7 +270,7 @@ class SyncJob:
             db.execute("UPDATE offers SET postings_checked_at = ? WHERE id = ?", (now, offer_id))
         return added
 
-    def _save_messages(self, db, offer_id: int, it: dict) -> int:
+    def _save_messages(self, db, offer_id: int, it: dict, news: list) -> int:
         now = now_iso()
         new_in, added = [], 0
         for m in it.get("messages") or []:
@@ -283,6 +289,7 @@ class SyncJob:
             if inserted and m.get("direction") != "out":
                 new_in.append(m)
         if new_in:  # one timeline entry per sync, not one per message
+            news.append((offer_id, new_in))
             latest = max(new_in, key=lambda m: m.get("sent_at") or "")
             add_coded_event(db, offer_id, "message", "sync.event_new_messages", latest.get("sent_at") or now,
                             {"source": self.label, "count": len(new_in), "note": (latest.get("body") or "")[:300]})

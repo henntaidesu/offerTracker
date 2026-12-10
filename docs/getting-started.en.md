@@ -45,6 +45,7 @@ Offer Tracker is a tool that runs on your own computer and helps you manage the 
     - [6-5 Calendar sync](#6-5-calendar-sync)
     - [6-6 AI model](#6-6-ai-model)
     - [6-7 System](#6-7-system)
+    - [6-8 Slack notifications](#6-8-slack-notifications)
 7. [Adding offers](#7-adding-offers)
     - [7-1 Syncing from a job site (OfferBox / TechOffer)](#7-1-syncing-from-a-job-site-offerbox--techoffer)
     - [7-2 Adding by hand](#7-2-adding-by-hand)
@@ -162,6 +163,7 @@ Only two steps are required: starting the app and the first-run setup. Configure
 | Configure job sites (OfferBox / TechOffer) | Optional | Import offers, job descriptions and site messages; send site messages and accept / decline offers from the app. You can sync without saving your account and password (you log in by hand in a Chrome window that opens each time); once they are saved, sync logs in automatically in the background, and you can use scheduled sync and scheduled sending of site messages | [6-3 Job sites](#6-3-job-sites) |
 | Configure Gmail | Optional | Import mail and assign it to companies; write, reply to, forward and schedule mail in the app | [6-4 Gmail](#6-4-gmail) |
 | Configure calendar sync (Google Calendar / iCloud) | Optional | Interviews and other events sync both ways with Google Calendar or Apple Calendar (iCloud), so you can also see them in the calendar app on your phone | [6-5 Calendar sync](#6-5-calendar-sync) |
+| Configure Slack notifications | Optional | New mail, new job-site messages, new schedules and schedule reminders are posted to your Slack channel, so you see them on your phone too | [6-8 Slack notifications](#6-8-slack-notifications) |
 | Add your first offer | — | Start tracking your selection progress | [Chapter 7 Adding offers](#7-adding-offers) |
 
 The app is usable with only the first two steps done: adding offers by hand, managing statuses and schedules, writing your ES (entry sheet), and organizing questions to ask do not need any external service.
@@ -226,6 +228,7 @@ You need these only when you use the matching feature, so you can prepare them l
 | An OfferBox / TechOffer account | Importing offers automatically | [6-3 Job sites](#6-3-job-sites) |
 | A Gmail "app password" | Importing, sending and receiving mail | [6-4 Gmail](#6-4-gmail) |
 | A Google Cloud OAuth client, or an Apple "App-specific password" | Calendar sync | [6-5 Calendar sync](#6-5-calendar-sync) |
+| A Slack workspace where you can create apps | Slack notifications | [6-8 Slack notifications](#6-8-slack-notifications) |
 
 ### 2-3. Getting the app
 
@@ -1448,6 +1451,39 @@ The steps for each button, all the messages that may appear during an update, an
 > With "Automatic updates" set to "Install", an update may happen at any time, interrupting any sync, research, or AI analysis in progress, which then has to be run again (a note to the same effect is also shown below this item). If you often leave the app running long batches of research, we recommend keeping it on "Notify only" and clicking **Update** by hand when the app is idle.
 
 ![The note shown after turning on automatic updates](images/guide/ch06-system-auto-update-on.png)
+
+
+### 6-8. Slack notifications
+
+Posts new mail, new job-site messages, new schedules and schedule reminders to a Slack channel, so you hear about them on your phone without the app open. This card is below the "Calendar sync" card.
+
+Notifications go through a Slack **Incoming Webhook**, so first create an app of your own in Slack:
+
+1. Open <https://api.slack.com/apps>, sign in with your Slack account, click **"Create New App"** → **"From scratch"**, give it any name (for example "Offer Manager") and pick the workspace that should receive the notifications.
+2. Click **"Incoming Webhooks"** in the menu on the left and turn on the switch at the top right.
+3. Click **"Add New Webhook to Workspace"** at the bottom, choose the channel to post to (a channel of your own or a DM to yourself works too) and click "Allow".
+4. Copy the `https://hooks.slack.com/services/…` URL it creates.
+5. Back in the app, go to "Settings" → "Slack notifications", paste the URL into "URL" and click **"Connect"**.
+
+On "Connect" the app first posts a test message to the channel and keeps the URL only if that worked; if the URL is wrong or Slack refuses it, you see "Posting to Slack failed: …" and nothing is saved.
+
+| Item | Description |
+|---|---|
+| "Status" | Shows "Connected (…last 4 characters of the URL)". **"Send test"** posts another test message; after **"Disconnect"** nothing is posted any more (the webhook itself stays in Slack; delete it on Slack's app page if you no longer need it). Below it is the time of the last post, or, in red, when and why posting failed. |
+| "What to post" | Four check boxes, all ticked after connecting; a change is saved at once (see the list below). |
+
+- **New mail**: unread mail new in the Gmail inbox. Mail already assigned to a company shows the company, otherwise the sender, plus the subject and the opening of the text. The whole inbox read by the first fetch, mail from excluded senders and mail already read in Gmail are not posted. Several mails from one fetch are combined into one post.
+- **New job-site messages**: company messages synced from OfferBox / TechOffer, combined into one post per sync, listing per company how many arrived and the opening of the latest. Old messages read by the first sync of a site are not posted.
+- **New schedules**: schedules added by hand, from AI analysis, or imported from Google / iCloud Calendar, with company, title, time, place and meeting link. Schedules that are already over are not posted (so the past 30 days imported when a calendar is first connected are not).
+- **Schedule reminders**: a reminder at each schedule's reminder time (for example 1 hour before it starts), at the same time as the reminder in the app. Schedules without a reminder or marked done are not reminded; a schedule whose time changed is reminded again for the new time.
+
+The notifications are written in the "AI output language" ([6-2 General](#6-2-general)).
+
+> [!NOTE]
+> The backend posts the notifications: the settings page or browser need not be open, but the app (backend) must be running. New mail and messages are only posted after each fetch / sync, so to hear about them promptly set up scheduled fetches and syncs for Gmail and the job sites ([6-3 Job sites](#6-3-job-sites), [6-4 Gmail](#6-4-gmail)).
+
+> [!CAUTION]
+> The opening of mail and messages and the meeting links of schedules are sent to Slack, where every member of the channel can see them. Pick a channel of your own or a DM; the webhook URL works like a password, so do not share it.
 
 ---
 
@@ -6459,6 +6495,7 @@ Although the data is stored only on your computer, when you use the features bel
 | Websites found during company research | No personal data is sent; these pages are only read | When you research a company |
 | Gmail | Your email address and app password (for signing in), and the mail you write | When you set up and use the mail feature |
 | Google Calendar / iCloud Calendar | Your schedules | When you set up and use calendar sync |
+| Slack | The sender, subject and opening of new mail, the opening of new site messages, and the company, title, time, place and meeting link of schedules | When Slack is connected and the notification is turned on |
 | OfferBox / TechOffer | Your account and password (for signing in), and the replies and actions you send | When you sync or act on the site |
 | GitHub | No personal data is sent; updates are only downloaded | When you check for and install updates |
 

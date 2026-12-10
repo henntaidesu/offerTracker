@@ -99,6 +99,7 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
     - [6-5 日历同步](docs/getting-started.zh-CN.md#6-5-日历同步)
     - [6-6 AI 模型](docs/getting-started.zh-CN.md#6-6-ai-模型)
     - [6-7 系统管理](docs/getting-started.zh-CN.md#6-7-系统管理)
+    - [6-8 Slack 通知](docs/getting-started.zh-CN.md#6-8-slack-通知)
 7. [添加 Offer](docs/getting-started.zh-CN.md#7-添加-offer)
     - [7-1 从求职网站同步（OfferBox / TechOffer）](docs/getting-started.zh-CN.md#7-1-从求职网站同步offerbox--techoffer)
     - [7-2 手动添加](docs/getting-started.zh-CN.md#7-2-手动添加)

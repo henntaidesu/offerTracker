@@ -13,6 +13,7 @@ from .database import add_coded_event, get_db, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
 from .schemas import ACTIVE_STATUSES, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType
+from .slack import notify_schedules
 
 router = APIRouter(prefix="/api")
 
@@ -146,6 +147,7 @@ def insert_schedule(db: sqlite3.Connection, offer_id: int, payload: ScheduleIn) 
     add_coded_event(db, offer_id, EVENT_TYPE.get(data["type"], "note"), "events.schedule_added", data["start_at"],
                     {"id": schedule_id, "title": data["title"], "type": data["type"]}, note=data["note"])
     schedules_changed()
+    notify_schedules(db, [schedule_id])  # Slack 通知
     return schedule_id
 
 

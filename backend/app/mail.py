@@ -25,6 +25,7 @@ from .mailbox import (MailError, fetch_new, find_message, inbox_state, open_all_
                       scan_reply_headers, send_mail, special_box)
 from .mailbox import connect as imap_connect
 from .schemas import MailExcludeIn, MailPatch
+from .slack import notify_mails
 from .sync.base import get_login
 
 router = APIRouter(prefix="/api/mail")
@@ -288,6 +289,7 @@ class MailFetch:
         db = connect()
         imap = None
         added = 0
+        fresh = []  # message_ids of the new mails Slack is told about
         try:
             login = get_login(db, SOURCE)
             if not login.get("email") or not login.get("password"):
@@ -317,15 +319,20 @@ class MailFetch:
                 nonlocal added
                 fetched = now_iso()
                 for m in mails:
-                    added += db.execute(
+                    row = {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)), **read_state(m)}
+                    inserted = db.execute(
                         "INSERT OR IGNORE INTO emails (message_id, sender_name, sender_addr, to_addr, cc_addr, reply_to, refs, subject,"
                         " body, attachments, sent_at, fetched_at, excluded, unread, gm_id, gm_seen, gm_inbox) VALUES (:message_id,"
                         " :sender_name, :sender_addr, :to_addr, :cc_addr, :reply_to, :refs, :subject, :body, :attachments, :sent_at,"
                         " :fetched_at, :excluded, :unread, :gm_id, :gm_seen, :gm_inbox)",
                         # a mail of an excluded sender is stored too, flagged, so that 已剔除 is complete and taking the sender
                         # off the list brings every mail back, the ones that arrived meanwhile included
-                        {**m, "fetched_at": fetched, "excluded": int(is_excluded(m["sender_addr"], patterns)), **read_state(m)},
+                        row,
                     ).rowcount
+                    added += inserted
+                    # Slack 通知: what arrived since the last fetch, unread, not of an excluded sender (not the first fetch's inbox)
+                    if inserted and cursor is not None and row["unread"] and not row["excluded"]:
+                        fresh.append(m["message_id"])
                 db.commit()  # each batch is kept even if a later one fails or the run is cancelled
 
             top = fetch_new(
@@ -345,6 +352,7 @@ class MailFetch:
                 top = self._sent(db, imap)
             assigned = auto_assign(db)
             db.commit()
+            notify_mails(db, fresh)  # after the assignment, so the post names their company
             kick()  # labels of the mails just assigned, changes made here while Gmail could not be reached
             result = {"added": added, "assigned": assigned}
             if top is None:  # stopped: the cursor stays, so the next fetch starts from the same place and carries on
