@@ -4,19 +4,7 @@
 
 A web app that runs on your own computer and keeps every job offer (scout) you receive while job hunting in Japan in one place.
 
-![Overview (dashboard)](docs/images/getting-started/16-dashboard.png)
-
-## Features
-
-- **Offers**: list, detail page, status and progress, images / videos, notes
-- **Job-site sync**: imports offers and messages from OfferBox and TechOffer; reply, accept or decline from the app
-- **AI** (DeepSeek or ChatGPT): company research with a score, to-do lists, reply drafts, video / audio summaries, interview questions
-- **Mail**: Gmail in and out, sorted by company automatically
-- **Schedule**: reminders for interviews and deadlines, two-way sync with Google / iCloud calendars
-- **Entry sheets**: a base version and one per company
-- All data stays on your computer (SQLite); interface in 日本語 / 中文 / English; macOS / Windows
-
-## Quick start
+## Installation and startup
 
 Install [Git](https://git-scm.com/) and [Google Chrome](https://www.google.com/chrome/) first. Python and Node.js are set up by the start script.
 
@@ -35,6 +23,18 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 The first start takes a few minutes. Then open **<http://localhost:10010>** in your browser and pick the language and degree on the welcome screen.
 
 Next time, run `mac-start.sh` / `windows-start.bat` in the `offerTracker` folder. See [chapter 3](docs/getting-started.en.md#3-starting-quitting-and-updating) of the guide for details.
+
+![Overview (dashboard)](docs/images/getting-started/16-dashboard.png)
+
+## Features
+
+- **Offers**: list, detail page, status and progress, images / videos, notes
+- **Job-site sync**: imports offers and messages from OfferBox and TechOffer; reply, accept or decline from the app
+- **AI** (DeepSeek or ChatGPT): company research with a score, to-do lists, reply drafts, video / audio summaries, interview questions
+- **Mail**: Gmail in and out, sorted by company automatically
+- **Schedule**: reminders for interviews and deadlines, two-way sync with Google / iCloud calendars
+- **Entry sheets**: a base version and one per company
+- All data stays on your computer (SQLite); interface in 日本語 / 中文 / English; macOS / Windows
 
 ## User guide
 

@@ -4,19 +4,7 @@
 
 在自己电脑上运行的 Web 应用，把求职中收到的 Offer（スカウト）集中管理在一处。
 
-![概览（仪表盘）](docs/images/getting-started/16-dashboard.png)
-
-## 主要功能
-
-- **Offer 管理**：列表、详情、状态与进展、图片 / 视频、备注
-- **求职网站同步**：从 OfferBox、TechOffer 导入 Offer 和消息，在应用里回复、接受・辞退
-- **AI**（DeepSeek 或 ChatGPT）：公司背调与评分、整理待办、起草回复、视频 / 音频总结、面谈提问
-- **邮件**：Gmail 收发，自动按公司分配
-- **日程**：面试和截止日期提醒，与 Google / iCloud 日历双向同步
-- **エントリーシート**：基础版和各公司专用版
-- 所有数据保存在本机（SQLite）；界面语言：日本語 / 中文 / English；支持 macOS / Windows
-
-## 快速开始
+## 安装与启动
 
 需要先安装 [Git](https://git-scm.com/) 和 [Google Chrome](https://www.google.com/chrome/)。Python 和 Node.js 不用自己装，启动脚本会自动准备。
 
@@ -35,6 +23,18 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 首次启动要几分钟。启动完成后在浏览器打开 **<http://localhost:10010>**，按「欢迎使用」界面选好语言和学历即可开始。
 
 以后再启动时，运行 `offerTracker` 文件夹里的 `mac-start.sh` / `windows-start.bat`。详细说明见手册[第 3 章](docs/getting-started.zh-CN.md#3-启动退出与更新)。
+
+![概览（仪表盘）](docs/images/getting-started/16-dashboard.png)
+
+## 主要功能
+
+- **Offer 管理**：列表、详情、状态与进展、图片 / 视频、备注
+- **求职网站同步**：从 OfferBox、TechOffer 导入 Offer 和消息，在应用里回复、接受・辞退
+- **AI**（DeepSeek 或 ChatGPT）：公司背调与评分、整理待办、起草回复、视频 / 音频总结、面谈提问
+- **邮件**：Gmail 收发，自动按公司分配
+- **日程**：面试和截止日期提醒，与 Google / iCloud 日历双向同步
+- **エントリーシート**：基础版和各公司专用版
+- 所有数据保存在本机（SQLite）；界面语言：日本語 / 中文 / English；支持 macOS / Windows
 
 ## 使用手册
 

@@ -4,19 +4,7 @@
 
 就活で届くオファー（スカウト）を一か所で管理する、自分のパソコンで動く Web アプリです。
 
-![概要（ダッシュボード）](docs/images/getting-started/16-dashboard.png)
-
-## 主な機能
-
-- **オファー管理**：一覧、詳細、ステータスと進捗、画像 / 動画、メモ
-- **就活サイト同期**：OfferBox・TechOffer からオファーとメッセージを取り込み、アプリから返信・承認・辞退
-- **AI**（DeepSeek または ChatGPT）：企業調査とスコア、やることの洗い出し、返信の下書き、動画 / 音声の要約、逆質問
-- **メール**：Gmail の送受信と企業ごとの自動振り分け
-- **日程**：面接や締め切りの通知、Google / iCloud カレンダーとの双方向同期
-- **エントリーシート**：基本版と企業ごとの版
-- データはすべて手元のパソコンに保存（SQLite）。画面の言語は日本語 / 中文 / English。macOS / Windows に対応
-
-## すぐに始める
+## インストールと起動
 
 先に [Git](https://git-scm.com/) と [Google Chrome](https://www.google.com/chrome/) をインストールしてください。Python と Node.js は起動スクリプトが用意します。
 
@@ -35,6 +23,18 @@ cmd /c "git clone https://github.com/henntaidesu/offerTracker.git && cd offerTra
 初回の起動には数分かかります。起動したらブラウザで **<http://localhost:10010>** を開き、「ようこそ」画面で言語と学歴を選べば使い始められます。
 
 次回からは `offerTracker` フォルダの `mac-start.sh` / `windows-start.bat` を実行します。詳しくはガイドの[第 3 章](docs/getting-started.ja.md#3-起動終了更新)を参照してください。
+
+![概要（ダッシュボード）](docs/images/getting-started/16-dashboard.png)
+
+## 主な機能
+
+- **オファー管理**：一覧、詳細、ステータスと進捗、画像 / 動画、メモ
+- **就活サイト同期**：OfferBox・TechOffer からオファーとメッセージを取り込み、アプリから返信・承認・辞退
+- **AI**（DeepSeek または ChatGPT）：企業調査とスコア、やることの洗い出し、返信の下書き、動画 / 音声の要約、逆質問
+- **メール**：Gmail の送受信と企業ごとの自動振り分け
+- **日程**：面接や締め切りの通知、Google / iCloud カレンダーとの双方向同期
+- **エントリーシート**：基本版と企業ごとの版
+- データはすべて手元のパソコンに保存（SQLite）。画面の言語は日本語 / 中文 / English。macOS / Windows に対応
 
 ## 使い方ガイド
 
