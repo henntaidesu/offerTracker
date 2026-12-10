@@ -338,6 +338,7 @@ class OutboxIn(BaseModel):
     ai_tunes: list[str] = Field(default_factory=list, max_length=30)  # the 微调 requests made of the AI
     send_at: datetime | None = None  # None = now (after the 撤销发送 wait)
     draft_id: int | None = None  # the saved draft (or failed reply) this one was written from: it becomes this one
+    action_id: str | None = Field(None, max_length=40)  # 关联待办: confirmed once the reply has gone out (not when it is queued)
 
 
 class OutboxDraftIn(BaseModel):

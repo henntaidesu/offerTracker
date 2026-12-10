@@ -119,6 +119,7 @@ h2 { font-size: 15px; }
   border-radius: 4px; font: 500 12px var(--font); cursor: pointer;
 }
 .seg button.on { background: var(--surface-3); color: var(--text); }
+.seg button:disabled { opacity: .5; cursor: not-allowed; }
 
 /* ---------- status badge ---------- */
 .badge {

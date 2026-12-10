@@ -15,6 +15,7 @@ from typing import Literal
 
 from .database import add_coded_event, get_db, now_iso
 from .outbox import Busy, dispatch_due, get_offer_row, outbox_dict, run_chrome
+from .schemas import can_move
 from .sync import JOBS
 from .sync.base import RUNNING, claim_profile, release_profile
 from .sync.offer_action import APPROVE, REASONS, check_reasons, describe_reasons, takes_text
@@ -161,11 +162,17 @@ def deliver_site_action(db: sqlite3.Connection, row) -> None:
     external, status = NEW_STATE[(source, row["kind"])]
     if row["kind"] == "approve" and offer["status"] not in OPEN_BEFORE_APPROVE:
         status = offer["status"]
+    elif not can_move(offer["status"], status):  # a decline never reopens an offer that already ended here
+        status = offer["status"]
     now = now_iso()
     db.execute("UPDATE offers SET external_status = ?, status = ?, updated_at = ? WHERE id = ?", (external, status, now, offer["id"]))
     params = {"site": JOBS[source].label}
     if row["kind"] == "decline":
-        params["reason"] = describe_reasons(source, stored_reasons(row["subject"]))
+        picks = stored_reasons(row["subject"])
+        params["reason"] = describe_reasons(source, picks)
+        # the same reasons item by item, so the timeline can show them in the interface language (the site's words are Japanese)
+        labels = {i["value"]: i["label"] for i in REASONS.get(source, {}).get("items", [])}
+        params["reasons"] = [{"label": labels.get(p["value"], p["value"]), "details": p.get("details") or []} for p in picks]
     else:
         params["choice"] = choice_label(source, row["subject"])
     add_coded_event(db, offer["id"], "status", f"events.offer_{row['kind']}d", now, params, note=row["body"][:300])

@@ -28,7 +28,8 @@ CATEGORIES = {
 }
 
 # built-in suggestions: (category, question, note). The questions stay Japanese since they are asked in Japanese;
-# the category and the note (why ask it / what to listen for) follow the page language.
+# the category and the note (why ask it / what to listen for) follow the AI output language (settings.locale, see
+# i18n.get_lang), not the interface language; they are stored as text when added.
 SUGGESTIONS = [
     ("work", "入社1年目の社員の方は、普段どのような1日を過ごしていますか。", {
         "zh": "了解新人真实的工作节奏，会议和独立作业各占多少。",

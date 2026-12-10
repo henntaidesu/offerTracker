@@ -2,12 +2,14 @@
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
+import { confirmDialog } from '../confirm'
 import { formatDateTime } from '../constants'
 import { te } from '../i18n'
+import { followMail } from '../outbox'
 import { toast } from '../toast'
 
 // The 草稿 and 定时 tabs of the mail page, as Gmail's 下書き / 予定: the drafts (and mails that failed to go out), or the
-// mails waiting for their time. A draft opens again to go on writing; a timed one can be taken back to the drafts (取消发送)
+// mails waiting for their time. A draft opens again to go on writing; a timed one can be taken back to the drafts (放回草稿)
 defineProps({
   items: { type: Array, required: true }, // outbox rows (GET /outbox)
 })
@@ -18,11 +20,12 @@ const busy = ref(new Set())
 const errorText = (e) => (te(`backend.${e.code}`) ? t(`backend.${e.code}`, e.params ?? {}) : e.code)
 const snippet = (i) => (i.body || '').split('\n-- \n')[0].replace(/\s+/g, ' ').trim().slice(0, 160)
 
-async function act(item, call, done) {
+async function act(item, call, done, then) {
   busy.value = new Set(busy.value).add(item.id)
   try {
-    await call(item.id)
+    const row = await call(item.id)
     if (done) toast(done)
+    if (then) then(row)
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -31,6 +34,12 @@ async function act(item, call, done) {
     busy.value = next
     emit('changed')
   }
+}
+
+// 舍弃: the draft and its files are deleted for good, so it is asked first
+async function discard(item) {
+  const ok = await confirmDialog(t('reply.panel.deleteConfirm'), { title: t('reply.panel.deleteTitle'), okText: t('mail.compose.discard'), danger: true })
+  if (ok) act(item, api.deleteOutbox, t('mail.compose.discarded'))
 }
 </script>
 
@@ -55,12 +64,17 @@ async function act(item, call, done) {
         <div class="tools">
           <template v-if="i.status === 'draft' || i.status === 'failed'">
             <button class="btn sm" @click="emit('edit', i)">{{ $t('mail.outbox.edit') }}</button>
-            <button v-if="i.status === 'failed'" class="btn sm" :disabled="busy.has(i.id)" @click="act(i, api.retryOutbox)">{{ $t('reply.panel.retry') }}</button>
-            <button class="btn ghost sm" :disabled="busy.has(i.id)" @click="act(i, api.deleteOutbox, $t('mail.compose.discarded'))">{{ $t('mail.compose.discard') }}</button>
+            <button v-if="i.status === 'failed'" class="btn sm" :disabled="busy.has(i.id)" @click="act(i, api.retryOutbox, null, followMail)">{{ $t('reply.panel.retry') }}</button>
+            <button class="btn ghost sm" :disabled="busy.has(i.id)" @click="discard(i)">{{ $t('mail.compose.discard') }}</button>
           </template>
-          <button v-else-if="i.status === 'pending'" class="btn sm" :disabled="busy.has(i.id)" @click="act(i, api.unsendOutbox, $t('mail.outbox.cancelled'))">
-            {{ $t('mail.outbox.cancel') }}
-          </button>
+          <template v-else-if="i.status === 'pending'">
+            <button class="btn primary sm" :disabled="busy.has(i.id)" @click="act(i, api.sendOutboxNow, null, followMail)">{{ $t('reply.panel.sendNow') }}</button>
+            <!-- 修改: back to the drafts, opened at once to be changed -->
+            <button class="btn sm" :disabled="busy.has(i.id)" @click="act(i, api.unsendOutbox, null, (row) => emit('edit', row))">{{ $t('reply.panel.editPending') }}</button>
+            <button class="btn sm" :disabled="busy.has(i.id)" :title="$t('mail.outbox.cancelHint')" @click="act(i, api.unsendOutbox, $t('mail.outbox.cancelled'))">
+              {{ $t('mail.outbox.cancel') }}
+            </button>
+          </template>
           <span v-else class="muted small">{{ $t('reply.panel.sending') }}</span>
         </div>
       </div>

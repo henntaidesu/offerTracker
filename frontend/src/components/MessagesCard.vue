@@ -34,7 +34,8 @@ const days = computed(() => {
 
 const label = (date) => dayLabel(date, t('offerCards.messages.unknownDate'))
 const mine = (m) => m.direction === 'out'
-const name = (m) => m.sender || (mine(m) ? t('offerCards.messages.me') : t('offerCards.messages.company'))
+// our own messages always read 我 / Me / 私 in the interface language, whatever sender was stored
+const name = (m) => mine(m) ? t('offerCards.messages.me') : (m.sender || t('offerCards.messages.company'))
 const initial = (m) => [...name(m)].find((c) => /[\p{L}\p{N}]/u.test(c)) ?? '?'
 // a message sits under its day, so it carries only the time of day (none when the site gave a date only)
 const clock = (m) => {
@@ -126,7 +127,7 @@ async function readAll() {
   try {
     await api.readMessages(props.offer.id)
     setUnread(ids, false)
-    toast(t('offerCards.messages.readAllDone', { n: ids.length }))
+    toast(t('offerCards.messages.readAllDone', { n: ids.length }, ids.length))
   } catch (e) {
     toast(e.message, 'err')
   }

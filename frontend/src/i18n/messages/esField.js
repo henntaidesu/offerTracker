@@ -22,7 +22,7 @@ export default {
     failed: 'Save failed',
     saving: 'Saving…',
     placeholder: 'Write your answer here…',
-    count: '{count} chars',
+    count: '1 char | {count} chars',
     ai: 'AI write',
     aiTitle: 'Rewrite your base version to fit this company and position',
     aiGuide: 'Tell the AI what to change (optional)',

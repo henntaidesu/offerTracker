@@ -1,4 +1,5 @@
 """日历同步: 日程 <-> Google Calendar / iCloud calendar (settings page). See engine.py for how a sync decides."""
+import html
 import sqlite3
 import time
 import traceback
@@ -10,7 +11,7 @@ from pydantic import BaseModel, Field
 from ..database import get_db
 from . import google
 from .caldav import AuthError as CalDavAuthError
-from .engine import JOBS, PROVIDERS, clear_links, connected, get_config, make_client, save_config
+from .engine import JOBS, PROVIDERS, clear_links, connected, get_config, make_client, recent_deleted, save_config
 from .net import HttpError
 
 router = APIRouter(prefix="/api/calendar")
@@ -51,7 +52,7 @@ def status(db, provider: str) -> dict:
     out = {"connected": connected(cfg, provider), "account": cfg.get("account", ""),
            "calendar_id": cfg.get("calendar_id", ""), "calendar_name": cfg.get("calendar_name", ""),
            "last_synced_at": cfg.get("last_synced_at"), "auto_sync": bool(cfg.get("auto_sync")),
-           "job": JOBS[provider].snapshot()}
+           "job": JOBS[provider].snapshot(), "recent_deleted": recent_deleted(db, provider)}
     if provider == "google":
         out.update(client_id=cfg.get("client_id", ""), client_secret=cfg.get("client_secret", ""))
     else:
@@ -112,7 +113,7 @@ def google_callback(state: str = "", code: str = "", error: str = "", db: sqlite
     pending = _pending.pop(state, None)
     if error or not code or pending is None:
         msg = "Google 授权未完成 · Authorization was not completed · 認証が完了しませんでした"
-        return HTMLResponse(PAGE.format(body=f"<p>✗ {msg}</p><p><small>{error}</small></p>"), status_code=400)
+        return HTMLResponse(PAGE.format(body=f"<p>✗ {msg}</p><p><small>{html.escape(error)}</small></p>"), status_code=400)
     cfg = get_config(db, "google")
     try:
         cfg.update(google.exchange_code(cfg, code, pending))
@@ -122,7 +123,9 @@ def google_callback(state: str = "", code: str = "", error: str = "", db: sqlite
             cfg.update(calendar_id="primary", calendar_name=cfg["account"])
     except Exception as e:  # noqa: BLE001
         traceback.print_exc()
-        return HTMLResponse(PAGE.format(body=f"<p>✗ Google: {str(e)[:300]}</p>"), status_code=400)
+        msg = "连接 Google 日历失败 · Could not connect Google Calendar · Google カレンダーに接続できませんでした"
+        return HTMLResponse(PAGE.format(body=f"<p>✗ {msg}</p><p><small>{html.escape(str(e)[:300])}</small></p>"),
+                            status_code=400)
     save_config(db, "google", cfg)
     db.commit()
     msg = "已连接 Google 日历，可以关闭此窗口 · Google Calendar connected, you can close this window · Google カレンダーに接続しました。このウィンドウを閉じてください"
@@ -171,6 +174,7 @@ def retarget(db, provider: str, calendar_id: str, name: str) -> dict:
     if calendar_id != cfg.get("calendar_id"):
         clear_links(db, provider)
         cfg.pop("last_synced_at", None)
+        JOBS[provider].forget()
     cfg.update(calendar_id=calendar_id, calendar_name=name)
     save_config(db, provider, cfg)
     db.commit()

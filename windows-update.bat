@@ -92,7 +92,7 @@ git diff --quiet %OLD% %NEW% -- backend/requirements.txt
 if errorlevel 1 if exist "%PY%" (
     "%PY%" -m pip install -r "backend\requirements.txt"
     if errorlevel 1 (
-        echo [ERROR] pip install failed.
+        echo [ERROR] pip install failed. Run it again with: .venv\Scripts\python.exe -m pip install -r backend\requirements.txt
         goto :fail
     )
 )
@@ -102,7 +102,7 @@ if errorlevel 1 if exist "frontend\node_modules" (
     call npm install
     if errorlevel 1 (
         popd
-        echo [ERROR] npm install failed.
+        echo [ERROR] npm install failed. Run it again with: cd frontend ^&^& npm install
         goto :fail
     )
     popd

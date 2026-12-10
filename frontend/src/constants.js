@@ -1,4 +1,5 @@
 import { currentLocale, t, te } from './i18n'
+import { jaLabel } from './jaLabels'
 
 // Option labels are getters so they follow the active locale: `.label` reads the current translation.
 function option(group, key, extra = {}) {
@@ -28,9 +29,10 @@ export const ACTIVE_STATUSES = ['reviewing', 'interviewing', 'onhold', 'offered'
 export const STATUS_FLOW = ['reviewing', 'interviewing', 'onhold', 'offered']
 export const FINAL_STATUSES = ['accepted', 'declined', 'rejected', 'closed']
 
-/** The status the 下一步 button moves to, or null when the offer is finished. 暂挂 is optional, so 选考中 goes straight to 内定. */
+/** The status the 下一步 button moves to, or null when the offer is finished. 暂挂 is optional, so 选考中 goes straight to 内定; 内定 moves on to 已接受. */
 export function nextStatus(status) {
   if (FINAL_STATUSES.includes(status)) return null
+  if (status === 'offered') return 'accepted'
   const next = STATUS_FLOW[STATUS_FLOW.indexOf(status) + 1] ?? null
   return next === 'onhold' ? 'offered' : next
 }
@@ -96,7 +98,7 @@ export const REMIND_OPTIONS = [null, 0, 10, 30, 60, 180, 1440, 4320]
 export function remindLabel(minutes) {
   if (minutes == null) return t('schedule.remind.none')
   if (minutes === 0) return t('schedule.remind.atStart')
-  if (minutes % 1440 === 0) return t('schedule.remind.days', { n: minutes / 1440 })
+  if (minutes % 1440 === 0) return t('schedule.remind.days', { n: minutes / 1440 }, minutes / 1440)
   if (minutes % 60 === 0) return t('schedule.remind.hours', { n: minutes / 60 })
   return t('schedule.remind.minutes', { n: minutes })
 }
@@ -139,6 +141,11 @@ export function eventTitle(e) {
   // from / to / status hold status keys; show their labels
   for (const k of ['from', 'to', 'status']) {
     if (typeof params[k] === 'string' && STATUS_MAP[params[k]]) params[k] = STATUS_MAP[params[k]].label
+  }
+  // 辞退 reasons are the site's Japanese words; newer events also keep them item by item, so show those translated
+  if (Array.isArray(params.reasons)) {
+    const sep = currentLocale() === 'en' ? ', ' : '、'
+    params.reason = params.reasons.map((r) => jaLabel(r.label) + (r.details?.length ? `（${r.details.map(jaLabel).join(sep)}）` : '')).join(sep)
   }
   return t(key, params)
 }

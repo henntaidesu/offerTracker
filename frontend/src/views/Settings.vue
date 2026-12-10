@@ -33,6 +33,16 @@ const AUTO_SWITCHES = [
   { key: 'auto_research', label: 'settings.autoResearchLabel' },
 ]
 
+// turning 自动分析 on starts at once with every company that has mail or messages the analysis has not read (old ones
+// included), one AI call each: that is asked first
+async function setAutoSwitch(s, on) {
+  if (settings.value[s.key] === on) return
+  if (s.key === 'auto_analyze' && on && !(await confirmDialog(t('settings.autoAnalyzeConfirm'), {
+    title: t(s.label), okText: t('settings.autoOn'),
+  }))) return
+  save({ [s.key]: on })
+}
+
 const DEGREES = [
   { key: 'bachelor', msg: 'settings.degreeBachelor' },
   { key: 'master', msg: 'settings.degreeMaster' },
@@ -47,8 +57,14 @@ const keyInput = ref(null) // null = untouched (the saved key is shown), otherwi
 const models = ref([])
 const modelsError = ref('')
 
-// the model list comes from the chosen provider itself, so it follows whatever the account offers
-async function loadModels() {
+// the model list comes from the chosen provider itself, so it follows whatever the account offers.
+// It is only asked for once the provider is set up (key saved / logged in), unless 刷新列表 is pressed.
+async function loadModels({ force = false } = {}) {
+  if (!force && !providerReady(settings.value.ai_provider)) {
+    models.value = []
+    modelsError.value = ''
+    return
+  }
   try {
     models.value = (await api.aiModels()).models
     modelsError.value = ''
@@ -69,14 +85,17 @@ onMounted(async () => {
   gmailHelpOpen.value = !gmailReady.value
   loadModels()
   loadTasks()
+  refreshLater()
   openSystem()
   api.benchmarkResearchStatus().then(followBenchmark).catch(() => {})
   loadStyle()
 })
 onUnmounted(() => {
+  alive = false
   clearTimeout(styleTimer)
   clearTimeout(poller)
   clearTimeout(loginTimer)
+  clearTimeout(refreshTimer)
 })
 
 // status text comes from the backend as a code + params (same as ResearchCard)
@@ -163,7 +182,13 @@ async function saveLogin(site) {
     if (input[field] != null && input[field].trim() !== (stored[field] ?? '')) login[field] = input[field].trim()
   }
   if (Object.keys(login).length && !(await save({ logins: { [site]: login } }))) return
-  loginInputs.value[site] = { email: null, password: null }
+  // only a field that now shows what is saved goes back to "untouched": one typed into while the save was on its way
+  // (the password, right after the account) keeps its text, and its own change event saves it
+  const saved = settings.value.logins?.[site] ?? {}
+  for (const field of ['email', 'password']) {
+    const typed = loginInputs.value[site][field]
+    if (typed != null && typed.trim() === (saved[field] ?? '')) loginInputs.value[site][field] = null
+  }
 }
 
 // scheduled syncs: one select per site ("off" or every N minutes); the backend starts the sync by itself (even with this page closed)
@@ -216,6 +241,30 @@ async function loadTasks() {
   } catch (e) {
     toast(e.message, 'err')
   }
+}
+
+// the scheduler runs with this page open too: every half minute the tasks (下次运行, how their last run went) and a
+// pending Gmail sync error are read again, quietly
+let refreshTimer
+let alive = true // false once the page is left: a look under way then schedules no other
+function refreshLater() {
+  clearTimeout(refreshTimer)
+  if (!alive) return
+  refreshTimer = setTimeout(async () => {
+    try {
+      tasks.value = await api.syncTasks()
+      // with Gmail sync on, an error that appeared (or went away) meanwhile is shown
+      if (settings.value.gmail_sync) settings.value.gmail_sync_error = (await api.getSettings()).gmail_sync_error
+    } catch {} // tried again next time
+    refreshLater()
+  }, 30000)
+}
+
+// the latest run of a scheduled site sync failed (skipped for want of a login, auto login failed …): why, under its select
+function taskError(source) {
+  const job = taskOf(source)?.job
+  if (job?.state !== 'error') return null
+  return job.code === 'sync.scheduled_needs_login' && hasLogin(source) ? null : job // the login has been saved since
 }
 
 // picking "off" removes the site's tasks; picking an interval changes its task, or makes one
@@ -333,6 +382,7 @@ async function aiLogout(provider, name) {
   if (!(await confirmDialog(t('settings.aiLogoutConfirm', { name }), { danger: true, okText: t('settings.aiLogout') }))) return
   try {
     settings.value = { ...settings.value, ai: await api.aiLogout(provider) }
+    toast(t('settings.aiLoggedOut'))
     if (settings.value.ai_provider === provider) loadModels()
   } catch (e) {
     toast(e.message, 'err')
@@ -348,6 +398,11 @@ const gmailReady = computed(() => !!(settings.value?.logins?.gmail?.email && set
 const testingGmail = ref(false)
 
 const gmailHelpOpen = ref(false) // the how-to is open only until Gmail is set up
+
+// gmailSyncError already says "syncing to Gmail failed": errors.gmail_sync_failed (which says it too) gives only its detail
+function gmailSyncErrorText(err) {
+  return err.code === 'errors.gmail_sync_failed' ? err.params?.error ?? '' : backendText(err.code, err.params)
+}
 
 async function testGmail() {
   testingGmail.value = true
@@ -419,8 +474,7 @@ watch(() => route.hash, showSystemCard)
 async function openSystem() {
   await loadSystem()
   showSystemCard()
-  // the page opens with what the automatic check found; with none (switched off, or not run yet) it looks now
-  if (system.value?.supported && !lastCheck.value) checkUpdate({ quiet: true })
+  // the page only shows what the last check found (automatic or 检查更新): opening it does not fetch anything
 }
 </script>
 
@@ -504,12 +558,15 @@ async function openSystem() {
                     <option v-if="extraSchedule(site.key)" :value="extraSchedule(site.key).value">{{ extraSchedule(site.key).label }}</option>
                     <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
                   </select>
-                  <SiteSyncButton :source="site.key" :label="site.label" />
+                  <SiteSyncButton :source="site.key" :label="site.label" @finished="loadTasks" />
                   <span v-if="taskOf(site.key)" class="sync-next">
                     {{ $t('settings.taskNext', { time: clock(taskOf(site.key).next_run_at) }) }}
                   </span>
                 </div>
                 <p v-if="taskOf(site.key) && !hasLogin(site.key)" class="note">{{ $t('settings.taskNoLogin', { site: site.label }) }}</p>
+                <p v-else-if="taskError(site.key)" class="note err">
+                  {{ $t('settings.taskLastError', { time: clock(taskError(site.key).finished_at), error: backendText(taskError(site.key).code, taskError(site.key).params) }) }}
+                </p>
               </div>
             </div>
           </div>
@@ -561,7 +618,7 @@ async function openSystem() {
                     @click="settings.gmail_labels !== on && save({ gmail_labels: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
                 </div>
                 <p v-if="settings.gmail_sync && settings.gmail_sync_error" class="note err">
-                  {{ $t('settings.gmailSyncError', { time: clock(settings.gmail_sync_error.at), error: backendText(settings.gmail_sync_error.code, settings.gmail_sync_error.params) }) }}
+                  {{ $t('settings.gmailSyncError', { time: clock(settings.gmail_sync_error.at), error: gmailSyncErrorText(settings.gmail_sync_error) }) }}
                 </p>
 
                 <!-- 写信习惯: what the AI learned of how the user writes (from their changes to AI replies and their own sent mails) -->
@@ -615,7 +672,25 @@ async function openSystem() {
         </div>
 
         <!-- 日程 <-> Google / iCloud calendar -->
-        <CalendarSyncCard />
+        <CalendarSyncCard>
+          <!-- its scheduled sync: the same select as the sites' (task source calendar_google / calendar_icloud) -->
+          <template #schedule="{ provider }">
+            <label class="field-label" :for="`sync-calendar_${provider}`">{{ $t('settings.taskTitle') }}</label>
+            <div class="sync">
+              <select :id="`sync-calendar_${provider}`" class="input" :value="scheduleValue(`calendar_${provider}`)"
+                @change="setSchedule(`calendar_${provider}`, $event.target)">
+                <option value="">{{ $t('settings.taskOff') }}</option>
+                <option v-if="extraSchedule(`calendar_${provider}`)" :value="extraSchedule(`calendar_${provider}`).value">
+                  {{ extraSchedule(`calendar_${provider}`).label }}
+                </option>
+                <option v-for="m in INTERVALS" :key="m" :value="String(m)">{{ $t('settings.taskEvery', { interval: intervalText(m) }) }}</option>
+              </select>
+              <span v-if="taskOf(`calendar_${provider}`)" class="sync-next">
+                {{ $t('settings.taskNext', { time: clock(taskOf(`calendar_${provider}`).next_run_at) }) }}
+              </span>
+            </div>
+          </template>
+        </CalendarSyncCard>
 
         <div class="card">
           <div class="card-head">
@@ -636,7 +711,7 @@ async function openSystem() {
                   <template v-if="!aiTestResult[part].ok">{{ backendText(aiTestResult[part].error.code, aiTestResult[part].error.params) }}</template>
                   <template v-else-if="part === 'chat'">{{ aiTestResult.chat.reply }}</template>
                   <template v-else>
-                    {{ $t('settings.aiTestResults', { n: aiTestResult.search.count, query: aiTestResult.query }) }}
+                    {{ $t('settings.aiTestResults', { n: aiTestResult.search.count, query: aiTestResult.query }, aiTestResult.search.count) }}
                     <a v-for="r in aiTestResult.search.sample" :key="r.url" :href="r.url" target="_blank" rel="noopener noreferrer"
                       class="hit">{{ r.title || r.url }} ↗</a>
                   </template>
@@ -661,7 +736,7 @@ async function openSystem() {
                     <option v-if="!models.includes(currentModel)" :value="currentModel">{{ currentModel }}</option>
                     <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
                   </select>
-                  <button type="button" class="btn ghost" @click="loadModels">{{ $t('settings.refreshModels') }}</button>
+                  <button type="button" class="btn ghost" @click="loadModels({ force: true })">{{ $t('settings.refreshModels') }}</button>
                 </div>
                 <p v-if="modelsError" class="note err">{{ modelsError }}</p>
               </div>
@@ -671,7 +746,7 @@ async function openSystem() {
               <div class="seg">
                 <button v-for="on in [false, true]" :key="String(on)" type="button" :class="{ on: settings[s.key] === on }"
                   :aria-pressed="settings[s.key] === on"
-                  @click="settings[s.key] !== on && save({ [s.key]: on })">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
+                  @click="setAutoSwitch(s, on)">{{ $t(on ? 'settings.autoOn' : 'settings.taskOff') }}</button>
               </div>
             </div>
 
@@ -736,7 +811,7 @@ async function openSystem() {
                   </p>
                   <p v-else-if="!lastCheck.behind" class="note">{{ $t('settings.systemUpToDate') }} · {{ $t('settings.systemCheckedAt', { time: clock(lastCheck.checked_at) }) }}</p>
                   <template v-else>
-                    <p class="note">{{ $t('settings.systemBehind', { n: lastCheck.behind }) }}</p>
+                    <p class="note">{{ $t('settings.systemBehind', { n: lastCheck.behind }, lastCheck.behind) }}</p>
                     <ul class="commits">
                       <li v-for="c in lastCheck.commits" :key="c.short">
                         <code>{{ c.short }}</code> {{ c.subject }} <span class="when">{{ clock(c.date) }}</span>
@@ -746,6 +821,7 @@ async function openSystem() {
                   <p v-if="lastCheck.ahead" class="note err">{{ $t('settings.systemAhead', { n: lastCheck.ahead }) }}</p>
                   <p v-if="lastCheck.dirty?.length" class="note err">{{ $t('settings.systemDirty', { files: lastCheck.dirty.join(', ') }) }}</p>
                 </template>
+                <p v-else-if="!updateState.checking" class="note">{{ $t('settings.systemNotChecked') }}</p>
                 <p v-if="!system.supervised" class="note">{{ $t('settings.systemNotSupervised') }}</p>
               </div>
             </div>

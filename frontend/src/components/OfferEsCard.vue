@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
@@ -9,6 +10,7 @@ import EsField from './EsField.vue'
 import { confirmDialog } from '../confirm'
 import { ES_STATUSES } from '../constants'
 import { canGenerate, loadBaseSheet } from '../esSheet'
+import { jaLabel } from '../jaLabels'
 
 // The offer page's ES tab: this company's version of the エントリーシート, copied from the base version (the ES page
 // edits the base only). Shown here: the その他の内容 cards shared with the base, plus cards added for this company
@@ -112,7 +114,7 @@ async function addCard(kind, name) {
 }
 
 async function removeCard(c) {
-  const ok = await confirmDialog(t('offerEs.removeCardMessage', { name: c.name }), { title: t('entrySheet.module.removeTitle'), okText: t('common.delete'), danger: true })
+  const ok = await confirmDialog(t('offerEs.removeCardMessage', { name: jaLabel(c.name) }), { title: t('entrySheet.module.removeTitle'), okText: t('common.delete'), danger: true })
   if (!ok) return
   try {
     sheet.value.questions = (await api.deleteEsCard(sheet.value.id, c.id)).questions
@@ -153,12 +155,12 @@ function persist(vid, qid, keepalive = false) {
 async function write(vid, qid, keepalive) {
   const k = key(qid, vid)
   const v = sheet.value?.versions.find((x) => x.id === vid)
-  if (!(k in drafts) || !v) return
+  if (!(k in drafts) || !v) return true
   const text = drafts[k]
   if (text === savedOf(v, qid)) {
     delete drafts[k]
     delete status[k]
-    return
+    return true
   }
   status[k] = 'saving'
   try {
@@ -172,11 +174,45 @@ async function write(vid, qid, keepalive) {
     } else {
       status[k] = 'pending'
     }
+    return true
   } catch (e) {
+    if (e.status === 404) {
+      // the version is gone (the offer was just deleted, which takes its ES with it): nothing left to save into
+      delete drafts[k]
+      delete status[k]
+      return true
+    }
     status[k] = 'error'
     toast(t('entrySheet.autoSave.error', { message: e.message }), 'err')
+    return false
   }
 }
+
+async function flushAll(keepalive = false) {
+  const results = await Promise.all(
+    Object.keys(drafts).map((k) => {
+      const [vid, qid] = k.split(':').map(Number)
+      return persist(vid, qid, keepalive)
+    }),
+  )
+  return results.every(Boolean)
+}
+
+// like the ES page: leaving (another tab, another page) waits for pending writes, and asks when one of them failed;
+// the browser tab closing sends them with keepalive and asks when one failed
+async function canLeave() {
+  if (await flushAll()) return true
+  return confirmDialog(t('entrySheet.leave.message'), { title: t('entrySheet.leave.title'), okText: t('entrySheet.leave.ok'), danger: true })
+}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate((to) => (to.params.tab === 'es' && String(to.params.id) === String(props.offer.id) ? true : canLeave()))
+const onUnload = (e) => {
+  if (!Object.keys(status).length) return
+  flushAll(true)
+  if (Object.values(status).includes('error')) e.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', onUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', onUnload))
 
 // leaving the tab sends what is still waiting
 onBeforeUnmount(() => {
@@ -229,7 +265,7 @@ function aiFor(q) {
         <div v-if="!cards.length" class="muted small">{{ $t('offerEs.noCards') }}</div>
         <section v-for="c in cards" :key="c.id" class="es-card">
           <div class="es-card-head">
-            <h3>{{ c.name }}<span v-if="c.own" class="own">{{ $t('offerEs.own') }}</span></h3>
+            <h3>{{ jaLabel(c.name) }}<span v-if="c.own" class="own">{{ $t('offerEs.own') }}</span></h3>
             <button v-if="c.own" class="btn ghost sm del" type="button" @click="removeCard(c)">{{ $t('common.delete') }}</button>
             <button v-else class="btn ghost sm" type="button" @click="showBase[c.id] = !showBase[c.id]">
               {{ showBase[c.id] ? $t('offerEs.hideBase') : $t('offerEs.showBase') }}
@@ -272,7 +308,7 @@ function aiFor(q) {
 .es-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .es-card-head h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
 .own { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
-.del { color: var(--danger); }
+.btn.ghost.del, .btn.ghost.del:hover { color: var(--danger); } /* beats the grey of .btn.ghost */
 .dl { display: flex; align-items: center; gap: 6px; }
 .es-item { display: flex; flex-direction: column; gap: 6px; }
 .base { padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 4px; }

@@ -11,7 +11,7 @@ import { api } from '../api'
 import { confirmDialog } from '../confirm'
 import { formatDateTime } from '../constants'
 import { useMailFiles } from '../mailFiles'
-import { announceQueued } from '../outbox'
+import { announceQueued, followMail } from '../outbox'
 import { toast } from '../toast'
 
 // Writing a mail as in Gmail's web client: a new one, or a reply / reply to all / forward of `source`, or a saved draft
@@ -228,8 +228,10 @@ async function send(at = null) {
   sending.value = true
   try {
     const row = await api.queueMail({ ...(await draftData()), send_at: at, draft_id: draftId.value })
-    if (at) toast(t('mail.compose.scheduled', { time: formatDateTime(at) }))
-    else announceQueued(row, t('mail.compose.sent'), (draft) => emit('reopen', draft))
+    if (at) {
+      toast(t('mail.compose.scheduled', { time: formatDateTime(at) }))
+      followMail(row) // a timed one that fails is told too
+    } else announceQueued(row, (draft) => emit('reopen', draft))
     emit('sent', row)
     emit('close')
   } catch (e) {

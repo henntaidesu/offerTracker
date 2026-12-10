@@ -2,8 +2,8 @@ import { reactive } from 'vue'
 import { SCHEDULE_MAP } from './constants'
 import { t } from './i18n'
 
-// The editable fields of a 日程, shared by the form (components/ScheduleForm.vue) and the confirmation of parsed ones
-// (components/ScheduleParseDialog.vue); components/ScheduleFields.vue edits them.
+// The editable fields of a 日程, shared by the form (components/ScheduleForm.vue) and the 日程 the AI found
+// (components/AnalysisScheduleDialog.vue); components/ScheduleFields.vue edits them.
 
 function defaultStart(date) {
   if (date) return `${date}T10:00`

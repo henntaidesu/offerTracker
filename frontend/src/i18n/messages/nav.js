@@ -28,7 +28,7 @@ export default {
     guide: 'User guide',
     settings: 'Settings',
     newOffer: 'New offer',
-    updateNotice: 'New version available ({n} updates)',
+    updateNotice: 'New version available (1 update) | New version available ({n} updates)',
     updateView: 'View and update',
     updateLater: 'Later',
   },

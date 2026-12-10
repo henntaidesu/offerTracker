@@ -35,6 +35,7 @@ const search = ref('')
 const configured = ref(true)
 const myAddr = ref('') // the Gmail address mail is sent from
 const signature = ref('') // 签名 (settings), put under the text of a new mail
+const gmailSync = ref(true) // 与 Gmail 同步 on (and Gmail set up): 删除 moves the mail to the Gmail trash too
 
 const params = () => ({ view: view.value, offer_id: offerFilter.value, q: search.value.trim() })
 
@@ -93,6 +94,7 @@ onMounted(async () => {
     const login = settings.logins?.gmail
     configured.value = !!(login?.email && login.has_password)
     myAddr.value = login?.email ?? ''
+    gmailSync.value = !!settings.gmail_sync && configured.value
     signature.value = settings.mail_signature ?? ''
     followFetch(await api.mailFetchStatus())
   } catch (e) {
@@ -145,23 +147,32 @@ async function archive(mail, flag) {
   reload()
 }
 
+// with 与 Gmail 同步 off, 删除 removes the mail only here: the dialog and the toast say which it is
 async function remove(mail) {
-  if (!(await confirmDialog(t('mail.row.deleteConfirm'), { title: t('mail.row.deleteTitle'), okText: t('common.delete'), danger: true }))) return
+  const local = !gmailSync.value
+  const ok = await confirmDialog(t(local ? 'mail.row.deleteConfirmLocal' : 'mail.row.deleteConfirm'), { title: t('mail.row.deleteTitle'), okText: t('common.delete'), danger: true })
+  if (!ok) return
   try {
     Object.assign(counts.value, (await api.deleteMail(mail.id)).counts)
-    toast(t('mail.row.deleted'))
+    toast(t(local ? 'mail.row.deletedLocal' : 'mail.row.deleted'))
   } catch (e) {
     toast(e.message, 'err')
   }
   reload()
 }
 
+// 全部标为已读: the unread mails of the tab as listed (company and search included), asked first
 async function readAll() {
+  const q = search.value.trim()
+  const company = offerFilter.value ? offers.value.find((o) => o.id === offerFilter.value)?.company : ''
+  const tab = company ? `${t(`mail.tabs.${view.value}`)} · ${company}` : t(`mail.tabs.${view.value}`)
+  const message = q ? t('mail.readAllConfirmSearch', { q, tab }) : t('mail.readAllConfirm', { tab })
+  if (!(await confirmDialog(message, { title: t('mail.readAll'), okText: t('mail.readAll') }))) return
   try {
-    const res = await api.readMail({ view: view.value, offer_id: offerFilter.value })
+    const res = await api.readMail({ view: view.value, offer_id: offerFilter.value, q })
     Object.assign(counts.value, res.counts)
-    items.value?.forEach((m) => (m.unread = false))
-    toast(t('mail.readAllDone', { n: res.marked }))
+    items.value?.forEach((m) => (m.unread = false)) // the list shown is the one marked (search included)
+    toast(t('mail.readAllDone', { n: res.marked }, res.marked))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -232,7 +243,7 @@ async function addExcluded(pattern) {
     const res = await api.addExcluded(pattern)
     excluded.value = { items: res.items, generic_domains: res.generic_domains }
     Object.assign(counts.value, res.counts)
-    toast(res.moved ? t('mail.exclude.done', { pattern: res.pattern, n: res.moved }) : t('mail.exclude.doneNone', { pattern: res.pattern }))
+    toast(res.moved ? t('mail.exclude.done', { pattern: res.pattern, n: res.moved }, res.moved) : t('mail.exclude.doneNone', { pattern: res.pattern }))
     await reload()
     return true
   } catch (e) {
@@ -258,7 +269,7 @@ async function removeExcluded(pattern) {
     const res = await api.removeExcluded(pattern)
     excluded.value = { items: res.items, generic_domains: res.generic_domains }
     Object.assign(counts.value, res.counts)
-    toast(t('mail.excluded.removed', { pattern, n: res.restored }))
+    toast(t('mail.excluded.removed', { pattern, n: res.restored }, res.restored))
     await reload()
   } catch (e) {
     toast(e.message, 'err')
@@ -271,7 +282,7 @@ async function unexclude(mail) {
     const res = await api.unexcludeMail(mail.id)
     excluded.value = { items: res.items, generic_domains: res.generic_domains }
     Object.assign(counts.value, res.counts)
-    toast(t('mail.excluded.removed', { pattern: res.patterns.join(', ') || mail.sender_addr, n: res.restored }))
+    toast(t('mail.excluded.removed', { pattern: res.patterns.join(', ') || mail.sender_addr, n: res.restored }, res.restored))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -360,7 +371,7 @@ async function cancelFetch() {
       <input v-if="!OUTBOX_VIEWS.includes(view)" v-model="search" class="input search" :placeholder="$t('mail.search')" />
       <button v-if="counts.unread?.[view]" class="btn ghost sm" @click="readAll">{{ $t('mail.readAll') }}</button>
       <button class="btn ghost sm" @click="showExcluded = true">{{ $t('mail.excluded.button', { n: excluded.items.length }) }}</button>
-      <span class="muted small count">{{ $t('mail.count', { n: total }) }}</span>
+      <span class="muted small count">{{ $t('mail.count', { n: total }, total) }}</span>
       <div class="head-actions">
         <template v-if="job">
           <button v-if="running" class="btn danger" @click="cancelFetch">{{ $t('mail.stop') }}</button>
@@ -463,8 +474,9 @@ async function cancelFetch() {
 .new { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; background: var(--accent); color: #fff; }
 .compose { flex: none; }
 .empty-act { margin-top: 12px; }
-.co { width: 240px; }
-.search { width: 260px; }
+/* the company list and the search give way before the toolbar wraps into two lines */
+.co { flex: 0 1 240px; min-width: 140px; }
+.search { flex: 0 1 260px; min-width: 140px; }
 .count { margin-left: auto; }
 .small { font-size: 12px; }
 .list { list-style: none; margin: 0; padding-top: 8px; padding-bottom: 8px; }
@@ -488,6 +500,6 @@ async function cancelFetch() {
 .ex-list .pat { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 
 @media (max-width: 760px) {
-  .co, .search { width: 100%; }
+  .co, .search { flex: 1 1 100%; }
 }
 </style>

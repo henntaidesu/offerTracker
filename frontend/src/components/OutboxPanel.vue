@@ -4,7 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { formatDateTime, localNow } from '../constants'
 import { te } from '../i18n'
-import { outbox, refreshOutbox } from '../outbox'
+import { confirmDialog } from '../confirm'
+import { followMail, outbox, refreshOutbox, reportFailed } from '../outbox'
 import { toast } from '../toast'
 import MailCompose from './MailCompose.vue'
 import ReplyDialog from './ReplyDialog.vue'
@@ -42,7 +43,7 @@ function state(item) {
   return t('reply.panel.failed')
 }
 
-// 取消发送: a waiting one goes back to the drafts (also within the 撤销发送 wait)
+// 放回草稿: a waiting one goes back to the drafts, nothing is lost (also within the 撤销发送 wait)
 async function unsend(item) {
   try {
     await api.unsendOutbox(item.id)
@@ -52,7 +53,41 @@ async function unsend(item) {
   refreshOutbox(props.offerId)
 }
 
+// 修改: a waiting one goes back to the drafts and opens to be changed; sent again (or timed again) from there
+async function edit(item) {
+  try {
+    editing.value = await api.unsendOutbox(item.id)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+  refreshOutbox(props.offerId)
+}
+
+const sendingNow = ref(new Set())
+async function sendNow(item) {
+  sendingNow.value = new Set(sendingNow.value).add(item.id)
+  try {
+    await api.sendOutboxNow(item.id)
+    followMail(item) // a failure is told after leaving this page, too
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    const next = new Set(sendingNow.value)
+    next.delete(item.id)
+    sendingNow.value = next
+  }
+  refreshOutbox(props.offerId)
+}
+
+// 删除 (a draft) / 清除 (a sent or failed one off the list): asked first, nothing brings it back
 async function remove(item) {
+  const draft = item.status === 'draft'
+  const ok = await confirmDialog(t(draft ? 'reply.panel.deleteConfirm' : 'reply.panel.clearConfirm'), {
+    title: t(draft ? 'reply.panel.deleteTitle' : 'reply.panel.clearTitle'),
+    okText: draft ? t('reply.panel.deleteDraft') : t('reply.panel.clear'),
+    danger: true,
+  })
+  if (!ok) return
   try {
     await api.deleteOutbox(item.id)
   } catch (e) {
@@ -75,6 +110,7 @@ async function retry(item) {
   retrying.value = new Set(retrying.value).add(item.id)
   try {
     await api.retryOutbox(item.id)
+    followMail(item) // a failure is told again, also after leaving this page
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -95,7 +131,7 @@ watch(items, (now, before) => {
       toast(t('reply.panel.sentToast'))
       emit('sent', item)
     } else if (item.status === 'failed') {
-      toast(t('reply.panel.failedToast', { error: errorText(item) }), 'err', 8000)
+      reportFailed(item)
     }
   }
 })
@@ -126,9 +162,14 @@ watch(() => props.offerId, () => refreshOutbox(props.offerId))
           </span>
           <button v-if="i.status === 'draft' || i.status === 'failed'" type="button" class="btn sm" @click="editing = i">{{ i.status === 'failed' ? $t('reply.panel.editFailed') : $t('reply.panel.edit') }}</button>
           <button v-if="i.status === 'failed'" type="button" class="btn sm" :disabled="retrying.has(i.id)" @click="retry(i)">{{ $t('reply.panel.retry') }}</button>
-          <button v-if="i.status === 'pending'" type="button" class="btn sm" @click="unsend(i)">{{ $t('mail.outbox.cancel') }}</button>
-          <button v-if="i.status !== 'sending'" type="button" class="btn ghost sm" @click="remove(i)">
-            {{ i.status === 'pending' ? $t('reply.panel.cancel') : i.status === 'draft' ? $t('reply.panel.deleteDraft') : $t('reply.panel.clear') }}
+          <template v-if="i.status === 'pending'">
+            <button type="button" class="btn primary sm" :disabled="sendingNow.has(i.id)" @click="sendNow(i)">{{ $t('reply.panel.sendNow') }}</button>
+            <button type="button" class="btn sm" @click="edit(i)">{{ i.kind === 'mail' ? $t('reply.panel.editPending') : $t('reply.panel.editFailed') }}</button>
+            <button type="button" class="btn sm" :title="$t('mail.outbox.cancelHint')" @click="unsend(i)">{{ $t('mail.outbox.cancel') }}</button>
+          </template>
+          <!-- a waiting one is deleted from the drafts, after 放回草稿 -->
+          <button v-if="i.status !== 'sending' && i.status !== 'pending'" type="button" class="btn ghost sm" @click="remove(i)">
+            {{ i.status === 'draft' ? $t('reply.panel.deleteDraft') : $t('reply.panel.clear') }}
           </button>
         </div>
         <div v-if="i.subject" class="subject">{{ i.subject }}</div>

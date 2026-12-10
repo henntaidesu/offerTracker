@@ -84,7 +84,8 @@ async function analyze(full = false) {
 async function stop() {
   try {
     analysis.value = await api.stopMediaAnalysis(props.media.id)
-    toast(t('offerDetail.media.stopped'))
+    // the AI call cannot be cut off: the run ends when it answers, and that answer is not saved
+    toast(t(analysis.value.job?.stage === 'analyze' ? 'offerDetail.media.stopping' : 'offerDetail.media.stopped'))
     load()
   } catch (e) {
     toast(e.message, 'err')
@@ -249,7 +250,7 @@ async function copyTranscript() {
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 .open { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .open:hover { color: var(--text); text-decoration: underline; }
-.move { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.move { display: flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; flex-shrink: 0; }
 .move .select { height: 28px; font-size: 13px; }
 
 .right { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 72vh; overflow-y: auto; padding-right: 4px; }

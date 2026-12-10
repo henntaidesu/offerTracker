@@ -3,10 +3,8 @@ import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import OfferForm from './components/OfferForm.vue'
-import ScheduleParseDialog from './components/ScheduleParseDialog.vue'
 import SetupDialog from './components/SetupDialog.vue'
 import { confirmState } from './confirm'
-import { parseState } from './parseSchedule'
 import { reminders, startReminders } from './reminders'
 import { setupState } from './setup'
 import { dismissUpdate, lastCheck, updateAvailable, updateNotice, watchUpdates } from './systemUpdate'
@@ -84,12 +82,12 @@ function onCreated(offer) {
         </RouterLink>
         <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
           <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
-          <span v-if="updateAvailable" class="nbadge update" :title="$t('nav.updateNotice', { n: lastCheck.behind })">↑</span>
+          <span v-if="updateAvailable" class="nbadge update" :title="$t('nav.updateNotice', { n: lastCheck.behind }, lastCheck.behind)">↑</span>
         </RouterLink>
       </nav>
       <!-- a new version was found: the user decides (the settings card lists the changes and asks before updating) -->
       <div v-if="updateNotice" class="update-note">
-        <p>{{ $t('nav.updateNotice', { n: lastCheck.behind }) }}</p>
+        <p>{{ $t('nav.updateNotice', { n: lastCheck.behind }, lastCheck.behind) }}</p>
         <div class="acts">
           <RouterLink to="/settings#system" class="btn sm primary">{{ $t('nav.updateView') }}</RouterLink>
           <button type="button" class="btn sm ghost" @click="dismissUpdate">{{ $t('nav.updateLater') }}</button>
@@ -108,7 +106,6 @@ function onCreated(offer) {
 
     <SetupDialog v-if="setupState.needed" />
     <ConfirmDialog v-if="confirmState.open" />
-    <ScheduleParseDialog v-if="parseState.open" />
     <OfferForm v-if="showNew" @close="showNew = false" @saved="onCreated" />
 
     <div class="toasts">
@@ -202,17 +199,20 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 
 @media (max-width: 760px) {
   .shell { flex-direction: column; }
+  /* two rows: the logo and ＋ on top, the pages below in one line that scrolls sideways when it does not fit
+     (squeezed into one row, the labels broke into one character per line) */
   .side {
     position: sticky; z-index: 10; height: auto; width: 100%;
-    flex-direction: row; align-items: center; padding: 10px 16px;
+    flex-direction: row; flex-wrap: wrap; align-items: center; row-gap: 8px; padding: 10px 16px;
     border-right: 0; border-bottom: 1px solid var(--border);
   }
-  .head { width: 100%; }
+  .head { width: auto; }
   .brand { padding: 0 8px 0 0; }
   .brand span:last-child { display: none; }
   .toggle { display: none; }
-  nav { flex-direction: row; }
-  .new { margin: 0 0 0 auto; padding: 0 10px; }
+  nav { order: 1; flex: 1 1 100%; flex-direction: row; overflow-x: auto; scrollbar-width: thin; }
+  .nav { flex-shrink: 0; white-space: nowrap; }
+  .new { margin: 0 0 0 auto; padding: 0 10px; white-space: nowrap; }
   .update-note { display: none; }
   .update-note + .new { margin: 0 0 0 auto; }
 }

@@ -326,7 +326,7 @@ When you start the app with the start script, two parts run in the same window:
 These two port numbers are fixed and cannot be changed in the interface.
 
 > [!IMPORTANT]
-> The app's automatic processing works **only while the app is running**: "Scheduled sync", Gmail's "Scheduled fetch", "Auto-analyze mail", "Auto company research", "Schedule send" for mail, the automatic update check, and so on. They all stop once you quit the app (close the start window).
+> The app's automatic processing works **only while the app is running**: "Scheduled sync", Gmail's "Scheduled fetch", "Auto-analyze mail and messages", "Auto company research", "Schedule send" for mail, the automatic update check, and so on. They all stop once you quit the app (close the start window).
 >
 > Event reminders have one more condition: they are shown by the app page open in your browser, so besides the app running, a browser tab with the app must be open.
 
@@ -375,7 +375,7 @@ Keep this terminal window open while you use the app.
    - `Creating virtualenv at ...`, `Installing backend deps ...`: appear only on the first start (or after the environment was deleted).
    - `Using python: ...`, `Using node: ...`: show the versions actually used this time.
    - `Port 10011 is held by PID ..., stopping it ...`: appears only when the backend from last time was not shut down cleanly.
-   - `[1/2] Starting backend (uvicorn :10011) ...`.
+   - `[1/2] Starting backend (uvicorn :10011) ...`, followed by `waiting for backend.....`, which gains one dot per second and shows `ok` when the backend is ready. It waits up to about 120 seconds; after that it shows `[!] Backend has not answered after 120 seconds, starting the frontend anyway ...` and continues.
    - `[2/2] Preparing frontend dev server ...`; on the first start, `Installing frontend deps ...` is also shown.
 
 3. When you see the following, startup is complete. A few lines of the frontend server's own startup output appear below it, and the backend's log is also shown in this window.
@@ -393,9 +393,9 @@ Keep this terminal window open while you use the app.
 Keep this black window open while you use the app (you can minimize it).
 
 > [!NOTE]
-> After starting the backend, the Windows start script waits only 2 seconds before continuing; it does not wait for the backend to be fully ready before showing the box above (the macOS script does wait). If you open the page too early, it may be empty, a red failure message may appear in the bottom-right corner, and the "Welcome" screen that should appear does not. In that case, wait a few seconds and **reload the page** (press F5).
+> If you open the page while the backend is not ready yet (or has already stopped), a red message appears: "Cannot reach the backend: it may still be starting up, or it has stopped. Wait a few seconds and reload the page; if this keeps happening, check the startup script window for errors or run the startup script again." Wait a few seconds and **reload the page** (press F5). On the first start, the "Welcome" screen pops up automatically once the backend is ready, so you do not need to reload by hand.
 
-When an error occurs, the window shows a line starting with `[ERROR]`. In most cases the window stops at a "Press any key to continue" prompt (the wording depends on the system language); after reading the error, press any key and the window closes. For specific errors, see [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start).
+When an error occurs, the window shows a line starting with `[ERROR]`, and the window stops at a "Press any key to continue" prompt (the wording depends on the system language); after reading the error, press any key and the window closes. For specific errors, see [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start).
 
 ### 3-4. What happens on the first start, and how long it takes
 
@@ -410,10 +410,17 @@ The first start takes **a few minutes** (depending on your connection speed). Du
 
 From the second start on, steps that are already done are skipped, so startup is much faster.
 
-The start script also does one more thing on every start: if port 10011 is still held by another backend (usually one that was not shut down cleanly last time), it forcibly stops it before starting (the window shows `Port 10011 is held by ...`).
+The start script also does two things on every start:
 
-> [!WARNING]
-> Do not start the app again while it is already running. The second start first stops the running backend, then fails because port 10010 is in use, so neither works. If this happens, close both start windows and start the app again once.
+- First it checks whether port 10010 is already in use. If it is, the app is most likely already running; the script leaves the running app alone, shows the two lines below, and stops (on Windows it stops at "Press any key to continue"):
+
+  ```text
+  [ERROR] Port 10010 is already in use: Offer Tracker is probably running already.
+          Open http://localhost:10010 in the browser, or close the other start window first.
+  ```
+
+  (On macOS the second line is `Open http://localhost:10010 in the browser, or stop the other start script (Ctrl+C) first.`) In that case, just open <http://localhost:10010> in the browser; if you want to restart, close the other start window first.
+- If port 10011 is still held by another backend (usually one that was not shut down cleanly last time), it forcibly stops it before starting (the window shows `Port 10011 is held by ...`).
 
 ### 3-5. If the app fails to start
 
@@ -423,9 +430,10 @@ The start script also does one more thing on every start: if port 10011 is still
 | `[ERROR] Download failed. Check the network and start again.` (Windows) | Same as above: downloading (or extracting) Python or Node.js failed. |
 | `[ERROR] Failed to create the virtualenv.` (Windows) | Creating the runtime environment failed. Delete `.venv` in the app folder and start again. |
 | `[ERROR] pip install failed.` | Installing the backend components failed, usually because of a network problem. Start again to retry. |
-| `[ERROR] npm install failed. Check the network or package.json` | Installing the page components failed, usually because of a network problem. Start again to retry. On Windows, the window closes by itself after this line instead of waiting for a key press. |
-| `[ERROR] Backend exited during startup, see the traceback above.` (macOS) | The backend hit an error and exited during startup; the error is shown above this line. The Windows script does not do this check: when the backend fails, the error is also shown in the window, but the script goes on to start the frontend, so the page opens but cannot load any data. |
-| The frontend exits right after the box appears (port 10010 in use) | Another program (or another Offer Tracker that is already running) is using port 10010. The frontend does not switch to another port; it exits, and the script then shows `Stopping backend on port 10011 ...` and ends. On Windows, the window closes by itself. Close the program using the port and start again. |
+| `[ERROR] npm install failed. Check the network or package.json` | Installing the page components failed, usually because of a network problem. Start again to retry. |
+| `[ERROR] Backend exited during startup, see the traceback above.` | The backend hit an error and exited during startup; the error is shown above this line. |
+| `[ERROR] Port 10010 is already in use: Offer Tracker is probably running already.` | The app is most likely already running (or another program is using port 10010); see [3-4 What happens on the first start, and how long it takes](#3-4-what-happens-on-the-first-start-and-how-long-it-takes). Open <http://localhost:10010>; if it is not Offer Tracker that is using the port, close the program using it and start again. |
+| `[ERROR] The frontend dev server stopped with an error, see the messages above.` (Windows) | The frontend exited unexpectedly while running; the reason is shown above this line. After reading it, press any key to close the window, then start again. |
 
 ### 3-6. Quitting
 
@@ -471,7 +479,7 @@ The page asks the backend for the check result every 5 minutes (and once when th
 
 2. Look at the card:
    - "Version": shows the version installed now (branch name · version number · commit time of that version).
-   - "Updates": has two buttons, **Check for updates** and **Update**, with the result of the latest check below them. If no check has run since the app started, one runs automatically when you open the "Settings" page.
+   - "Updates": has two buttons, **Check for updates** and **Update**, with the result of the latest check below them. Opening the "Settings" page does not check automatically; if no check has run since the app started, it shows "No update check has run since the app started. Click “Check for updates” to see if there is a new version."
 3. To check right away, click **Check for updates**. While checking, the button shows "Checking…" and neither button can be clicked. The result is one of these:
    - "Up to date · checked (time)": there is no new version. The "Update" button is gray and cannot be clicked.
    - "N new update(s):" followed by a list: each line shows the number, description and time of one update (up to 30 are listed; if the list is long, you can scroll inside it).
@@ -507,7 +515,7 @@ Other messages that may appear in the bottom-right corner during an update:
 | "The current branch has no remote branch to pull from" | Appears only if you changed Git's branch settings yourself. You need to fix it with Git yourself. |
 | "These files have local changes, so the update cannot run (commit them or git stash first): (file names)" | The app's program files have been changed. See the explanation below. |
 | "There are N local commits that are not on the server; the update cannot run" | The app folder contains changes you committed yourself. See the explanation below. |
-| "The code was updated, but installing dependencies (pip or npm) failed: (reason). Run the update script or restart the app" | The new components were not installed; the parentheses say whether it was pip or npm. Quit the app and start it again. If it is still not right, delete `.venv` (when the message says pip) or `frontend/node_modules` (when it says npm) and start again. |
+| "The code was updated, but installing dependencies (pip or npm) failed: (reason). The update and startup scripts will not install them again, so install them by hand in the project folder and restart the app: ……" | The new components were not installed; the parentheses say whether it was pip or npm, and neither the update script nor the start script installs them for you. Quit the app and install them by hand in the app folder: if pip failed, run `.venv\Scripts\python.exe -m pip install -r backend/requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS); if npm failed, go into the `frontend` folder and run `npm install`. Then start the app again. |
 | "The backend did not restart by itself. Close the app and run the start script again" | The backend had not come back after 2 minutes. Quit and run the start script again. |
 | "The code was updated, but the backend must be restarted: close the app and run the start script again" | The backend was not started by the start script, so it cannot restart automatically. Quit and start again. This does not happen with an app started by the start script. |
 
@@ -537,7 +545,7 @@ These two settings are also in the "System" card on the "Settings" page. Changes
 
 The "Check for updates automatically" drop-down has four options: "Off", "Every 1 d", "Every 3 d" and "Every 7 d".
 
-- When "Check for updates automatically" is set to "Off", clicking the two "Update automatically" buttons does nothing (their appearance does not change), and "Turn on "Check for updates automatically" first" is shown below them.
+- When "Check for updates automatically" is set to "Off", the two "Update automatically" buttons are grayed out and cannot be clicked, and "Turn on "Check for updates automatically" first" is shown below them.
 
   ![With the automatic check off, automatic update is unavailable](images/guide/ch03-auto-update-disabled.png)
 
@@ -588,7 +596,7 @@ Errors the update script may show (on Windows, it stops and waits for you to pre
 | `[ERROR] These files have local changes:` | The program files listed below it have been changed. Undo the changes, or run `git stash` as suggested, then try again. |
 | `[ERROR] There are N local commit(s) that are not on the server, so the update cannot fast-forward.` | There are local commits, which you need to handle with Git yourself. |
 | `[ERROR] git pull failed.` | Getting the new version failed. Run the update script again. |
-| `[ERROR] pip install failed.` / `[ERROR] npm install failed.` (Windows) | Installing the new components failed, usually because of a network problem. Run the start script again. On macOS, the script does not show this line when installation fails; it just ends. |
+| `[ERROR] pip install failed. Run it again with: …` / `[ERROR] npm install failed. Run it again with: …` | Installing the new components failed, usually because of a network problem. Reinstall by hand with the command given after the colon on this line: for pip it is `.venv\Scripts\python.exe -m pip install -r backend\requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS), run in the app folder; for npm it is `cd frontend && npm install`. |
 
 ### 3-8. Optional environment variables
 
@@ -596,7 +604,7 @@ Environment variables are startup options for advanced users; you normally do no
 
 | Variable | What it does | Default |
 |---|---|---|
-| `OFFER_DB` | The location of the database file. Uploaded images, videos and audio (`images/`) and company logos (`logos/`) are also placed in its folder; other files, such as logs and the profile of the Chrome used for sync, stay in the original `backend/data` folder. | `backend/data/offers.db` |
+| `OFFER_DB` | The location of the database file. Uploaded images, videos and audio (`images/`), company logos (`logos/`) and attachments of mail waiting to be sent (`outbox_files/`) are also placed in its folder; other files, such as logs and the profile of the Chrome used for sync, stay in the original `backend/data` folder. | `backend/data/offers.db` |
 | `DEEPSEEK_API_KEY` | Your DeepSeek API Key. When set, it takes precedence over the key entered on the "Settings" page, and "(from the DEEPSEEK_API_KEY environment variable, which takes precedence over this setting)" is shown below the API Key field on the "Settings" page. | Not set |
 | `DEEPSEEK_MODEL` | The DeepSeek model used when you have not yet chosen a model on the "Settings" page. | `deepseek-chat` |
 | `DEEPSEEK_BASE_URL` | The address of the DeepSeek API. | `https://api.deepseek.com` |
@@ -629,7 +637,7 @@ When the app has never been set up (just downloaded, with no data yet), the whol
 ![The first-run setup screen is in Japanese when it first appears](images/guide/ch04-setup-initial.png)
 
 > [!NOTE]
-> This screen always appears in **Japanese** at first (the title is "ようこそ"), with "日本語" and "学士" already selected. Click "English" and the whole screen switches to English immediately.
+> If this browser has opened the app before and saved an interface language, the screen appears in that language with it preselected; otherwise the screen appears in **Japanese** at first (the title is "ようこそ"), with "日本語" preselected. "Master" is selected for education by default. Click "English" and the whole screen switches to English immediately.
 
 ### 4-1. What the screen shows
 
@@ -638,8 +646,8 @@ When the app has never been set up (just downloaded, with no data yet), the whol
 | Top | The app name "◆ Offer Tracker" |
 | Title | "Welcome" |
 | Description | "Before you start, choose the interface language and your education level." |
-| "Language" | Three buttons side by side: "日本語", "中文", "English"; "日本語" is selected by default |
-| "Education" | Three buttons side by side: "Bachelor", "Master", "Doctorate"; "Bachelor" is selected by default |
+| "Language" | Three buttons side by side: "日本語", "中文", "English"; by default the interface language saved in this browser is selected, or "日本語" if there is none |
+| "Education" | Three buttons side by side: "Bachelor", "Master", "Doctorate"; "Master" is selected by default |
 | Bottom right | **Get started** button |
 
 The selected button has a blue border and a light blue background.
@@ -649,12 +657,12 @@ The selected button has a blue border and a light blue background.
 ### 4-2. Steps
 
 1. Under "Language", click the language you want to use.
-   - The screen switches to that language as soon as you click, so you can read the rest in a language you are comfortable with. Nothing is saved yet, so you can change it freely.
+   - The screen switches to that language as soon as you click, so you can read the rest in a language you are comfortable with. Nothing is saved yet (the interface language, too, is saved only when you click "Confirm" in step 4), so you can change it freely.
    - The language you choose here is used for two things: the **interface language**, and the **AI output language**, that is, the language in which AI analyses, company research and other results are written.
 
    ![Step 1: choose a language](images/guide/ch04-setup-pick-language.png)
 
-2. Under "Education", click your education level. When company research looks up salaries, it picks the starting salary (shoninkyu, the salary for new graduates) for the level chosen here.
+2. Under "Education", check your education level: "Master" is selected by default; if that is not yours, click "Bachelor" or "Doctorate". When company research looks up salaries, it picks the starting salary (shoninkyu, the salary for new graduates) for the level chosen here.
 
    ![Step 2: choose your education level](images/guide/ch04-setup-pick-degree.png)
 
@@ -675,12 +683,12 @@ The selected button has a blue border and a light blue background.
 
 ### 4-3. Things that may happen
 
-- Saving fails (for example, the backend is not running at that moment): a red message appears in the bottom-right corner and the "Welcome" screen stays. Fix the problem and click **Get started** again. The red message is sometimes the raw English error text (for example "500 Internal Server Error"), not necessarily an explanation you can understand right away.
+- Saving fails (for example, the backend is not running at that moment): a red message appears in the bottom-right corner (when the backend cannot be reached, it is "Cannot reach the backend: it may still be starting up, or it has stopped. ……"), and the "Welcome" screen stays. Fix the problem and click **Get started** again.
 
   ![The message shown when saving fails](images/guide/ch04-setup-failed.png)
 
 - You have two tabs open and already completed setup in the other tab: when you click "Confirm" in this tab, nothing is saved again; the "Welcome" screen simply closes and "Setup complete" is not shown. The AI output language and education level from the setup completed first are used; this tab's interface language stays as the language you just clicked here.
-- After the page opens, the "Welcome" screen does not appear and the page is empty: most likely the page was opened too early, before the backend was ready. Wait a few seconds and reload the page (press F5).
+- If the page opens too early, before the backend is ready, the "Welcome" screen pops up automatically once the backend is ready, so you do not need to reload by hand.
 
 ### 4-4. After setup
 
@@ -735,7 +743,7 @@ From top to bottom:
 
 | Position | Appearance | Meaning |
 |---|---|---|
-| Right of "Calendar" | Black number on an orange-yellow rounded background | The number of events that start today and are not yet done. Not shown when there are none. Refreshes automatically every minute while the app page is open. |
+| Right of "Calendar" | Black number on an orange-yellow rounded background | The number of today's events that are not yet done (including multi-day events that started earlier and are still going on today). Not shown when there are none. Refreshes automatically every minute while the app page is open. |
 | Right of "Settings" | White "↑" on a blue rounded background | A new version was found. Hovering over it shows "New version available (N updates)". Disappears once the update is done. |
 
 ![The two kinds of badges on navigation items](images/guide/ch05-nav-badges.png)
@@ -781,7 +789,9 @@ When a new version is found, a notice appears above the "New offer" button, show
 
 ### 5-7. When the window is narrow
 
-When the browser window is 760 pixels wide or less (for example, when you drag the window very narrow), the sidebar becomes a bar fixed at the **top** of the page: the app name shows only "◆", the "New offer" button comes last, and the collapse button and the new version notice are not shown. When the window is very narrow, the navigation text in the top bar may be squeezed together (even one character per line), so we recommend widening the window.
+When the browser window is 760 pixels wide or less (for example, when you drag the window very narrow), the sidebar becomes a two-row bar fixed at the **top** of the page: the first row has "◆" on the left and the "New offer" button on the right; the second row holds the navigation items side by side, and when they do not fit you can swipe left and right (or scroll sideways with a trackpad) to see them. The collapse button and the new version notice are not shown.
+
+![In a very narrow window the sidebar becomes a two-row bar at the top](images/guide/ch05-narrow-topbar.png)
 
 ### 5-8. Messages in the bottom-right corner
 
@@ -790,7 +800,7 @@ After many actions, a small message pops up in the bottom-right corner of the pa
 | Left bar | Meaning | How long it stays |
 |---|---|---|
 | Green | The action succeeded, or a general notification | Disappears automatically after about 3 seconds |
-| Red | The action failed or an error occurred; the text is the reason for the failure (when the backend is not running, it may be the raw English error text, for example "500 Internal Server Error") | Disappears automatically after about 3 seconds |
+| Red | The action failed or an error occurred; the text is the reason for the failure (when the backend is not running, it is "Cannot reach the backend: it may still be starting up, or it has stopped. ……") | Disappears automatically after about 3 seconds |
 | Orange-yellow, text starting with "⏰" | Event reminder | Disappears automatically after 12 seconds |
 
 ![A success message (green)](images/guide/ch05-toast-ok.png)
@@ -837,9 +847,12 @@ Click **User guide** in the sidebar to read this guide right in the app, with no
 - **Contents**: on the right of the page is a "Contents" column listing the guide's chapters and sections.
   - Click any item in the contents to scroll the page to that position.
   - As you read down, the contents automatically highlight the section you are reading.
-  - When the browser window is 1180 pixels wide or less, the contents are not shown; widen the window to see them.
+  - When the browser window is 1180 pixels wide or less, the contents are shown in a box above the text instead (you can scroll inside the box when there is a lot).
+  - Links in the guide text that point to the "Contents" jump to these contents (when the window is wide, they go back to the top of the page).
 
   ![The "Contents" on the right highlights the section being read](images/guide/ch05-guide-toc.png)
+
+  ![In a narrower window the contents appear above the text](images/guide/ch05-guide-toc-narrow.png)
 
 - **Enlarging screenshots**: click any screenshot in the guide to show it enlarged in full screen, with its caption below. There are three ways to close the enlarged image: click anywhere on the screen, click the **Close** button in the top-right corner, or press **Esc**.
 
@@ -882,9 +895,9 @@ The Settings page has no single "Save" button. Each item is saved on its own, as
 
 | Type | Items on the page | When it is saved |
 |---|---|---|
-| Segmented buttons (several options side by side; the selected one is highlighted) | "Interface language", "Education", "AI provider", "Auto-analyze mail", "Auto company research", "Sync with Gmail", "Company labels", "Learn automatically", "Update automatically" | The moment you click |
+| Segmented buttons (several options side by side; the selected one is highlighted) | "Interface language", "Education", "AI provider", "Auto-analyze mail and messages", "Auto company research", "Sync with Gmail", "Company labels", "Learn automatically", "Update automatically" | The moment you click |
 | Segmented buttons that need confirmation | "AI output language" | After you click, only when you click **Change** in the confirmation dialog |
-| Drop-down lists | "Scheduled sync", "Scheduled fetch", "Undo send", "Model", "Check for updates automatically", and the calendar's "Sync with" and "Live sync" | The moment you select an option |
+| Drop-down lists | "Scheduled sync", "Scheduled fetch", "Undo send", "Model", "Check for updates automatically", and the calendar's "Sync with", "Live sync" and "Scheduled sync" | The moment you select an option |
 | Single-line text boxes | "Account" and "Password" for job sites and Gmail, "Sender name", and DeepSeek's "API Key" | After typing, when you click outside the box (it loses focus) or press Enter |
 | Multi-line text boxes | "Signature", "AI writing habits" | After typing, when you click outside the box (pressing Enter only starts a new line and does not save) |
 | Need a button click | "Most wanted company" (click **Save** or press Enter), Google Calendar's "Client ID" and "Client secret" (saved when you click **Connect Google Calendar**), iCloud's "Apple ID" and "App-specific password" (saved when you click **Connect iCloud Calendar** or press Enter) | When you click the button |
@@ -899,9 +912,6 @@ When saving succeeds, "Saved" pops up at the bottom right of the page and disapp
 > - "Interface language" is stored only in the current browser. It takes effect immediately after you switch, and "Saved" does not appear.
 > - After the calendar's "Sync with" or "Live sync" is saved, you see its own message instead of "Saved" (see 6-5).
 > - All password boxes show dots by default. Click the eye icon on the right of the box (hovering over it for a moment shows the browser's own small tip "Show password" / "Hide password") to switch to plain text. When you leave the Settings page and come back, they go back to dots.
-
-> [!WARNING]
-> If you fill in "Account" and then immediately go on to "Password", the response to the account's save request may clear the password you just typed. Fill in the account first, wait a second or two (until "Saved" appears at the bottom right), and then fill in the password. If the password box becomes empty, just type it again.
 
 ![Click the eye icon to see the password you typed](images/guide/ch06-password-eye.png)
 
@@ -923,7 +933,7 @@ Set the languages, your education, and the "Most wanted company" used to scale s
 
 #### AI output language
 
-- Purpose: the language of the content the AI writes, including AI analysis, company research, schedule parsing, and so on. It is independent of "Interface language", so you can use the interface in Chinese and have the AI write in Japanese.
+- Purpose: the language of the content the AI writes, including AI analysis, company research, AI replies, and so on. It is independent of "Interface language", so you can use the interface in Chinese and have the AI write in Japanese.
 - Options: "日本語", "中文", "English". The initial value is the language you chose during the first-run setup.
 - Steps:
   1. Click the language you want to switch to (clicking the language that is already selected does nothing).
@@ -933,7 +943,7 @@ Set the languages, your education, and the "Most wanted company" used to scale s
 
   3. Click **Change** to confirm. Click **Cancel** (or press Esc, or click outside the dialog) to leave everything unchanged.
   4. After you confirm, "Saved" pops up at the bottom right, and the button for the new language is highlighted.
-- What happens next: only AI results generated from now on are affected. Analyses and research reports that already exist keep their original language until you run them again. When "Auto-analyze mail" or "Auto company research" is on, the results of those automatic runs also use the language chosen here.
+- What happens next: only AI results generated from now on are affected. Analyses and research reports that already exist keep their original language until you run them again. When "Auto-analyze mail and messages" or "Auto company research" is on, the results of those automatic runs also use the language chosen here.
 
 #### Education
 
@@ -1057,7 +1067,7 @@ The account and password are optional. Whether you fill them in changes how sync
 
    ![The button while a sync is running](images/guide/ch06-sites-syncing.png)
 
-3. When the sync reaches the "Log in" step, the sync dialog titled "Sync from XX" pops up automatically once. If no account and password are saved, it asks you to log in in the Chrome window that opened; if they are saved, it shows progress such as "Logging in to XX…". If the login session is still valid, this step passes quickly and the dialog may not appear. You can close the dialog at any time (click **Run in background**) without affecting the sync. While the sync is running, click the "⟳ Syncing…" button again to reopen the dialog and check the progress.
+3. When no account and password are saved and you need to log in by hand, the sync dialog titled "Sync from XX" pops up automatically once and asks you to log in in the Chrome window that opened; if the login session is still valid, this step passes quickly and the dialog may not appear. When the account and password are saved, Chrome logs in automatically in the background and the dialog does not pop up. You can close the dialog at any time (click **Run in background**) without affecting the sync. While the sync is running, click the "⟳ Syncing…" button again to open the dialog and check the progress.
 
    ![The sync dialog that pops up automatically when you need to log in by hand](images/guide/ch06-sites-sync-dialog.png)
 
@@ -1068,7 +1078,7 @@ The account and password are optional. Whether you fill them in changes how sync
 For details on logging in, progress, canceling, and so on in the sync dialog, see [7-1 Syncing from a job site (OfferBox / TechOffer)](#7-1-syncing-from-a-job-site-offerbox--techoffer).
 
 > [!NOTE]
-> - If the site happens to be syncing when you open the Settings page (for example, a scheduled sync is running, or you clicked sync in another browser tab), the button shows "⟳ Syncing…" right away and follows its progress, and the result message pops up when it finishes as well.
+> - If the site is being synced elsewhere (for example, a scheduled sync starts running, or you clicked sync in another browser tab), the button on the Settings page also changes to "⟳ Syncing…" within 20 seconds at most and follows its progress, and the result message pops up when it finishes as well.
 > - You cannot start a sync while the app is sending an on-site message through the same site. Clicking the button shows the red message "A sync is already running". Just try again a little later.
 
 #### Scheduled sync
@@ -1090,7 +1100,10 @@ Have the app sync automatically at regular intervals, without clicking the butto
 
    ![After turning on scheduled sync, the next run time is shown](images/guide/ch06-sites-schedule-on.png)
 
-4. When the time comes, the app syncs automatically in the background. No Chrome window opens, and the Settings page does not need to be open. The results go straight into the offer list. The Settings page does not show a message on its own (only if you open the Settings page while the sync is running will you see the button show "⟳ Syncing…" and a result message when it finishes). The "Next run" time updates only after you refresh the page.
+4. When the time comes, the app syncs automatically in the background. No Chrome window opens, and the Settings page does not need to be open. The results go straight into the offer list. While the Settings page is open, the "⟳ Sync now" button changes to "⟳ Syncing…" within 20 seconds at most, and a result message pops up at the bottom right when it finishes; the "Next run" time refreshes automatically every 30 seconds.
+5. When a scheduled sync does not succeed (for example, the automatic login fails), red text "The sync at (time) did not succeed: (reason)" appears below this section, also refreshed automatically every 30 seconds. After dealing with the reason (for example, entering the password again), you can click **⟳ Sync now** once to check.
+
+   ![Red text when a scheduled sync fails](images/guide/ch06-sites-schedule-error.png)
 
 Rules and notes:
 
@@ -1101,14 +1114,12 @@ Rules and notes:
 - Scheduled sync runs only while the app is running. Syncs missed while the app was closed or the computer was asleep are not made up one by one. After the app restarts, if the scheduled time has already passed, it runs once to catch up within about 30 seconds and then starts timing the interval again.
 
 > [!IMPORTANT]
-> Scheduled sync runs in the background, with no window for you to log in by hand, so you must save the account and password first. If they are not saved, nothing is synced when the time comes: no window opens, no error appears on the Settings page, and the "Next run" time simply moves forward as usual.
->
-> If scheduled sync is on but no account and password are saved, a line appears below the drop-down list: "No login is saved for XX: when its session has expired, a Chrome window opens and waits for you to log in." The second half of this message does not match what actually happens: scheduled sync does not open a Chrome window; it does not run at all. If you see this message, fill in the account and password first.
+> Scheduled sync runs in the background, with no window for you to log in by hand, so you must save the account and password first. If scheduled sync is on but no account and password are saved, a line appears below the drop-down list: "No account and password are saved for XX, so the scheduled sync will not run (it runs in the background, where nobody can log in by hand)." If you see this message, fill in the account and password first.
 
 ![The message shown when scheduled sync is turned on without a saved account and password](images/guide/ch06-sites-schedule-nologin.png)
 
 > [!TIP]
-> When a scheduled sync fails to log in automatically with the saved account and password (for example, because you changed the password), that sync ends with "Auto login to XX did not work. Check the account in the settings". Because it runs in the background, you usually do not see this message. If scheduled sync is on but no new data ever arrives, click **⟳ Sync now** once; the reason for the failure appears in a red message at the bottom right. More detailed error records are in `backend/data/offerbox_sync.log` or `backend/data/techoffer_sync.log` (rewritten on every sync).
+> The reason a scheduled sync failed is shown in the red text mentioned above. More detailed error records are in `backend/data/offerbox_sync.log` or `backend/data/techoffer_sync.log` (rewritten on every sync).
 
 ### 6-4. Gmail
 
@@ -1153,7 +1164,7 @@ These two links are also in the card: expand "How to get an app password" to fin
 5. After the connection succeeds, go to the "Mail" page in the left menu for the first fetch. See [11-2 Fetching mail](#11-2-fetching-mail).
 
 > [!NOTE]
-> The explanation in the card says "Reads the inbox read-only with an app password: nothing is deleted, moved or marked as read." This applies only to the "fetching mail" step itself. In fact, "Sync with Gmail" below is on by default: read / unread, archiving, and deleting that you do in the app, as well as the labels added per company, are all written back to Gmail. Mail you send from the app is also sent through the same Gmail account. If you want the app to leave the mail already in Gmail completely untouched, set "Sync with Gmail" to "Off".
+> The explanation in the card also says so: when "Sync with Gmail" is on (it is on by default), marking mail as read, archiving and deleting on the Mail page are written back to Gmail (deleted mail goes to the Gmail trash); when "Company labels" is on, mail assigned to a company also gets an "OfferManager/company name" label in Gmail; with sync off, these actions change only the local copy and leave Gmail alone. Mail you send from the app is also sent through the same Gmail account. If you want the app to leave the mail already in Gmail completely untouched, set "Sync with Gmail" to "Off".
 
 #### Sender name
 
@@ -1187,7 +1198,7 @@ These two links are also in the card: expand "How to get an app password" to fin
   - When you delete mail in the app, that mail is moved to the trash in Gmail.
   - After you make a change in the app, the app tries to write it to Gmail right away. It also checks about every 5 minutes for changes that have not been written yet.
 - When off: both directions stop, and the mail in the app and in Gmail stays as it is.
-- When sync fails: red text appears below "Company labels": "Syncing to Gmail failed at XX: …… (it is tried again by itself)", where XX is the time of the failure. The app retries automatically after about 1 minute, so you do not need to do anything. Once a retry succeeds, the red text is gone after you refresh the Settings page. If it keeps failing, the app password has usually become invalid or there is no network; click **Test connection** to check.
+- When sync fails: red text appears below "Company labels": "Syncing to Gmail failed at XX: …… (it is tried again by itself)", where XX is the time of the failure. The app retries automatically after about 1 minute, so you do not need to do anything; the Settings page refreshes this red text automatically every 30 seconds, and it disappears by itself once a retry succeeds. If it keeps failing, the app password has usually become invalid or there is no network; click **Test connection** to check.
 
 ![“Sync with Gmail” and “Company labels”](images/guide/ch06-gmail-sync-labels.png)
 
@@ -1304,7 +1315,7 @@ Things you may run into:
 |---|---|
 | The red message "The browser blocked the pop-up; allow it and try again" pops up | Allow pop-ups for this page on the right side of the browser's address bar, then click **Connect Google Calendar** again. |
 | The authorization tab shows a message starting with "✗ Google 授权未完成" (in English: "Authorization was not completed") | The authorization was canceled, or the authorization page was open for more than 15 minutes and expired. Go back to the Settings page and click **Connect Google Calendar** again. |
-| The authorization tab shows "✗ Google: ……" | An error occurred while exchanging the authorization, usually because of a wrong client secret or a network problem. Check "Client secret" and connect again. |
+| The authorization tab shows "✗ 连接 Google 日历失败 · Could not connect Google Calendar · …", with the specific reason in small text on the line below | An error occurred while exchanging the authorization, usually because of a wrong client secret or a network problem. Check "Client secret" and connect again. |
 | After authorization, you are redirected to a page that cannot be opened | You did not open the app with `localhost` or `127.0.0.1`. Open the app at one of these two addresses and connect again. |
 | "Finish the authorization on the Google page that opened…" disappeared, but the section did not change to connected | The Settings page waits for at most 5 minutes. If you finished the authorization after that, refresh the Settings page to see the connected state. |
 #### Connecting Apple Calendar (iCloud)
@@ -1340,7 +1351,7 @@ Red messages on failure:
 
 #### Settings after connecting
 
-After connecting, the section no longer shows the input boxes. Instead it shows the following four rows (the same for Google and iCloud): "Account", "Sync with", "Sync now", and "Live sync".
+After connecting, the section no longer shows the input boxes. Instead it shows the following five rows (the same for Google and iCloud): "Account", "Sync with", "Sync now", "Live sync", and "Scheduled sync".
 
 **Account and disconnecting**
 
@@ -1375,7 +1386,9 @@ The "Sync with" drop-down list decides which calendar the app's schedules are wr
 
   3. Click **Create** or press Enter ("Creating…" is shown while it is being created). To give up, click **Cancel** or press Esc.
   4. On success, "Created the calendar "XX" and set it as the one to sync with" pops up at the bottom right, and the new calendar automatically becomes the one to sync with.
-- After you choose a calendar in the drop-down list, "Calendar switched: the next sync writes the schedules into the new calendar; events already in the old one stay there" pops up at the bottom right. In other words, after switching calendars, "Last synced" goes back to "Not synced yet", and at the next sync the app's schedules are written into the new calendar again. Events the app wrote to the old calendar are not deleted; clean them up yourself in your calendar app if needed.
+- After you choose a calendar in the drop-down list, a message pops up at the bottom right:
+  - When you choose a calendar for the first time, or the previous calendar has never been synced: "Calendar set: the next sync writes the schedules into it".
+  - When you switch from a calendar that has already been synced to another one: "Calendar switched: the next sync writes the schedules into the new calendar; events already in the old one stay there". After switching calendars, "Last synced" goes back to "Not synced yet", and the previous sync result below the button is no longer shown; at the next sync the app's schedules are written into the new calendar again. Events the app wrote to the old calendar are not deleted; clean them up yourself in your calendar app if needed.
 
 > [!TIP]
 > We recommend creating a dedicated calendar (for example the default "Job hunting") for syncing. That way your job hunting schedules are kept separate from your personal ones, and you can show or hide them separately in your calendar app.
@@ -1396,6 +1409,17 @@ The "Sync with" drop-down list decides which calendar the app's schedules are wr
 
   ![The result after a calendar sync finishes](images/guide/ch06-calendar-sync-done.png)
 
+**Schedules deleted here because their event was deleted in the calendar**
+
+When you delete an event in the synced calendar, the next sync also deletes the matching schedule in the app, and it cannot be restored. So that you know what was deleted, once a sync has deleted schedules, a collapsible list appears below "Sync now", titled "Schedules deleted here because their event was deleted in the calendar (latest N)":
+
+1. Click the title to expand or collapse it. When the latest sync deleted schedules, the list expands automatically.
+2. When expanded, it starts with an explanation: "When an event is deleted in the synced calendar, the next sync deletes its schedule in this app too, and it cannot be restored. The latest ones are listed here so you can add them again if needed."
+3. Below it, each line is one deleted schedule: "date and time company · title", ending with "deleted (time)". Up to the latest 20 are kept.
+4. To bring back a schedule deleted by mistake, add it again based on what is listed here, on the Calendar page or on the "Schedule" tab of the offer detail page.
+
+![The list of schedules removed by sync](images/guide/ch06-calendar-deleted-list.png)
+
 **Live sync**
 
 - Options: "On", "Off". The default is "Off".
@@ -1405,7 +1429,19 @@ The "Sync with" drop-down list decides which calendar the app's schedules are wr
 ![Turn on live sync](images/guide/ch06-calendar-realtime.png)
 
 > [!IMPORTANT]
-> "Live sync" is triggered by schedule changes in the app. Changes you make directly in Google Calendar or Apple Calendar do not appear in the app right away; they are brought back only at the next sync (when you click **Sync now**, or, with live sync on, when you change any schedule in the app). Calendar sync on the Settings page only has "Live sync" on and off; there is no option to run automatically at a fixed interval.
+> "Live sync" is triggered by schedule changes in the app. Changes you make directly in Google Calendar or Apple Calendar do not appear in the app right away; they are brought back only at the next sync (when you click **Sync now**, when you change any schedule in the app with live sync on, or when the "Scheduled sync" below comes due).
+
+**Scheduled sync**
+
+To bring changes made in the calendar back into the app regularly, use "Scheduled sync" below "Live sync":
+
+1. In the "Scheduled sync" drop-down list, choose an interval: "Off" (default), "Every 30 min", "Every 1 h", "Every 2 h", "Every 3 h", "Every 6 h", "Every 12 h", "Every 24 h".
+2. "Saved" pops up at the bottom right, and "Next run: XX" appears to the right of the drop-down list.
+3. When the time comes, the app runs the same two-way sync as "Sync now" automatically in the background.
+
+![Scheduled sync for the calendar](images/guide/ch06-calendar-schedule.png)
+
+The timing works the same as scheduled sync for job sites: after you choose an interval, the first run comes one interval later; it runs only while the app is running; and if the scheduled time has already passed when the app restarts, a catch-up run happens within about 30 seconds. Choose "Off" to cancel.
 
 #### What is synced
 
@@ -1413,7 +1449,7 @@ Each sync covers schedules and events in the period from 30 days ago to 365 days
 
 ### 6-6. AI model
 
-All AI features in the app (company research, AI analysis of messages and mail, schedule parsing, AI reply, generating questions to ask in interviews, learning writing habits, and so on) use the AI configured here. There are two choices:
+All AI features in the app (company research, AI analysis of messages and mail, AI reply, generating questions to ask in interviews, learning writing habits, and so on) use the AI configured here. There are two choices:
 
 | AI provider | How you authenticate | Cost |
 |---|---|---|
@@ -1424,7 +1460,7 @@ Only one of them is used at a time, and you can switch at any time. You can set 
 
 ![The "AI model" card (not set up yet)](images/guide/ch06-ai-card-unconfigured.png)
 
-The **Test** button is at the top right of the card. From top to bottom, the card contains: "Test result" (appears only after a test), "AI provider", "Model" (with **Refresh list** on the right), "Auto-analyze mail", "Auto company research", and finally the authentication section for the currently selected AI ("API Key" under "DeepSeek", or "Account" under "ChatGPT").
+The **Test** button is at the top right of the card. From top to bottom, the card contains: "Test result" (appears only after a test), "AI provider", "Model" (with **Refresh list** on the right), "Auto-analyze mail and messages", "Auto company research", and finally the authentication section for the currently selected AI ("API Key" under "DeepSeek", or "Account" under "ChatGPT").
 
 #### Using DeepSeek
 
@@ -1482,7 +1518,7 @@ Things you may run into:
 | What happens | What to do |
 |---|---|
 | Red message "The browser blocked the pop-up; allow it and try again" | Allow pop-ups for this page, then click **Sign in with ChatGPT** again. |
-| The new tab flashes and closes, with the red message "ChatGPT sign-in failed: ports 1455 / 1457 are in use (is a Codex login open?)" | Sign-in needs port 1455 or 1457 on this computer, and both are in use. Close other programs that are waiting for a sign-in (for example, a Codex sign-in page) and try again. |
+| The red message "Cannot start the ChatGPT sign-in: local ports 1455 / 1457 are in use (is a Codex sign-in still open?). Close it and try again" | Sign-in needs port 1455 or 1457 on this computer, and both are in use. Close other programs that are waiting for a sign-in (for example, a Codex sign-in page) and try again. |
 | The sign-in tab shows a message starting with "✗ ChatGPT 登录未完成" (in English: "Sign-in was not completed"; this page does not close automatically), and the red message "ChatGPT sign-in failed: ……" pops up on the Settings page | Sign-in was canceled, an error occurred along the way, or the sign-in page was open for more than 15 minutes and expired. Close that tab and click **Sign in with ChatGPT** again. |
 | The button changes from "Waiting for sign-in…" back to "Sign in with ChatGPT", but sign-in did not succeed | The Settings page waits for at most 10 minutes. Click **Sign in with ChatGPT** again and finish signing in on the page that opens as quickly as possible. If you actually did sign in successfully, refresh the Settings page to see the account. |
 
@@ -1495,10 +1531,10 @@ Things you may run into:
 
    ![The confirmation dialog before signing out of ChatGPT](images/guide/ch06-chatgpt-logout-confirm.png)
 
-3. Click **Sign out** to confirm. The app deletes the saved sign-in information (no message appears), the "Account" row goes back to the **Sign in with ChatGPT** button, and the red text "This AI is not set up yet: sign in or enter an API key below" appears below "AI provider" again.
+3. Click **Sign out** to confirm. The app deletes the saved sign-in information, "Signed out" appears at the bottom right, the "Account" row goes back to the **Sign in with ChatGPT** button, and the red text "This AI is not set up yet: sign in or enter an API key below" appears below "AI provider" again.
 
 > [!NOTE]
-> The sign-in state is stored on this computer, and the app renews it automatically when needed, so you normally do not need to sign in again. If an AI feature ever says "The ChatGPT sign-in has expired. Sign in again on the Settings page.", come back here, click **Sign out**, and then **Sign in with ChatGPT** again.
+> The sign-in state is stored on this computer, and the app renews it automatically when needed, so you normally do not need to sign in again. If renewing fails, an AI feature will say "The ChatGPT sign-in has expired. Sign in again on the Settings page.", and at the same time the app forgets the expired sign-in: come back to the Settings page, where the "Account" row has already gone back to the **Sign in with ChatGPT** button, and click it to sign in again.
 
 #### Switching the AI provider
 
@@ -1510,7 +1546,7 @@ Things you may run into:
 
 - The "Model" drop-down list shows the models the current AI account can use. Selecting one saves it, and "Saved" pops up. DeepSeek and ChatGPT each remember their own model choice.
 - Defaults: `deepseek-chat` for DeepSeek, `gpt-6.1-terra` for ChatGPT.
-- The model list is fetched live from the AI provider, so you need to enter the API Key or finish signing in first. If the list does not appear, or you want to see whether there are new models, click **Refresh list** on the right. (If you are signed in to ChatGPT but it cannot be reached at the moment, a model list built into the app is shown.)
+- The model list is fetched live from the AI provider, so you need to enter the API Key or finish signing in first; while the AI is not set up, opening the Settings page does not fetch the list automatically. If the list does not appear, or you want to see whether there are new models, click **Refresh list** on the right. (If you are signed in to ChatGPT but it cannot be reached at the moment, a model list built into the app is shown.)
 - If fetching the list fails, the reason is shown in red text below the drop-down list, and the drop-down list then contains only the currently saved model. Common red text:
 
   | Red text | What to do |
@@ -1519,7 +1555,7 @@ Things you may run into:
   | "DeepSeek returned 401: ……" and similar | Usually the API Key is wrong or no longer valid. Enter it again. |
   | "Cannot reach DeepSeek: ……" | A network problem. Check your network, then click **Refresh list**. |
   | "Not signed in to ChatGPT. Sign in on the Settings page, or pick another AI." | Sign in to ChatGPT below. |
-  | "The ChatGPT sign-in has expired. Sign in again on the Settings page." | Sign out and sign in to ChatGPT again. |
+  | "The ChatGPT sign-in has expired. Sign in again on the Settings page." | Click **Sign in with ChatGPT** below to sign in again. |
 
   ![The red text when fetching the model list fails](images/guide/ch06-ai-model-error.png)
 
@@ -1554,22 +1590,29 @@ Common reasons for failure:
 | "DeepSeek Search is unreachable right now. Check your network and try again in a few minutes." | Web search is temporarily unavailable. Test again in a few minutes. |
 | "ChatGPT web search is not available right now. Check your network or quota and try again in a few minutes." | Web search is temporarily unavailable or the quota is used up. Test again after a while. |
 | "ChatGPT returned XX: ……" | ChatGPT rejected the request. What follows the colon is the reason it gave (for example, the quota is used up, or the selected model cannot be used with the current account). Choose another model or try again later. |
-| "The ChatGPT sign-in has expired. Sign in again on the Settings page." | Sign out and sign in to ChatGPT again. |
+| "The ChatGPT sign-in has expired. Sign in again on the Settings page." | Click **Sign in with ChatGPT** below to sign in again. |
 
 When "Chat" is ✓ but "Web search" is ✗, features that do not need search, such as AI analysis and AI reply, can be used, but company research cannot work properly.
 
 > [!NOTE]
 > A test really calls the AI once and runs one search, using a tiny amount of cost or quota. "Test result" stays on the page until you test again, switch "AI provider", or leave the Settings page.
 
-#### Auto-analyze mail
+#### Auto-analyze mail and messages
 
 - Options: "Off", "On". The default is "Off".
-- When on: while the app is running, it checks about every 30 seconds. If any company has content that AI analysis has not read yet (on-site messages from job sites, or mail assigned to that company), the app automatically runs AI analysis once for every such company, without you clicking anything. Although the name only mentions "mail", on-site messages from job sites are included as well.
+- Steps to turn it on:
+  1. Click **On**.
+  2. A confirmation box titled "Auto-analyze mail and messages" appears: "Once this is on, every company with mail or site messages that have not been analyzed yet (older ones included) is analyzed right away, and again whenever new mail or messages come in. Each analysis of a company is one AI call, which costs API usage. Turn it on?"
+  3. Click **On** to confirm; "Saved" appears at the bottom right. Click "Cancel" to keep it "Off".
+
+  ![The confirmation before turning on auto-analysis](images/guide/ch06-ai-auto-analyze-confirm.png)
+
+- When on: while the app is running, it checks about every 30 seconds. If any company has content that AI analysis has not read yet (on-site messages from job sites, or mail assigned to that company), the app automatically runs AI analysis once for every such company, without you clicking anything.
 - After new content comes in (new messages from a job site sync, or new mail from a mail fetch), analysis usually starts within a minute. Combined with "Scheduled sync" for job sites and "Scheduled fetch" for Gmail, everything can run fully automatically.
 - If an automatic analysis fails (for example, the AI is not set up or the balance is insufficient), the app does not keep retrying the same content. It tries again only after new content comes in or the app restarts. You can also run the analysis by hand in that case; see [10-3 AI analysis](#10-3-ai-analysis).
 
 > [!WARNING]
-> "Not read yet" here means not yet processed by AI analysis; it has nothing to do with whether you yourself have looked at the message. So when you turn this on for the first time, all companies synced earlier that have never been through AI analysis are analyzed within half a minute. If you have many companies, this uses a fair amount of AI cost or quota all at once, so be prepared for that before turning it on.
+> "Not read yet" here means not yet processed by AI analysis; it has nothing to do with whether you yourself have looked at the message. So when you turn this on, all companies synced earlier that have never been through AI analysis are analyzed within half a minute (this is what "right away" in the confirmation box refers to). If you have many companies, this uses a fair amount of AI cost or quota all at once.
 
 #### Auto company research
 
@@ -1582,13 +1625,13 @@ When "Chat" is ✓ but "Web search" is ✗, features that do not need search, su
 - Each new offer is checked only once, right when it is added. If it did not meet the conditions at that time, it is not researched automatically later, even if the conditions change.
 - If you turn it off and then on again, "newly added" is counted again from the moment you turned it back on.
 
-![The "Auto-analyze mail" and "Auto company research" switches](images/guide/ch06-ai-auto-switches.png)
+![The "Auto-analyze mail and messages" and "Auto company research" switches](images/guide/ch06-ai-auto-switches.png)
 
 > [!WARNING]
 > Company research searches the web and calls the AI several times on every run. Each company takes a few minutes and uses much more cost or quota than other features. When many offers are synced in at once, automatic research keeps running for a long time. We recommend keeping it "Off" at first, trying research one company at a time on the offer detail page, and deciding whether to turn it on once you have checked the results and the cost.
 
 > [!IMPORTANT]
-> "Auto-analyze mail" and "Auto company research" both work only while the app is running (the Settings page or browser does not need to be open), and both need the AI above to be set up. If the AI is not set up, you can still turn the switches on, but every automatic run will fail.
+> "Auto-analyze mail and messages" and "Auto company research" both work only while the app is running (the Settings page or browser does not need to be open), and both need the AI above to be set up. If the AI is not set up, you can still turn the switches on, but every automatic run will fail.
 
 ### 6-7. System
 
@@ -1601,9 +1644,11 @@ View the current version, and check for and install app updates. This card is at
 | "Version" | The version currently installed, shown as "branch name · version number · date and time". When reporting a problem to someone, you can give them this line. |
 | "Updates" | Two buttons, **Check for updates** and **Update**, with the result of the latest check below (for example "Up to date · checked XX", or "N new update(s):" followed by a list of the updates). When the latest check confirmed you are up to date, **Update** is gray. |
 | "Check for updates automatically" | Drop-down list: "Off", "Every 1 d", "Every 3 d", "Every 7 d". The default is "Every 1 d". It only checks and notifies; it does not install. |
-| "Update automatically" | "Off", "On"; the default is "Off". When on, the app checks on the "Check for updates automatically" schedule, installs a new version automatically as soon as it finds one, restarts the backend if needed, and the page reloads automatically. When "Check for updates automatically" is "Off", clicking these two buttons does nothing (their look does not change), and "Turn on "Check for updates automatically" first" is shown below. |
+| "Update automatically" | "Off", "On"; the default is "Off". When on, the app checks on the "Check for updates automatically" schedule, installs a new version automatically as soon as it finds one, restarts the backend if needed, and the page reloads automatically. When "Check for updates automatically" is "Off", these two buttons are grayed out and cannot be clicked, and "Turn on "Check for updates automatically" first" is shown below. |
 
-When you open the Settings page, if no update check has been done since the app started, a check runs once automatically in the background.
+Opening the Settings page does not check for updates automatically. If no check has run since the app started, "No update check has run since the app started. Click “Check for updates” to see if there is a new version." is shown below "Updates"; just click **Check for updates**.
+
+![When no update check has run since startup](images/guide/ch06-system-not-checked.png)
 
 When the backend was not started by the start script, an extra line of gray text appears below "Updates": "The backend was not started by the start script, so the app has to be restarted by hand after an update". This line does not appear for an app started with the start script.
 
@@ -1648,7 +1693,7 @@ For how to fill in the account and password, see [6-3 Job sites](#6-3-job-sites)
 > - **OfferBox**: every sync opens each company's message thread (offers that have already ended are opened only the first time), and threads that were opened become read on OfferBox. Offer detail pages are not opened.
 > - **TechOffer**: an offer page is opened only when needed (the first time the offer is read, or when the site has messages newer than those in the app), and offers that were opened become read on TechOffer.
 >
-> The hint text in the sync dialog says "Message pages are not opened and nothing is marked as read", but the actual behavior is as described above; rely on this explanation. In the app it is the other way around: synced company messages are always marked unread at first, so you can check them in the app. Sync only reads content. It does not click accept / decline on the site, and it does not send any messages.
+> The sync dialog also states this at all times: "The sync opens message threads or offer pages on OfferBox to read them, so those messages may show as read on the site. New messages brought in by the sync are marked unread in this app; check them here." In the app it is the other way around: synced company messages are always marked unread at first, so you can check them in the app. Sync only reads content. It does not click accept / decline on the site, and it does not send any messages.
 
 #### Starting a sync
 
@@ -1668,18 +1713,18 @@ For how to fill in the account and password, see [6-3 Job sites](#6-3-job-sites)
 
    ![While syncing, the button changes to "⟳ Syncing…"](images/guide/ch07-syncing-button.png)
 
-5. When the login stage begins, a dialog titled "Sync from OfferBox" (or "Sync from TechOffer") opens automatically. If no account and password are saved, the Chrome window used for sync opens at the same time.
+5. When no account and password are saved and you need to log in in the Chrome window, the Chrome window used for sync opens, and at the same time a dialog titled "Sync from OfferBox" (or "Sync from TechOffer") opens automatically. When the account and password are saved, Chrome logs in automatically in the background, and the dialog does not open automatically.
 
    ![The sync dialog that opens automatically at the login stage](images/guide/ch07-dialog-auto-open.png)
 
-6. If the dialog does not open automatically (for example, because you were already logged in and the login stage passed in a flash), click the **⟳ Syncing…** button again to open it. You do not have to open it; the sync continues as usual.
+6. To check the progress (for example, when the dialog did not open automatically), click the **⟳ Syncing…** button again to open it. You do not have to open it; the sync continues as usual.
 
 > [!NOTE]
 > The two sites can be synced at the same time without affecting each other. Only one sync runs for the same site at a time: clicking the button again while a sync is running only opens the progress dialog and does not start a second sync.
 
 #### The sync dialog
 
-From top to bottom, the dialog shows: four steps, a line with the current status (with a small spinning circle in front while it is running), the hint text for the login stage, the result numbers when it is finished, and the buttons at the bottom.
+From top to bottom, the dialog shows: four steps, a line with the current status (with a small spinning circle in front while it is running), the hint text shown when you need to log in by hand, a note about messages being marked as read on the site, the result numbers when it is finished, and the buttons at the bottom.
 
 ![Overall layout of the sync dialog](images/guide/ch07-dialog-overview.png)
 
@@ -1692,9 +1737,11 @@ From top to bottom, the dialog shows: four steps, a line with the current status
 | 3 | "Read offers" | Reads the offer list, job postings and messages. |
 | 4 | "Save" | Writes what was read into the app. The status line shows "Saving…". |
 
-The step in progress has a blue border, and its number dot is white on blue; the number of a finished step turns into a green ✓. When everything is finished, all four steps show ✓. If the sync fails or is cancelled, all four steps go back to gray numbers (it does not mark which step failed); see the status line below for the reason.
+The step in progress has a blue border, and its number dot is white on blue; the number of a finished step turns into a green ✓. When everything is finished, all four steps show ✓. If the sync fails, the step where the error occurred shows a red ✗ and the earlier steps keep their ✓; see the status line below for the reason. If the sync is cancelled, the steps finished before also keep their ✓.
 
 ![Step bar: finished steps show ✓, the step in progress has a blue border](images/guide/ch07-dialog-steps.png)
+
+![When sync fails, the failed step shows a red ✗](images/guide/ch07-dialog-failed.png)
 
 **Statuses you see in the "Log in" stage**
 
@@ -1710,10 +1757,9 @@ The step in progress has a blue border, and its number dot is white on blue; the
 
 ![The sync dialog during automatic login](images/guide/ch07-dialog-auto-login.png)
 
-During the login stage, there is also a hint below the status line: "A Chrome window has opened. Log in to OfferBox there. After you log in, the offer list is read automatically and the window closes. Message pages are not opened and nothing is marked as read."
+When a Chrome window has actually opened and is waiting for you to log in, there is also a hint below the status line: "A Chrome window has opened. Log in to OfferBox there. After you log in, everything is read automatically and the window closes when it is done. Once the OfferBox account and password are saved in the settings, the sync logs in by itself in the background and no window opens." When the account and password are saved and Chrome shows no window, this hint is not shown.
 
-> [!NOTE]
-> This hint appears as is even when the account and password are saved and Chrome shows no window. In that case no window has opened; just wait. The statement in the hint that "Message pages are not opened and nothing is marked as read" does not match the actual behavior; see "Before you sync" above.
+The dialog also always shows a note: "The sync opens message threads or offer pages on OfferBox to read them, so those messages may show as read on the site. New messages brought in by the sync are marked unread in this app; check them here." (See "Before you sync" above.)
 
 These rules also apply to logging in:
 
@@ -1745,7 +1791,7 @@ When you have many offers, the first sync opens the pages company by company and
 
 | Button | When it appears | What happens when you click it |
 |---|---|---|
-| **Cancel sync** (red) | While the sync is running | Stops the sync immediately and closes the Chrome used for sync. The status line shows "Cancelled". Content that was read but not yet saved is discarded, and the data in the app does not change. No notification appears in the lower-right corner after cancelling. |
+| **Cancel sync** (red) | While the sync is running (no longer shown once the "Save" step is reached, because saving cannot be cancelled partway) | Stops the sync immediately and closes the Chrome used for sync. The status line shows "Cancelled". Content that was read but not yet saved is discarded, and the data in the app does not change. No notification appears in the lower-right corner after cancelling. |
 | **Run in background** | While the sync is running | Only closes the dialog; the sync keeps running. |
 | **Retry** | After the sync fails or is cancelled | Starts a new sync. |
 | **Close** (blue) | After the sync ends (succeeded, failed or cancelled) | Closes the dialog. |
@@ -1790,7 +1836,7 @@ After the sync is finished, the app contains the following:
 - The job postings and messages that were read are saved in the matching offer; view them on the details page described in [Chapter 9 Offer detail page](#9-offer-detail-page). New messages from the company are unread in the app, and a "New messages" badge appears in the offer list and on the overview page; an entry such as "OfferBox: 3 new message(s)" is also added to the progress log (at most one per company per sync). Messages you sent yourself on the site are saved too, but are not counted as unread.
 - The company logo is saved and shown in the list and on the details page.
 - If any previously imported mail is waiting for this company, it is assigned to the new offer automatically.
-- If "Auto company research" is turned on in the settings, new offers whose status is still in progress and whose company has no research report yet are queued for research automatically; if "Auto-analyze mail" is turned on, new messages are analyzed by AI automatically. Both start within about half a minute after the sync ends.
+- If "Auto company research" is turned on in the settings, new offers whose status is still in progress and whose company has no research report yet are queued for research automatically; if "Auto-analyze mail and messages" is turned on, new messages are analyzed by AI automatically. Both start within about half a minute after the sync ends.
 
 ![After the sync, the new offers appear in the Offer list](images/guide/ch07-offers-after-sync.png)
 
@@ -1814,7 +1860,7 @@ Any status that does not match is treated as "Reviewing". An OfferBox offer that
 
 #### When the sync fails
 
-When it fails, the four steps go back to gray numbers, the status line shows the reason in red, and **Retry** and **Close** appear at the bottom. If you are on the Settings page, a red notification (the site name followed by the reason) also appears in the lower-right corner for about 6 seconds.
+When it fails, the step that failed shows a red ✗ and the steps already done keep their ✓, the status line shows the reason in red, and **Retry** and **Close** appear at the bottom. If you are on the Settings page, a red notification (the site name followed by the reason) also appears in the lower-right corner for about 6 seconds.
 
 ![The dialog when the sync fails](images/guide/ch07-dialog-error.png)
 
@@ -1920,8 +1966,8 @@ To give up, click **Cancel**, click the ✕ in the upper-right corner, press Esc
 |---|---|---|---|
 | "Company" | **Required** | The company name, up to 200 characters. The gray hint in the box is "Company name". | The name shown on every page; company research investigates the company by this name; mail is assigned to the company automatically by this name. |
 | "Position" | Optional | Free text. The gray hint is "e.g. Backend Engineer". | Below the title on the details page, and on the overview page; searchable from the list. |
-| "Source" | Optional | You can type directly, or pick "TechOffer" or "OfferBox" from the suggestions the browser offers. **"TechOffer" is filled in by default**; if that is not right, change it (for example, to the company's website or a school referral). | The source icon in the list and the "All sources" filter; the "Source performance" section on the overview page groups by it. |
-| "Company type" | Optional | Choose from the drop-down: "Undecided", "Dream", "Watching", "Practice". The default is "Undecided". | The "Interest" column and the "All interest levels" filter in the list; the upper-right corner of the details page. You can also change it directly in the list later. |
+| "Source" | Optional | You can type directly, or pick "TechOffer" or "OfferBox" from the suggestions the browser offers. **"TechOffer" is filled in by default**; if that is not right, change it (for example, to the company's website or a school referral). If you clear it and save, the source is recorded as "Other". | The source icon in the list and the "All sources" filter; the "Source performance" section on the overview page groups by it. |
+| "Company type" | Optional | Choose from the drop-down: "Undecided", "Dream", "Watching", "Practice". The default is "Undecided". | The "Company type" column and the "All company types" filter in the list; the upper-right corner of the details page. You can also change it directly in the list later. |
 | "Offer link" | Optional | The URL of the offer page. The gray hint is `https://`. | Once filled in, the company name on the details page becomes a link that opens the original offer in a new tab. |
 | "Minimum monthly pay (JPY)" | Optional | A number in yen. The gray hint is "e.g. 250000". | The "Monthly pay" column in the list; sorting by "Monthly pay". |
 | "Maximum monthly pay (JPY)" | Optional | Same as above (no gray hint). | Same as above. When both are filled in, a range is shown; when only one is filled in, it is shown as "¥250K〜" or "〜¥290K". |
@@ -1930,7 +1976,7 @@ To give up, click **Cancel**, click the ✕ in the upper-right corner, press Esc
 | "Received date" | Optional | Click to open the calendar and pick a date. **The default is today** (when the calendar opens, today is shown selected with a blue background). | The "Received" column and the default sort order in the list; the "Offers received per month" and "Added in last 7 days" figures on the overview page are counted by it. |
 | "Reply deadline" | Optional | Click to open the calendar and pick a date. Empty by default. | "Reply deadlines" on the overview page; sorting by "Deadline" in the list. |
 | "Contact" | Optional | Free text, such as the name or email address of the HR person or recruiter. The gray hint is "HR / recruiter". | Basic info on the details page; the app also uses it when assigning mail to the company automatically (for example, the sender's email address). |
-| "Next action" | Optional | The next thing you need to do. The gray hint is "e.g. Reply with interview times". | The "Latest progress" column in the list; "Next actions" on the overview page. |
+| "Next action" | Optional | The next thing you need to do. The gray hint is "e.g. Reply with interview times". | The "Next action" column in the list; "Next actions" on the overview page. |
 | "Action date" | Optional | Click to open the calendar and pick the day you plan to do the thing above. | The date and the "n days overdue / Today / in n days" label in "Next actions" on the overview page. |
 | "Tags (comma separated)" | Optional | Keywords separated by commas. The gray hint is "Go, SaaS, foreign-owned". | Searchable from the list. |
 | "Interest" | Optional | Click a star to give 1–5 points; click the same star again to reset it to 0. The default is 0. Hovering over a star shows "Interest 3/5". | Basic info on the details page; sorting by "Interest" in the list. |
@@ -1973,7 +2019,7 @@ A few notes:
 
 The "New offer" form is only for creating offers. Existing offers (including synced ones) are edited on the details page: click the row in the "Offer list" to open the details page, then use the ✎ in the upper-right corner of the "Basic info" card to change the company, position, source, monthly pay, dates and other items. For details, see [Chapter 9 Offer detail page](#9-offer-detail-page).
 
-Only one thing can be changed without opening the details page: the company type, which you can change directly with the drop-down in the "Interest" column of the "Offer list".
+Only one thing can be changed without opening the details page: the company type, which you can change directly with the drop-down in the "Company type" column of the "Offer list".
 
 #### Deleting an offer
 
@@ -1982,7 +2028,7 @@ Only one thing can be changed without opening the details page: the company type
 
    ![The "Delete" button in the upper-right corner of the details page](images/guide/ch07-delete-button.png)
 
-3. A confirmation box titled "Delete offer" appears, with the text "Delete "company name"? This cannot be undone."
+3. A confirmation box titled "Delete offer" appears, with the text "Delete "company name"? Its schedules, this company's version of the ES and other records are deleted with it (the base ES is not affected). This cannot be undone."
 
    ![The confirmation box before deleting](images/guide/ch07-delete-confirm.png)
 
@@ -2003,7 +2049,7 @@ Only one thing can be changed without opening the details page: the company type
 | Replies / mails saved under this company (waiting to be sent, drafts and so on) | Deleted with it |
 | Company logo | Deleted with it |
 | Mail assigned to it | The mail itself is kept and goes back to having no company assigned |
-| ES (entry sheet) versions created for this company | Kept, but no longer linked to this company |
+| This company's company versions of the ES (including the modules for this company only) | Deleted with it (the base ES is not affected) |
 | Company research report | Kept (it is saved by company name, so it can still be used if you add a company with the same name later) |
 
 > [!WARNING]
@@ -2037,7 +2083,7 @@ At the top there are five controls from left to right. When you change any of th
 | Search box | Empty | The gray hint is "Search company, position, tags, notes…". After you type text, only offers whose company, position, tags, notes or work location contain that text are shown. |
 | Status | "Active" | See the table below. Hovering over it shows the explanation: ""Active" hides declined / rejected / closed by default; pick "All" to see them too". |
 | Source | "All sources" | You can pick "TechOffer" or "OfferBox". |
-| Company type | "All interest levels" | You can pick "Dream", "Watching" or "Practice". Offers with no company type set are shown only under "All interest levels". |
+| Company type | "All company types" | You can pick "Dream", "Watching" or "Practice". Offers with no company type set are shown only under "All company types". |
 | Sort | "Sort: Received date" | See the sort table below. |
 
 You can combine several conditions; the result is the offers that meet all of them.
@@ -2083,7 +2129,7 @@ The source drop-down normally has only two options, TechOffer and OfferBox. To s
 
 ### 8-2. Each column of the table
 
-Clicking an empty area or text in a row opens the details page of that offer ([Chapter 9 Offer detail page](#9-offer-detail-page)). The whole row changes color when you hover over it. The exceptions are the "Status" and "Interest" columns and the badges and buttons in the row: they have their own functions (or do not respond to clicks), and clicking them does not open the details page.
+Clicking an empty area or text in a row opens the details page of that offer ([Chapter 9 Offer detail page](#9-offer-detail-page)). The whole row changes color when you hover over it. The exceptions are the "Status" and "Company type" columns and the badges and buttons in the row: they have their own functions (or do not respond to clicks), and clicking them does not open the details page.
 
 ![The nine columns of the table](images/guide/ch08-table-columns.png)
 
@@ -2095,11 +2141,11 @@ Clicking an empty area or text in a row opens the details page of that offer ([C
 | "Location" | The work location and work style, such as "Tokyo · Hybrid"; "—" when neither is set. |
 | "Received" | The received date; "—" when not set. |
 | "Schedule" | All schedules of this company that have not ended yet, one per line (see below); "—" when there are none. |
-| "Interest" | A drop-down for the company type that you can change directly (see below). Note that this column is not the star-rating "Interest"; you view and change the star rating on the details page. |
+| "Company type" | A drop-down for the company type that you can change directly (see below). The star-rating "Interest" is not shown in the list; you view and change it on the details page. |
 | "Research" | The company research score, or a **Research** button (see below). |
-| "Latest progress" | The offer's "Next action"; "—" when not set. Long text is cut off; hovering over it shows the full information: type, content, date and notes, separated by "·". |
+| "Next action" | The offer's "Next action"; "—" when not set. Long text is cut off with "…" at the end; hovering over it shows the full information: type, content, date and notes, separated by "·". |
 
-When the window is narrow, the table can be scrolled left and right: at a window width of about 1360 pixels the nine columns do not fit, and you need to scroll right to see the "Research" and "Latest progress" columns. The list has no pages; all matching offers are listed. When no offers match, "No offers match the filters" is shown below the table. If loading fails, "Failed to load: …" appears in the lower-right corner.
+When the window is narrow, the table can be scrolled left and right: at a window width of about 1360 pixels the nine columns do not fit, and you need to scroll right to see the "Research" and "Next action" columns. The list has no pages; all matching offers are listed. When no offers match, "No offers match the filters" is shown below the table. If loading fails, "Failed to load: …" appears in the lower-right corner.
 
 ![When no offers match](images/guide/ch08-empty.png)
 
@@ -2137,7 +2183,7 @@ Hovering over a line shows the full information: type, date and time, title and 
 
 ![Hovering over a schedule shows the full information](images/guide/ch08-schedule-tip.png)
 
-#### Interest column: changing the company type directly
+#### Company type column: changing the company type directly
 
 1. Click the drop-down in this column.
 
@@ -2254,7 +2300,7 @@ These buttons are usually on the right side of the header; when the position is 
 |---|---|
 | **Prepare questions** | Opens the "Questions to ask" page showing only this company's questions. If you have already written questions just for this company, the button shows how many. See [Chapter 15 Questions to ask](#15-questions-to-ask) |
 | Company type dropdown | Options are "No type", "Dream", "Watching" and "Practice". Your choice is saved immediately and "Company type updated" appears in the bottom-right corner. Once set, the dropdown takes on the matching color. You can filter by company type in the offer list. |
-| **Decline** | Changes the status in this app to "Declined" (you chose not to go). Shown only while the offer is still active. |
+| **Mark as declined** | Changes the status in this app to "Declined" (you chose not to go). Shown only while the offer is still active. |
 | **Rejected** | Changes the status to "Rejected" (the company did not hire you). Shown only while the offer is still active. |
 | **End** | Changes the status to "Closed" (no longer pursued for some other reason). Shown only while the offer is still active. |
 | **Delete** | Red button that deletes the whole offer. Always shown. |
@@ -2265,7 +2311,7 @@ These buttons are usually on the right side of the header; when the position is 
 > The header has no separate "Edit" button. To change the company name, position, monthly pay and other basic information, click ✎ in the top-right corner of the "Basic info" card on the "Overview" tab; the interest rating (★) is also set on that card.
 
 > [!IMPORTANT]
-> **Decline** in the header only changes the record in this app. It does not notify the company and does nothing on OfferBox / TechOffer. To actually turn the offer down on the job site, use **Decline** on the reply card; see "Accepting or declining an offer on the job site".
+> **Mark as declined** in the header only changes the record in this app. It does not notify the company and does nothing on OfferBox / TechOffer. To actually turn the offer down on the job site, use **Decline** on the reply card; see "Accepting or declining an offer on the job site".
 
 #### Deleting an offer
 
@@ -2273,7 +2319,7 @@ These buttons are usually on the right side of the header; when the position is 
 
    ![The Delete button is at the far right of the header](images/guide/ch09-delete-button.png)
 
-2. A confirmation box titled "Delete offer" appears, reading "Delete "company name"? This cannot be undone."
+2. A confirmation box titled "Delete offer" appears, reading "Delete "company name"? Its schedules, this company's version of the ES and other records are deleted with it (the base ES is not affected). This cannot be undone."
 
    ![The confirmation box for deleting an offer](images/guide/ch09-delete-confirm.png)
 
@@ -2283,9 +2329,9 @@ These buttons are usually on the right side of the header; when the position is 
    ![Back in the offer list after deleting](images/guide/ch09-delete-done.png)
 
 > [!CAUTION]
-> A deleted offer cannot be restored. The following are deleted together with the offer: the progress log, schedules, messages and job postings synced from the sites, AI analysis results, uploaded images / videos / audio (with their AI analyses and groups), questions to ask written for this company, and this company's unsent drafts and scheduled sends. If calendar sync is connected, these schedules also disappear from your calendar.
-> The following are not deleted: mail already assigned to this company (it simply no longer belongs to any company), ES versions linked to this company (they are simply no longer linked to a company), and company research reports.
-> If you just don't want to follow this company any more, use **Decline** or **End** to change the status instead of deleting.
+> A deleted offer cannot be restored. The following are deleted together with the offer: the progress log, schedules, messages and job postings synced from the sites, AI analysis results, uploaded images / videos / audio (with their AI analyses and groups), questions to ask written for this company, this company's company version of the ES, and this company's unsent drafts and scheduled sends. If calendar sync is connected, these schedules also disappear from your calendar.
+> The following are not deleted: mail already assigned to this company (it simply no longer belongs to any company), the base ES, and company research reports.
+> If you just don't want to follow this company any more, use **Mark as declined** or **End** to change the status instead of deleting.
 
 ### 9-3. Selection status
 
@@ -2298,8 +2344,8 @@ Statuses fall into two groups: "Active" and ended.
 | Reviewing | Active | You just received the offer and are still deciding whether to take it up. New offers start with this status. |
 | In selection | Active | You have entered the selection process (info sessions, casual talks, ES (entry sheet), interviews, etc.). |
 | On hold | Active | Put aside for now; you can switch back to "In selection" at any time. |
-| Offered | Active | You received a naitei (informal job offer). This is the last step you can advance to in the UI. |
-| Accepted | Ended | You accepted the naitei. No button on the page sets this status and syncing never produces it, so you will not see it in normal use. Once you decide to join, just leave the status at "Offered". |
+| Offered | Active | You received a naitei (informal job offer). |
+| Accepted | Ended | You accepted the naitei and decided to join. Set it with **Next: Accepted →** on the right of the status bar while the status is "Offered". |
 | Declined | Ended | You declined / turned down this offer yourself. |
 | Rejected | Ended | The company did not hire you. |
 | Closed | Ended | Ended for some other reason. |
@@ -2325,10 +2371,10 @@ The blue button on the right of the status bar names the status it will move to.
 | Reviewing | **Next: In selection →** | None |
 | In selection | **Next: Offered →** | **Switch to "On hold"** |
 | On hold | **Next: Offered →** | **Switch to "In selection"** |
-| Offered | None | None |
+| Offered | **Next: Accepted →** | None |
 | Any ended status | None | None |
 
-In other words, "On hold" is not a required step: clicking "Next" from "In selection" goes straight to "Offered".
+In other words, "On hold" is not a required step: clicking "Next" from "In selection" goes straight to "Offered". After "Offered", "Next" leads to "Accepted", and advancing to it ends the offer ("Accepted" is also an ended status and cannot be undone).
 
 Steps:
 
@@ -2345,6 +2391,19 @@ Steps:
 
    ![Everything on the page updates after advancing](images/guide/ch09-status-advanced.png)
 
+#### Accepting a naitei (Accepted)
+
+When you decide to accept a naitei and join that company, advance the status to "Accepted":
+
+1. On the detail page of an offer whose status is "Offered", click **Next: Accepted →** on the right of the status bar.
+
+   ![The "Next: Accepted →" button when the status is "Naitei"](images/guide/ch09-status-accept-button.png)
+
+2. A confirmation box titled "Advance status" appears: "Advance status to "Accepted"? You cannot go back after advancing."
+3. Click **Advance** to confirm. "Status updated to "Accepted"" appears in the bottom-right corner, a fifth step "Accepted" is added at the end of the status bar, and the three buttons **Decline**, **Rejected** and **End** in the header disappear.
+
+"Accepted" is an ended status and, like "Declined" and the others, cannot be undone; the difference is that this company's schedules still appear on the Calendar page and in reminders. In the Offer list, "Accepted" offers are also shown under the default "Active" filter.
+
 #### Switching between In selection and On hold
 
 "In selection" and "On hold" can be switched back and forth. This is the only case where you can "go back":
@@ -2358,7 +2417,7 @@ Steps:
 
 As long as the offer is still active (Reviewing / In selection / On hold / Offered), these three buttons are on the right side of the header:
 
-1. Click **Decline**, **Rejected** or **End**.
+1. Click **Mark as declined**, **Rejected** or **End**.
 
    ![The three buttons for ending an offer](images/guide/ch09-status-end-buttons.png)
 
@@ -2377,11 +2436,11 @@ After you confirm:
 ![The header and status bar after the offer has ended](images/guide/ch09-status-ended.png)
 
 > [!WARNING]
-> Ended statuses cannot be undone. Once the status is "Declined", "Rejected" or "Closed", you cannot change it back to an active status, nor switch to a different ended status. If you clicked the wrong one, the only way out is to delete the offer and add it again. Take "You cannot go back after advancing" in the confirmation box seriously.
+> Ended statuses cannot be undone. Once the status is "Accepted", "Declined", "Rejected" or "Closed", you cannot change it back to an active status, nor switch to a different ended status. If you clicked the wrong one, the only way out is to delete the offer and add it again. Take "You cannot go back after advancing" in the confirmation box seriously.
 
 #### Status only moves forward
 
-- The status can only move forward along Reviewing → In selection → On hold → Offered; the only exception is switching back and forth between "In selection" and "On hold".
+- The status can only move forward along Reviewing → In selection → On hold → Offered → Accepted; the only exception is switching back and forth between "In selection" and "On hold".
 - For example, once you reach "Offered", you cannot go back to "In selection".
 - The page only offers the buttons that are allowed, so you will not see error messages in normal use.
 
@@ -2391,7 +2450,7 @@ Besides clicking the buttons yourself, the status also changes in these cases:
 
 - When syncing from OfferBox / TechOffer, if the status on the site has changed and you have not changed this offer's status by hand, the local status follows it forward (never backward). See [7-1 Syncing from a job site (OfferBox / TechOffer)](#7-1-syncing-from-a-job-site-offerbox--techoffer)
 - After you successfully approve the offer on the site with the reply card on the detail page: if the status was "Reviewing", it becomes "In selection" automatically.
-- After you successfully decline with the reply card on the detail page: it becomes "Declined" automatically.
+- After you successfully decline with the reply card on the detail page: it becomes "Declined" automatically (an offer already in an ended status stays as it is).
 
 #### How progress log entries are created
 
@@ -2474,7 +2533,7 @@ To edit the basic information:
    |---|---|
    | Company | Required (marked with a red asterisk). |
    | Position | Placeholder text "e.g. Backend Engineer". |
-   | Source | Type freely, or pick "TechOffer" or "OfferBox" from the suggestions. |
+   | Source | Type freely, or pick "TechOffer" or "OfferBox" from the suggestions. If you clear it and save, the source is recorded as "Other". |
    | Offer link | The URL of this offer on the job site (the input shows the hint `https://`). Once filled in, the company name in the header becomes clickable. |
    | Minimum monthly pay (JPY) | Enter a number in yen; placeholder text "e.g. 250000". |
    | Maximum monthly pay (JPY) | Same as above. |
@@ -2511,7 +2570,7 @@ Many Japanese companies ask you to register an account on their own recruiting s
 |---|---|
 | URL | The login URL of the My Page. Once filled in, it is shown as a link (with ↗ at the end) that opens in a new tab. |
 | Account | The ID or email used to log in. |
-| Password | The login password. |
+| Password | The login password. It is normally shown as "••••••••", with a **Show password** button next to it; click it to reveal the password, and the button changes to **Hide password**; click it again to go back to dots. It goes back to dots automatically when you switch to another offer. |
 
 Items that are not filled in show "—".
 
@@ -2520,7 +2579,7 @@ Items that are not filled in show "—".
 To edit:
 
 1. Click ✎ in the top-right corner of the card.
-2. Fill in "URL", "Account" and "Password". The URL must be complete and start with `https://` or `http://`; otherwise the browser reports an invalid format and won't let you save. The account and password can each be up to 200 characters.
+2. Fill in "URL", "Account" and "Password". The URL must be complete and start with `https://` or `http://`; otherwise the browser reports an invalid format and won't let you save. The account and password can each be up to 200 characters. The "Password" box has an eye icon on its right; click it to show or hide the password you typed.
 
    ![Editing the Company My Page login details](images/guide/ch09-mypage-edit.png)
 
@@ -2529,7 +2588,7 @@ To edit:
 When the AI analysis finds My Page login details in a message or mail, you can also fill them into this card from the "AI analysis" tab. See [10-3 AI analysis](#10-3-ai-analysis)
 
 > [!CAUTION]
-> The password here is shown in plain text on the page (not as asterisks) and is stored as-is, unencrypted, in the database on this computer. Be careful when others can see your screen, and don't enter it on a shared computer.
+> Although the password here is shown as dots on the page by default, it is still stored as-is, unencrypted, in the database on this computer. Don't enter it on a shared computer.
 
 #### "Next action" card and the "Progress log" form
 
@@ -2604,9 +2663,6 @@ The progress log in the right column is a timeline of everything that happened w
 
 Each entry has a type name, a time and a one-line text, plus the note if there is one. Entries whose time is in the future (such as an interview that hasn't happened yet) have an orange dot and the word "Upcoming".
 
-> [!NOTE]
-> If you advance the status or save a next action after the page has been open for more than a minute, the new entry may also briefly show the orange dot and "Upcoming". It returns to normal after you refresh the page.
-
 ![The "Progress log" timeline](images/guide/ch09-events-card.png)
 
 You can't write an entry by hand here: the form at the top saves the "Next action", and all other entries are generated automatically, from these sources:
@@ -2619,7 +2675,7 @@ You can't write an entry by hand here: the form at the top saves the "Next actio
 | Completing a next action | "Done: title" |
 | Adding a schedule | "Schedule: title". The time is the schedule's start time and the note is the schedule's note. If you later edit the schedule, the entry is updated; if you delete the schedule, the entry is deleted too. |
 | Approving an offer on the job site | "Offer accepted on OfferBox". Any message you attached is shown in the note. |
-| Declining an offer on the job site | "Offer declined on OfferBox (reason)". The reason in parentheses is the original Japanese wording from the site's form; the decline details you wrote are shown in the note. |
+| Declining an offer on the job site | "Offer declined on OfferBox (reason)". The reason in parentheses is shown in the interface language (older entries still use the original Japanese wording from the site's form); the decline details you wrote are shown in the note. |
 | Syncing, sending mail or messages, etc. | Written by the respective feature. See [7-1 Syncing from a job site (OfferBox / TechOffer)](#7-1-syncing-from-a-job-site-offerbox--techoffer) See [11-6 Mail in the offer details](#11-6-mail-in-the-offer-details) |
 
 For entries that come from schedules, the type name follows the schedule type: Interview shows "Interview"; Casual talk and Info session show "Casual talk"; Test and Aptitude test show "Test / coding test"; Internship, Deadline and Other show "Note".
@@ -2630,7 +2686,7 @@ To delete an entry:
 
    ![✕ appears only when you hover over an entry](images/guide/ch09-event-delete-hover.png)
 
-2. Click ✕ and a confirmation box titled "Delete entry" appears: "Delete this entry?"
+2. Click ✕ and a confirmation box titled "Delete entry" appears: "Delete this entry? This cannot be undone."
 
    ![The confirmation box for deleting a progress log entry](images/guide/ch09-event-delete-confirm.png)
 
@@ -2759,7 +2815,7 @@ Once you add a schedule, it appears in all of these places:
 | This page's "Schedule" tab | A card on the timeline; if the schedule is today or later, the number on the tab goes up by one. |
 | This page's "Overview" tab | The "Upcoming schedule" card (nearest 3); a "Schedule: title" entry in the progress log in the right column, marked "Upcoming" until it is due. |
 | Offer list | The "Schedule" column of this company's row lists all schedules that haven't ended (except those of type "Deadline"). See [Chapter 8 Offer list](#8-offer-list) |
-| Overview (dashboard) page | "Upcoming schedule". What is shown here is actually the progress log entries with a future time, so if you delete the "Schedule: title" entry, it also disappears from here. See [Chapter 13 Overview (dashboard)](#13-overview-dashboard) |
+| Overview (dashboard) page | "Upcoming schedule" (schedules that are not done, whose offer has not ended and that have not passed yet; up to 8). See [Chapter 13 Overview (dashboard)](#13-overview-dashboard) |
 | Calendar page | A schedule on the matching date; you can also edit it directly on the calendar page. See [Chapter 12 Calendar and reminders](#12-calendar-and-reminders) |
 | Reminders | At the reminder time, a message "⏰ company name "title" …" pops up in the bottom-right corner of the app page (it stays for about 12 seconds); with desktop notifications turned on, a computer notification titled "Schedule reminder" also appears, and clicking it opens this company's "Schedule" tab. See [Chapter 12 Calendar and reminders](#12-calendar-and-reminders) |
 
@@ -2797,13 +2853,13 @@ This tab stores files related to the company: screenshots of the offer page, ima
 |---|---|---|
 | Images | PNG, JPEG, GIF, WebP, BMP | 20 MB |
 | Videos | MP4, WebM, MOV, MKV | 4 GB |
-| Audio | MP3, M4A, WAV (WebM and OGG audio also work) | 4 GB |
+| Audio | MP3, M4A, WAV, OGG, WebM | 4 GB |
 
 There is no limit on the number of files per upload. The size and format are checked by the app during the upload; a file that doesn't meet them is not saved, and a red message appears in the bottom-right corner:
 
-- Unsupported format (for example SVG images, AVI videos, FLAC audio): "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV audio are supported".
+- Unsupported format (for example SVG images, AVI videos, FLAC audio): "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV / OGG / WebM audio are supported".
 - Image too large: "Images must be 20 MB or smaller".
-- Video or audio too large: "Videos must be 4 GB or smaller".
+- Video or audio too large: "Videos and audio files must be 4 GB or smaller".
 - Empty file: "The image file is empty".
 - The app isn't running or the connection dropped: "Upload failed: the backend cannot be reached".
 
@@ -2904,7 +2960,7 @@ There are two ways to move a file to another group:
 2. The bar at the bottom has:
    - The file name (with ↗ at the end): click it to open the original image in a new browser tab, where you can save it to your computer with the browser's own features.
    - The "Group" dropdown: moves the image to another group (only when you have groups).
-3. Click anywhere on the image or the black area around it to close (pressing Esc does not close it).
+3. Click anywhere on the image or the black area around it, or press Esc, to close.
 
 #### Playing videos and audio
 
@@ -2955,9 +3011,9 @@ To start an analysis:
 
    ![The progress display during an analysis](images/guide/ch09-media-running.png)
 
-4. The analysis runs in the background. You can close the dialog, do something else, and open the video later to see the result. If you keep the dialog open until it finishes, "✦ Analyzed" appears on the thumbnail right away; if you closed the dialog partway, the analysis still finishes, but the mark on the thumbnail is updated only after you refresh this page (opening the video shows the result directly).
+4. The analysis runs in the background. You can close the dialog, do something else, and open the video later to see the result. Whether or not the dialog is still open, "✦ Analyzed" appears on the thumbnail automatically when the analysis finishes; you do not need to refresh the page.
 
-To stop partway, click **Stop** next to the progress; "Stopped" appears. During transcription it stops after the current short segment is done; while the model is downloading, it waits for the download to finish before stopping.
+To stop partway, click **Stop** next to the progress; "Stopped" appears. A queued analysis is cancelled right away (in about half a second); during transcription it stops after the current short segment is done; while the model is downloading, it waits for the download to finish before stopping. If it has already reached "The AI is reading the transcript…", clicking "Stop" shows "The AI is already analyzing and cannot be interrupted: the run stops when it answers, and that answer is not saved"; the analysis stops after the AI answers, the result is not saved, and nothing is added to the to-dos.
 
 > [!NOTE]
 > - The speech model is always small (about 480 MB); there is currently no place in Settings to change it. It is downloaded only once, on first use, and stored in `backend/data/whisper/`. The download requires access to huggingface.co.
@@ -3000,7 +3056,7 @@ When the analysis fails, the right side shows "Analysis failed: " in red followe
 | Reason | What to do |
 |---|---|
 | This video has no sound to transcribe | The file has no audio track and cannot be analyzed. |
-| No speech was recognized in this video | There is no recognizable speech in the file. |
+| No speech was recognized in this video | There is no recognizable speech in the file. Clicking **✦ AI analysis** again redoes everything starting from transcription. |
 | Could not read this video: … | The file may be damaged or use an unusual encoding; convert it to another format (such as MP4) and upload it again. |
 | The speech recognition model could not be downloaded (huggingface.co must be reachable): … | Check that your network can open huggingface.co, then click "✦ AI analysis" again. |
 | Others (such as the AI not being configured yet) | Follow the message and try again. |
@@ -3130,7 +3186,7 @@ The card says "This offer is waiting for your answer on OfferBox", and if a repl
    - If you still have this page open, "Approve: done" or "Decline: done" appears in the bottom-right corner.
    - The card title changes to "Answer on OfferBox", with a green "Approve: done 2026-12-10 15:30" below it. This result stays for 24 hours, after which the card disappears.
    - Approval succeeded: if the status was "Reviewing", it becomes "In selection" automatically (other statuses stay as they are).
-   - Decline succeeded: the status becomes "Declined" automatically.
+   - Decline succeeded: the status becomes "Declined" automatically; if it was already in an ended status at the time (for example "Rejected" or "Closed"), it stays as it is.
    - "Offer accepted on OfferBox" or "Offer declined on OfferBox (reason)" is added to the progress log, plus a "Status: … → …" entry if the status changed.
 
    ![The reply card after a successful approval](images/guide/ch09-site-card-done.png)
@@ -3194,7 +3250,7 @@ Until the AI is set up:
   - With DeepSeek selected: "DeepSeek API key is not set. Enter it on the Settings page, or set the environment variable `DEEPSEEK_API_KEY`."
   - With ChatGPT selected: "Not signed in to ChatGPT. Sign in or enter an API key on the Settings page, or pick another AI."
   - The word "Settings" in the hint is a link that takes you straight to the Settings page.
-  - Even if this company already has a research report from before, the report is hidden for now and only this hint is shown. The report appears again once the AI is set up.
+  - If this company already has a research report from before, the report is still shown below this hint and you can read it; you just cannot run the research again until the AI is set up.
 
   ![Without an AI set up, the "Start research" button cannot be clicked](images/guide/ch10-research-not-configured.png)
 
@@ -3310,7 +3366,7 @@ Below the summary is a row of pay cards. Amounts are shown in units of 万 (10,0
 
 | Card | Large text | Small text |
 |---|---|---|
-| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay" (also shown when no fixed overtime pay was found). When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay" |
+| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay found". When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay" |
 | Base pay + allowances | Base pay plus the allowances every new graduate gets each month as a fixed amount (excluding fixed overtime pay) | Comparison with the national new-grad average, for example "Master's graduates average 29.9万, +5%". This small text is green when it is at or above the average and red when below |
 | Bonus | How many months of pay the yearly bonus adds up to, for example "4.5 months"; "Unknown" if not found | "2 times a year" (only when the number of payments was found) |
 | Estimated first-year income | Monthly total × 12 + base pay × bonus months; "Unknown" when the bonus months or base pay are unknown | "Monthly total × 12 + bonus" |
@@ -3464,7 +3520,7 @@ Below the score items come these sections in order. Anything that could not be f
 
 - At the very bottom is a disclaimer reminding you that numbered information can be clicked and checked, that review figures are for reference only, and that important conditions should follow the company's official documents.
 
-Besides web pages, the AI also refers to this offer's own materials when writing the report: the synced job postings (up to 3, excluding their pay), the site messages the company sent, the mail assigned to this company (excluding mail you sent yourself), the content of the company's videos you have already analyzed, and the position, location, work style, tags, notes and so on that you entered. When citing these materials, the report writes the markers `（募集要项）` (job posting), `（消息）` (message), `（邮件）` (mail) or `（视频）` (video) instead of a number. Pay and housing support, however, use only what was found on web pages.
+Besides web pages, the AI also refers to this offer's own materials when writing the report: the synced job postings (up to 3, excluding their pay), the site messages the company sent, the mail assigned to this company (excluding mail you sent yourself), the content of the company's videos you have already analyzed, and the position, location, work style, tags, notes and so on that you entered. When citing these materials, the report does not use a number but marks the source in the AI output language: in Chinese `（募集要项）`, `（消息）`, `（邮件）`, `（视频）`; in Japanese `（募集要項）`, `（メッセージ）`, `（メール）`, `（動画）`; in English `(posting)`, `(message)`, `(mail)`, `(video)` (reports generated earlier stay as they were). Pay and housing support, however, use only what was found on web pages.
 
 > [!NOTE]
 > Once research finds the monthly pay, if this company's offer has no "Monthly pay" filled in yet, the monthly total found is filled in automatically. A monthly pay you entered yourself is never overwritten.
@@ -3541,7 +3597,8 @@ Notes:
 
 - The button in the list appears only when there is no total. To re-run research for a company that already has a score, go to its detail page and click **Re-run research**.
 - There is currently no button to research every company at once; you have to click row by row. The queue has no "stop" button either.
-- Research run from the list queue does not show detailed progress. If you open that company's "Company research" tab meanwhile, no progress area is shown: the button is still "Start research" (clicking it does nothing) or "Re-run research", and you only see the new report after it finishes and you reopen the tab. To watch progress live, click "Start research" on the detail page instead.
+- While the queue is researching a company, opening that company's "Company research" tab shows the current stage and "The research queue is researching this company; the report appears here when it is done", and the button at the top right is a grayed-out "Investigating…". At this point there is no percentage, estimated time, progress bar or "AI conversation"; when it finishes, the report appears automatically and "Research complete" pops up at the bottom right. To see detailed progress, click "Start research" on the detail page instead.
+- When this company is being researched elsewhere (for example, another offer for a company with the same name is being researched) and this page cannot show that run's progress, clicking "Start research" shows "This company is already being researched. Try again later."; just wait for that run to finish.
 - You can sort by research score: choose "Research score" in the list's sort options; see [8-1 Filtering and sorting](#8-1-filtering-and-sorting).
 - If a company fails because the AI is not set up or the sign-in has expired, the rest of the queue is canceled too (because they would certainly fail as well). Failures for any other reason affect only that company, and the queue continues.
 - The queue exists only while the app is running; after you exit the app, companies that had not had their turn are not kept, and you need to click them again.
@@ -3756,10 +3813,10 @@ This information is not written into the Company My Page card on Overview automa
 #### When analysis runs automatically
 
 - After you send a reply (mail or site message) through the app, Analyze new runs automatically for that company.
-- When you turn on "Auto-analyze mail" under "Settings" → "AI model", analysis runs automatically whenever new messages or mail come in. See "Automatic processing" in this chapter for details.
+- When you turn on "Auto-analyze mail and messages" under "Settings" → "AI model", analysis runs automatically whenever new messages or mail come in. See "Automatic processing" in this chapter for details.
 - When a video analysis finishes, the things the video asks you to do are added to the company's to-dos automatically (messages and mail are not reread).
 
-Otherwise, you need to click "Analyze" or "Analyze new" yourself. There is currently no manual button to analyze every company at once; only the "Auto-analyze mail" switch does that.
+Otherwise, you need to click "Analyze" or "Analyze new" yourself. There is currently no manual button to analyze every company at once; only the "Auto-analyze mail and messages" switch does that.
 
 If background auto analysis happens to be working on this company when you open the "AI analysis" tab, "The global analysis is working on this company…" appears next to the heading and the buttons are temporarily disabled. When it finishes, "Global analysis finished: N companies updated" appears at the bottom right (with failures, it reads "…, N failed").
 
@@ -3842,12 +3899,9 @@ Info session recordings, interview audio and similar files uploaded to the "Imag
 | Type | Formats | Size limit |
 |---|---|---|
 | Video | MP4, WebM, MOV, MKV | 4 GB |
-| Audio | MP3, M4A, WAV | 4 GB |
+| Audio | MP3, M4A, WAV, OGG, WebM | 4 GB |
 
 For uploading, grouping and deleting, see [9-7 Images / Videos tab](#9-7-images--videos-tab). Images cannot be analyzed by the AI.
-
-> [!NOTE]
-> The table above lists the formats named in the interface hint. In addition, WebM audio and OGG audio files can in fact also be uploaded and analyzed; the hint text just does not mention them.
 
 #### Start analysis
 
@@ -3872,14 +3926,16 @@ For uploading, grouping and deleting, see [9-7 Images / Videos tab](#9-7-images-
 
    ![Video analysis in progress](images/guide/ch10-media-running.png)
 
-4. When it finishes, the results appear on the right, and the button on the thumbnail becomes a "✦ Analyzed" mark.
+4. When it finishes, the results appear on the right, and the button on the thumbnail becomes a "✦ Analyzed" mark. The same applies if you closed the player window partway: when the analysis finishes, the thumbnail changes to "✦ Analyzed" automatically, without refreshing the page.
 
 Notes:
 
 - Speech recognition uses the small model, which only needs to be downloaded once (about 484 MB) and is saved in `backend/data/whisper/`. Downloading requires access to huggingface.co. The Settings page currently has no option to change the speech model.
 - Transcription maxes out your computer's processor, so the computer may slow down meanwhile.
 - The analysis runs in the background, so you can close the player window and do something else; when you open the file again, it shows the progress or the results.
-- To stop partway, click **Stop** next to the progress; "Stopped" appears at the bottom right. A queued file is only actually canceled when its turn comes (until then the window may still show "Queued…"); transcription stops after the current short segment ends; while the model is downloading, it waits for the download to finish before stopping; once it has reached "The AI is reading the transcript…" it cannot be stopped and produces results as usual. Any transcript already completed is kept.
+- To stop partway, click **Stop** next to the progress; "Stopped" appears at the bottom right. A queued file is cancelled within about half a second; transcription stops after the current short segment ends; while the model is downloading, it waits for the download to finish before stopping.
+- If you click **Stop** once it has reached "The AI is reading the transcript…", the message "The AI is already analyzing and cannot be interrupted: the run stops when it answers, and that answer is not saved" appears: after the AI answers, the analysis stops, this result is not saved, and nothing is added to the to-dos.
+- After stopping, any transcript already completed is kept.
 
 #### Viewing the results
 
@@ -3912,7 +3968,7 @@ The times in front of key points and to-dos (such as 12:34) can be clicked; the 
 There are also two buttons at the top right:
 
 - **↻ Analyze again** (hovering shows "Keeps the transcript and only asks the AI again (after changing the AI or the language)"): does not transcribe again, only has the AI summarize again, which is faster.
-- **Transcribe again** (hovering shows "Transcribes again with the speech model now set in Settings, then analyzes"): redoes everything starting from speech-to-text.
+- **Transcribe again** (hovering shows "Transcribes again with the local speech model (small), then analyzes"): redoes everything starting from speech-to-text.
 
 > [!NOTE]
 > Speech recognition makes mistakes, especially with proper nouns such as company names and program names; numbers and dates can also be misheard. For anything important, go back to that point in the video and check. When a transcript is very long (more than about 3 hours of speech), the later part is not handed to the AI.
@@ -3923,25 +3979,23 @@ When you delete a video or audio file, its AI analysis is deleted with it (the d
 
 ### 10-6. Automatic processing
 
-Under "Settings" → "AI model" there are two switches, each with an "Off" and an "On" button. Click either one to switch to it, and "Saved" appears at the bottom right. Both switches are "Off" by default.
+Under "Settings" → "AI model" there are two switches, each with an "Off" and an "On" button. Click either one to switch to it, and "Saved" appears at the bottom right (turning on "Auto-analyze mail and messages" first opens a confirmation box). Both switches are "Off" by default.
 
 ![The two automatic processing switches on the Settings page](images/guide/ch10-auto-switches.png)
 
 | Switch | When on |
 |---|---|
-| Auto-analyze mail | Runs AI analysis automatically when new site messages or new mail come in |
+| Auto-analyze mail and messages | Runs AI analysis automatically when new site messages or new mail come in |
 | Auto company research | Runs company research automatically for offers added after it is turned on |
 
 > [!IMPORTANT]
 > Automatic processing only works while the app is running (the terminal window that started the app is open). You can close the browser page, but nothing runs after the app exits, and research runs that had not had their turn are not made up at the next start. While the app runs, it checks for work to do about every 30 seconds.
 
-#### Auto-analyze mail
-
-Although the name only says "mail", site messages are included too.
+#### Auto-analyze mail and messages
 
 - **When it triggers**: whenever any company has messages or mail the AI has not read yet, for example when a job site sync brings new messages, fetching mail brings new mail, or you assign a mail to a company. New content from both manual and scheduled syncs counts.
 - **What it does**: runs "Analyze new" once for every company with new content, up to 3 companies at a time, with one AI call per company. The results are exactly the same as when you click "Analyze new" by hand: it updates the to-dos, schedule entries and "Waiting on them" on each company's "AI analysis" tab, and the "To-dos" numbers in the Offer list and on the Overview page update accordingly.
-- **When you turn it on**: if some companies already have messages or mail not yet analyzed (including companies that have never been analyzed), analysis of those companies starts within about 30 seconds. If you have many companies, the first round makes a lot of AI calls, so keep an eye on the cost.
+- **When you turn it on**: clicking **On** first opens a confirmation box warning that every company with mail or site messages not analyzed yet will be analyzed right away and that this costs API usage; it is turned on only after you click **On** to confirm (see [6-6 AI model](#6-6-ai-model)). If some companies already have messages or mail not yet analyzed (including companies that have never been analyzed), analysis of those companies starts within about 30 seconds. If you have many companies, the first round makes a lot of AI calls, so keep an eye on the cost.
 - **On failure**: after the analysis of a company fails (for example because the AI is not set up), it is not retried every 30 seconds; it is tried again only when new messages or mail come in, or after the app restarts. You can also go to that company's "AI analysis" tab and click "Analyze new" by hand.
 - **When one run cannot read everything**: when a company has too much new content to read in one go (see the limits above), the rest likewise waits until new content comes in again before it is analyzed automatically, or until you click "Analyze new" by hand.
 - **Output language**: uses the "AI output language".
@@ -3988,7 +4042,7 @@ Other points:
 
   ![Viewing the failure reason in the AI log](images/guide/ch10-research-log-failed.png)
 
-- You clicked "Start research" and nothing happened: the company is most likely being processed by the list queue or auto research (in that case the detail page shows no progress). Check in the Offer list whether it shows "Researching…", and reopen the "Company research" tab after it finishes.
+- Clicking "Start research" shows "This company is already being researched. Try again later.": the company is being researched elsewhere; try again after that run finishes.
 - Failures in auto research or the list queue only pop up one summary message on the Offer list page. If you did not have the list page open at the time, check that company's "AI log".
 - The report came out but has no total (shows "—"): no verifiable new-grad monthly pay was found. Check whether any numbers were excluded under "Number check", or re-run the research after a while.
 - The report is clearly about a different company with the same name: change the offer's company name to the full official name, add the position, location and other details, and re-run the research.
@@ -4022,7 +4076,7 @@ On failure, the right side of the player window shows in red "Analysis failed: (
 |---|---|
 | "The speech recognition model could not be downloaded (huggingface.co must be reachable): …" | Check your network, make sure huggingface.co is reachable, and try again |
 | "This video has no sound to transcribe" | The file has no audio track and cannot be analyzed |
-| "No speech was recognized in this video" | No speech was recognized (there may be only music or noise) |
+| "No speech was recognized in this video" | No speech was recognized (there may be only music or noise). Clicking **✦ AI analysis** again later redoes everything starting from transcription |
 | "Could not read this video: …" | The file is damaged or the format is not supported. Upload it again in another format |
 | "This video is being analyzed right now, please wait" | This file is already being analyzed; wait for it to finish |
 | AI setup, sign-in and network messages | Handle them as for company research. In this case "The transcript is saved, so you can analyze again right away" is also shown: once the AI problem is fixed, click **↻ Analyze again**; there is no need to transcribe again |
@@ -4030,8 +4084,8 @@ On failure, the right side of the player window shows in red "Analysis failed: (
 
 Messages when uploading:
 
-- "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV audio are supported": the file format is not supported.
-- "Videos must be 4 GB or smaller": the file is too large (audio files over 4 GB get the same message).
+- "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV / OGG / WebM audio are supported": the file format is not supported.
+- "Videos and audio files must be 4 GB or smaller": the file is too large.
 
 ---
 
@@ -4143,7 +4197,7 @@ In the "Gmail" card on the Settings page, change "Scheduled fetch" from "Off" to
 - When a scheduled fetch fails, no popup appears; the reason is shown in red text in the "Gmail" card on the Settings page ("Fetching mail failed at time: reason. Sending mail uses the same login; once fixed, click Test connection to check"). A failed manual fetch leaves the same record here; it disappears after any later fetch succeeds, or after "Test connection" succeeds.
 
 > [!TIP]
-> If you turn on "Auto-analyze mail" in Settings, every time new mail is fetched, AI analysis runs automatically for the companies that got new mail; see [10-6 Automatic processing](#10-6-automatic-processing).
+> If you turn on "Auto-analyze mail and messages" in Settings, every time new mail is fetched, AI analysis runs automatically for the companies that got new mail; see [10-6 Automatic processing](#10-6-automatic-processing).
 
 #### When fetching fails
 
@@ -4194,7 +4248,7 @@ After you set "Sync with Gmail" to "Off":
 
 - All of the actions above take effect only in this app, and nothing changes in Gmail; fetching mail no longer brings over the read and archived states from Gmail either.
 - The unread rule becomes: all mails read in by the first fetch count as read, and every mail newly fetched after that counts as unread.
-- "Delete" only removes the mail from this app, and the original in Gmail is left alone. Note that in this case the confirmation dialog and the message still say it moves to the Gmail trash, but in fact nothing changes in Gmail.
+- "Delete" only removes the mail from this app, and the original in Gmail is left alone. The confirmation dialog and the message say so as well (see "Deleting mail" below).
 - Read, unread, and archive changes made while it is off are remembered; when you set it back to "On" later, these changes are written to Gmail. Deletions made while it was off are not carried over.
 
 ### 11-4. Layout of the Mail page
@@ -4304,21 +4358,25 @@ Click a row (anywhere except the controls on the right) to open the mail in plac
 - **Opening an unread mail marks it as read automatically.**
 - Assigning a mail to a company, taking it out of a company, ignoring it or restoring it also marks it as read at the same time.
 - To keep the reminder, open the mail and click **✉ Mark as unread**.
-- Clicking **Mark all as read** in the toolbar marks all unread mails in the current category tab (only that company's when a company is selected) as read, with the message "Marked … mails as read". Note that it is not affected by the search box: even while searching, it marks every unread mail in the whole tab as read. There is no confirmation dialog for this.
+- Clicking **Mark all as read** in the toolbar marks all unread mails in the current list as read: only those in the current category tab, only that company's when a company is selected, and only the search results when there is text in the search box.
+  1. First a confirmation box titled "Mark all as read" appears, reading "All unread mails in “(tab name)” will be marked as read (in Gmail too while “Sync with Gmail” is on).". When a company is selected, the tab name is followed by " · company name"; while searching, it reads "All unread mails in “(tab name)” that match “(search text)” will be marked as read (……).".
+  2. Click **Mark all as read** in the confirmation box, and "Marked … mails as read" appears. Click "Cancel" and nothing changes.
+
+  ![The confirmation before "Mark all as read"](images/guide/ch11-read-all-confirm.png)
 
 ![Marking all mails in the current tab as read](images/guide/ch11-read-all.png)
 
 #### Deleting mail
 
 1. Open the mail and click **🗑 Delete**.
-2. A confirmation dialog "Delete mail" appears, saying "The mail moves to the Gmail trash and is removed here (and from its company)."
+2. A confirmation dialog "Delete mail" appears, saying "The mail moves to the Gmail trash and is removed here (and from its company).". When "Sync with Gmail" is off, it says "The mail is removed only here (and from its company). “Sync with Gmail” is off, so the mail in Gmail is not touched."
 
    ![The confirmation dialog before deleting a mail](images/guide/ch11-delete-confirm.png)
 3. Click **Delete** to confirm, or "Cancel" to give up.
-4. After deleting, the message "Deleted; the mail is in the Gmail trash" appears.
+4. After deleting, the message "Deleted; the mail is in the Gmail trash" appears; when "Sync with Gmail" is off, the message is "Removed here (the mail in Gmail is unchanged)".
 
 > [!WARNING]
-> After deletion the mail is gone from this app and cannot be restored inside the app. When "Sync with Gmail" is on, it is in the Gmail trash and you can get it back in Gmail; if "Sync with Gmail" is off, the mail is only removed from this app and the original in Gmail is left alone (the text of the confirmation dialog and the message does not change because of this).
+> After deletion the mail is gone from this app and cannot be restored inside the app. When "Sync with Gmail" is on, it is in the Gmail trash and you can get it back in Gmail; if "Sync with Gmail" is off, the mail is only removed from this app and the original in Gmail is left alone.
 
 #### Viewing and downloading attachments
 
@@ -4369,7 +4427,7 @@ Some details:
 2. Pick a company in the "Assign to company…" dropdown on the right of the row. The dropdown lists all offers, sorted by company name; ones with a position are shown as "Company · Position".
 
    ![Picking the company to assign to in the dropdown](images/guide/ch11-assign-select.png)
-3. The lower right shows "Assigned to “company name”". If this assignment lets other mails waiting to be assigned find a company too (usually from the same sender), they are filed along with it, and the message becomes "Assigned to “company name”; … more mails from the same sender followed".
+3. The lower right shows "Assigned to “company name”". If this assignment lets other mails from the same sender that are waiting to be assigned find a company too, they are filed along with it, and the message becomes "Assigned to “company name”; … more mails from the same sender followed" (the number counts only mails from the same sender).
 
    ![The message after a successful assignment](images/guide/ch11-assign-toast.png)
 4. The mail leaves "To assign", goes into "Assigned", and is marked as read.
@@ -4627,18 +4685,18 @@ When you reply, forward, or link a mail while composing, there is a small **··
 
      ![The confirmation dialog when the body mentions an attachment but no file is added](images/guide/ch11-forgot-attach.png)
    - A new mail whose subject, body and attachments are all empty cannot be sent, with the message "The mail has no subject, text or attachment, so it cannot be sent".
-4. The window closes, and the lower right shows "Mail sent", with an **Undo** button in the message.
+4. The window closes, and the lower right shows "Queued; it goes out in … s (you can undo until then)", with an **Undo** button in the message.
 
    ![You can undo for a few seconds after sending](images/guide/ch11-sent-undo.png)
-5. If you click **Undo** within the undo time (5 seconds by default), the mail is not sent; the message "Sending undone; the mail is back in the drafts" appears, and the editor opens again so you can keep editing. If you click too late and the mail has already started to go out, the message "This mail has started to go out; it is too late to undo" appears.
+5. If you click **Undo** within the undo time (5 seconds by default), the mail is not sent; the message "Sending undone; it is back in the drafts" appears, and the editor opens again so you can keep editing. If you click too late and the mail has already started to go out, the message "This mail has started to go out; it is too late to undo" appears.
 6. Only after the undo time has passed is the mail really sent, and after that it cannot be recalled.
 
-Change the undo time with "Undo send" in the "Gmail" card on the Settings page. You can choose "Off", "Can be undone for 5 s", "Can be undone for 10 s", "Can be undone for 20 s" or "Can be undone for 30 s"; the default is 5 seconds. With "Off", clicking "Send" sends the mail immediately, and the message has no "Undo" button.
+Change the undo time with "Undo send" in the "Gmail" card on the Settings page. You can choose "Off", "Can be undone for 5 s", "Can be undone for 10 s", "Can be undone for 20 s" or "Can be undone for 30 s"; the default is 5 seconds. With "Off", clicking "Send" sends the mail immediately; the message becomes "Queued; it goes out in a moment", with no "Undo" button.
 
 ![Changing the undo time on the Settings page](images/guide/ch11-undo-setting.png)
 
 > [!CAUTION]
-> When the message "Mail sent" appears, the mail is actually still waiting out the undo time, and is only really sent in the background after that. If you close the app within those few seconds, the mail is sent the next time you start the app. If the actual sending fails, the "Mail" page shows no further message; the mail appears in the "Drafts" tab with a red "Failed", see "When sending fails" below.
+> When the message "Queued" appears, the mail is actually still waiting out the undo time, and is only really sent in the background after that. If you close the app within those few seconds, the mail is sent the next time you start the app. If the actual sending fails, as long as the app page is still open (on any page), a red message pops up at the bottom right: "The mail “subject” was not sent: reason. It is under “Drafts”; edit it and send it again", and the mail appears in the "Drafts" tab with a red "Failed"; see "When sending fails" below.
 
 #### After sending
 
@@ -4777,12 +4835,12 @@ Click **Save draft** (the button changes to "Saving…"), and the message "Draft
    - All of these must be met, or the button is grayed out: the body is not empty, there is at least one recipient, the subject is not empty, and the attachments do not exceed 25 MB.
    - If an address has an invalid format, the message "“…” is not a valid mail address" appears and nothing is submitted.
 3. The window closes:
-   - When sending now, the message "Submitted, sending…" appears with an **Undo** button; if you click it within the undo time, the message "Sending undone; the mail is back in the drafts" appears, and the mail becomes a draft again and stays in the "Drafts & sending" panel.
+   - When sending now, the message "Queued; it goes out in … s (you can undo until then)" appears with an **Undo** button; if you click it within the undo time, the message "Sending undone; it is back in the drafts" appears, and the mail becomes a draft again and stays in the "Drafts & sending" panel. When "Undo send" is set to "Off", the message is "Queued; it goes out in a moment", with no "Undo" button.
    - When scheduling, the message "Scheduled for …" appears.
 
    ![After confirming, you can still undo within the undo time](images/guide/ch11-ai-queued.png)
-4. If a to-do is linked, it is marked as confirmed at this point (even if you undo the sending later, it is not changed back automatically).
-5. Afterwards, you can see its status in the "Drafts & sending" panel. As long as you stay on this tab, the lower right shows "Sent" when it actually goes out; on failure it shows "Not sent: reason".
+4. If a to-do is linked, it is marked as confirmed only after the mail (or message) has actually gone out. If you undo the sending, put it back into the drafts, or the sending fails, the to-do stays unchanged.
+5. Afterwards, you can see its status in the "Drafts & sending" panel. As long as you stay on this tab, the lower right shows "Sent" when it actually goes out; on failure it shows "Not sent: reason". When a mail fails to send, a red message also pops up even if you have left this tab (with the app page still open): "The mail “subject” was not sent: reason. It is under “Drafts”; edit it and send it again".
 
 #### Closing the window
 
@@ -4816,7 +4874,7 @@ All mails that have been confirmed but not yet sent, saved drafts, and mails tha
 
    ![Choosing the send date and time yourself](images/guide/ch11-send-later-custom.png)
 4. Before scheduling, the same checks are done for address format, missing subject and forgotten attachments.
-5. The window closes, with the message "Will be sent …; you can cancel it under “Scheduled”".
+5. The window closes, with the message "Will be sent …; you can change it or take it back to the drafts under “Scheduled”".
 
 For scheduling in the AI reply window, see "Confirming and sending" in the previous section.
 
@@ -4824,7 +4882,7 @@ For scheduling in the AI reply window, see "Confirming and sending" in the previ
 
 - The app checks about every 15 seconds and sends the mail when the time comes.
 - **Mail is sent only while the app is running.** If the app is not open when the time comes, the mail is sent right away the next time you start the app, which may be much later. For important mails, make sure the app is open and the computer is not asleep at that time.
-- Scheduled mails have no few-second "Undo" wait; they are sent as soon as the time comes. You can cancel them before then. (If the scheduled time is less than 45 seconds from now, it is treated as "Now".)
+- Scheduled mails have no few-second "Undo" wait; they are sent as soon as the time comes. You can put them back into the drafts before then. (If the scheduled time is less than 45 seconds from now, it is treated as "Now".)
 - The send time is based on your computer's local time.
 
 #### The Scheduled tab on the Mail page
@@ -4833,9 +4891,12 @@ Lists all mails waiting to be sent, with the earliest to be sent first. Each row
 
 ![Mails waiting to be sent in the Scheduled tab](images/guide/ch11-scheduled-tab.png)
 
-- Click **Cancel send**, and the mail is not sent but becomes a draft again, with the message "Sending cancelled; the mail is back in the drafts". You can then continue editing it in the "Drafts" tab and schedule it again.
-- A mail being sent shows "Sending…", and at that point it can no longer be cancelled.
-- To change the content or the time: first "Cancel send", then open it in "Drafts", edit it, and send or schedule it again.
+Each mail waiting to be sent has three buttons on its right:
+
+- Click **Send now** to send it right away instead of waiting for its time.
+- Click **Edit** to put the mail back into drafts and open it in the editor at once; after editing, send or schedule it again.
+- Click **Back to drafts** (hovering shows "Do not send it now; it goes back to the drafts as written, to be changed and sent later"), and the mail is not sent but becomes a draft again, with the message "Not sent; the mail is back in the drafts". You can then continue editing it in the "Drafts" tab and schedule it again.
+- A mail being sent shows "Sending…", and at that point it can no longer be put back into the drafts.
 - When there are no scheduled mails, it shows "No mail is waiting to be sent."
 - As long as any mail is waiting to be sent, the "Mail" page refreshes automatically every 5 seconds, and mails move to "Sent" automatically once they have gone out.
 
@@ -4847,7 +4908,7 @@ Lists all drafts and mails that failed to send, with the most recently saved fir
 |---|---|
 | **Continue** (or just click the row) | Reopens it in the editor |
 | **Send again** | Only for mails that failed to send. Sends it again immediately as it is |
-| **Discard** | Deletes this draft immediately, with the message "Draft discarded"; no confirmation dialog |
+| **Discard** | Deletes this draft. A confirmation box "Delete draft" appears first: "This draft (and its attachments) will be deleted and cannot be restored. Delete it?"; click **Discard** to delete it, and the message "Draft discarded" appears |
 
 ![Drafts and mails that failed to send in the Drafts tab](images/guide/ch11-drafts-tab.png)
 
@@ -4861,19 +4922,14 @@ When this company has drafts, mails waiting to be sent, being sent, failed, or s
 
 | Status shown | Meaning | Buttons you can click |
 |---|---|---|
-| "Draft · time" | A saved draft | **Continue editing**: reopen it; **Delete**: delete the draft immediately, with no confirmation dialog |
-| "Waiting · time" | A scheduled mail whose time has not come yet | **Cancel send** and **Cancel**; see the explanation below |
+| "Draft · time" | A saved draft | **Continue editing**: reopen it; **Delete**: delete the draft (a confirmation box "Delete draft" appears first: "This draft (and its attachments) will be deleted and cannot be restored. Delete it?") |
+| "Waiting · time" | A scheduled mail whose time has not come yet | **Send now**: sends it right away; **Edit**: puts it back into drafts and opens it; **Back to drafts** (hovering shows "Do not send it now; it goes back to the drafts as written, to be changed and sent later"): puts it back into drafts, content kept, with the message "Not sent; the mail is back in the drafts". To delete it, first click Back to drafts, then Delete on the draft |
 | "Sending soon" | The time has come or it is waiting out the undo time; it is about to be sent | Same as above |
 | "Sending…" | Being sent | No buttons; cannot be cancelled |
-| "Sent time" | Sent. It stays in the panel for 24 hours after sending | **Clear**: remove this entry from the panel (does not affect the sent mail) |
-| "Failed" | Not sent; the red text below gives the reason | **Edit**: open it to change it; **Send again**: resend immediately as it is; **Clear**: delete this unsent mail |
+| "Sent time" | Sent. It stays in the panel for 24 hours after sending | **Clear**: remove this entry from the panel (does not affect the sent mail). A confirmation box "Clear from the list" appears first: "This entry will be cleared from the list and cannot be restored. One already sent is not taken back; one that failed is deleted with its text. Clear it?" |
+| "Failed" | Not sent; the red text below gives the reason | **Edit**: open it to change it; **Send again**: resend immediately as it is; **Clear**: delete this unsent mail (the "Clear from the list" confirmation box also appears first) |
 
 ![The Drafts & sending panel on the details page](images/guide/ch11-outbox-panel.png)
-
-> [!WARNING]
-> The row of a waiting mail has two cancel buttons that do different things: the bordered **Cancel send** on the left puts the mail back into drafts, and its content is kept; the borderless, lighter-colored **Cancel** at the far right deletes the mail outright, its content is not kept, and there is no confirmation dialog. To keep the content, click the one on the left.
-
-![The two cancel buttons: the left one puts it back into drafts, the right one deletes it](images/guide/ch11-outbox-two-cancel.png)
 
 When you click "Continue editing" or "Edit": a mail written in the AI window on the details page reopens at step 2 of the AI window; a mail written in the editor on the "Mail" page reopens in that editor.
 
@@ -4881,7 +4937,13 @@ As long as the panel has mails waiting to be sent or being sent, it refreshes au
 
 #### When sending fails
 
-Mails that failed to send are **not retried automatically**; they stay in the "Drafts" tab and the "Drafts & sending" panel until you deal with them. At the moment of failure, the red "Not sent: reason" appears in the lower right (for about 8 seconds) only if you have this company's "Mail" tab open; the "Mail" page shows no message, so check the "Drafts" tab. Common reasons:
+Mails that failed to send are **not retried automatically**; they stay in the "Drafts" tab and the "Drafts & sending" panel until you deal with them. At the moment of failure, a red message pops up in the lower right (for about 8 seconds):
+
+- For mail you sent, scheduled, sent again or sent now since you opened the app page this time, the message "The mail “subject” was not sent: reason. It is under “Drafts”; edit it and send it again" appears on any page.
+- While this company's "Mail" tab is open, failures found by the "Drafts & sending" panel are also reported (as "Not sent: reason" when there is no subject). Each mail is reported only once.
+- For mail that was already scheduled before you reloaded or reopened the page, no message pops up on the "Mail" page; check the "Drafts" tab.
+
+Common reasons:
 
 | Reason shown | What to do |
 |---|---|
@@ -4996,17 +5058,17 @@ It is in the "AI writing habits" text box in the "Gmail" card on the Settings pa
 ### 11-12. Things to keep in mind
 
 > [!CAUTION]
-> **Sending is real and cannot be recalled.** "Send" and "Confirm and send" really send the mail from your Gmail to the other party; "Confirm and send" on a site message really sends it on OfferBox / TechOffer. Your only chances to change your mind are the undo time after sending (5 seconds by default, which you can raise to up to 30 seconds in Settings) and "Cancel send" before a scheduled mail's time comes.
+> **Sending is real and cannot be recalled.** "Send" and "Confirm and send" really send the mail from your Gmail to the other party; "Confirm and send" on a site message really sends it on OfferBox / TechOffer. Your only chances to change your mind are the undo time after sending (5 seconds by default, which you can raise to up to 30 seconds in Settings) and "Back to drafts" before a scheduled mail's time comes.
 
 - **Always read an AI draft yourself before sending.** AI may get dates, company names or keigo wrong, and may leave "〇〇" placeholders. "The draft still has “〇〇”" is only a reminder and does not stop sending.
 - **Check the recipient before sending.** The recipient that AI fills in for a new mail is guessed from the mail exchange; it may not be the person you want to contact, or it may be empty. Replies to mails from addresses like no-reply never reach anyone.
 - **Scheduled sending works only while the app is running.** If the app is not open when the time comes, the mail is sent only the next time you start the app.
-- **Failed sends are not retried automatically, and there is not always a popup.** When a mail sent from the "Mail" page fails, there is no message, so watch the number on the "Drafts" tab and the red "Failed" in it; on the details page, watch for the failure message in the lower right and the "Drafts & sending" panel. When the message says it may or may not have gone out, check Gmail or the site first before deciding whether to send again, to avoid sending twice.
-- **"Mail sent" does not mean it has gone out.** This message appears the moment you click "Send"; the actual sending happens after the undo time.
+- **Failed sends are not retried automatically.** When mail you sent or scheduled since you opened the page this time fails, a red message pops up in the lower right; if the page has been closed or reloaded you may not see it, so watch the number on the "Drafts" tab and the red "Failed" in it, as well as the "Drafts & sending" panel on the details page. When the message says it may or may not have gone out, check Gmail or the site first before deciding whether to send again, to avoid sending twice.
+- **"Queued" does not mean it has gone out.** This message appears the moment you click "Send"; the actual sending happens after the undo time.
 - **"Delete" touches Gmail.** When "Sync with Gmail" is on (the default), mails deleted here go into the Gmail trash, and read and archived states are synced to Gmail too. When you only want to take a mail away from a company, use "take out of a company" or "Ignore", not "Delete".
-- **"Discard" and the panel's "Delete" and "Clear" have no confirmation dialog.** "Discard" in the lower left of the editor and in the "Drafts" tab, and "Delete", "Clear" and the right-hand "Cancel" in the "Drafts & sending" panel, all delete the content immediately.
+- **"Discard" in the lower left of the editor has no confirmation dialog**: clicking it immediately deletes this mail and its saved draft. "Discard" in the "Drafts" tab and "Delete" and "Clear" in the "Drafts & sending" panel first open a confirmation dialog; what they delete after you confirm likewise cannot be restored.
 - **Only the inbox and "Sent" are read.** Old archived mails, spam, and mails under other labels that are not in the inbox are not read in.
-- **Attachments are not stored on your computer.** Downloading an attachment needs an internet connection to Gmail; once the original mail is permanently deleted from Gmail, the attachment can no longer be downloaded. Attachments of drafts and scheduled mails not yet sent are stored in `backend/data/outbox_files/`, and are cleared once sent or deleted.
+- **Attachments are not stored on your computer.** Downloading an attachment needs an internet connection to Gmail; once the original mail is permanently deleted from Gmail, the attachment can no longer be downloaded. Attachments of drafts and scheduled mails not yet sent are stored in `backend/data/outbox_files/` (in `outbox_files/` in the database's folder if you set the database location with the environment variable `OFFER_DB`), and are cleared once sent or deleted.
 - **Long mails are cut off.** Only the first 20000 characters of each mail's body are stored; mails over 8 MB have no body. To see the full content, go to Gmail.
 - **Mail content is stored on your computer.** Mails read in and drafts are all stored in the database in `backend/data/`; for notes on backup and privacy, see [16-1 Where the data is stored](#16-1-where-the-data-is-stored).
 - **When you use AI, content is sent to the AI service.** AI reply, AI analysis and learning your writing habits all send the text of the related mails and messages to the AI service you chose.
@@ -5035,7 +5097,7 @@ The Calendar page puts the schedules of every company (interviews, info sessions
 
 #### The number in the left menu
 
-Sometimes an orange-yellow number appears to the right of "Calendar" in the left menu. It is **the number of schedules that start today and have not been marked as done** (schedules that already took place today still count until you mark them as done). It is not shown when there are no such schedules today. Schedules of companies whose status is "Declined", "Rejected" or "Closed" are not counted. The number refreshes about once a minute.
+Sometimes an orange-yellow number appears to the right of "Calendar" in the left menu. It is **the number of today's schedules that have not been marked as done**: schedules that start today, plus multi-day schedules that started earlier and are still going on today (schedules that already took place today still count until you mark them as done). It is not shown when there are no such schedules today. Schedules of companies whose status is "Declined", "Rejected" or "Closed" are not counted. The number refreshes about once a minute.
 
 #### Buttons above the calendar
 
@@ -5046,6 +5108,7 @@ Sometimes an orange-yellow number appears to the right of "Calendar" in the left
 | "‹ Prev week" / "Next week ›" | In the week view, goes to the previous / next week (the same buttons; their text changes with the view). |
 | "Today" | Goes back to the month (or week) that contains today and selects today. |
 | Year and month / date range | The large text to the right of the buttons. The month view shows the year and month (such as December 2026); the week view shows the date range of the week from Monday to Sunday. |
+| "🔔 Enable desktop notifications" | Left of "+ Add schedule". Click it to have the browser ask whether to allow this app to send desktop notifications; see [Turning on desktop notifications](#12-4-reminders-and-desktop-notifications). When already allowed, it shows "🔔 Desktop notifications on"; when blocked by the browser, "🔔 Notifications are blocked by the browser; allow them in the site settings"; when the browser does not support them, "🔔 This browser does not support desktop notifications". |
 | "+ Add schedule" | The blue button in the upper-right corner. Opens the "Add schedule" window. |
 
 ![Buttons above the calendar](images/guide/ch12-toolbar.png)
@@ -5090,6 +5153,7 @@ The month view is a table of 6 rows × 7 columns. Each week starts on Monday, an
 - **Dates outside this month** (the end of the previous month, the start of the next month): the cells are paler. Clicking one goes to that month and selects that day.
 - **What is in a cell**: each cell shows at most 3 items. Deadline markers and all-day schedules come first, and the rest are ordered by start time from earliest to latest.
   - A regular schedule is shown as "start time + company name" (such as 14:00 ABC Corp.); all-day schedules and deadline schedules show no time, only the company name.
+  - A schedule spanning several days appears on every day it covers; from the second day on, the start time is no longer shown, only the company name, and it is listed together with the all-day schedules.
   - A deadline marker is shown as "⚑ company name" (an ES that no longer has a matching company shows "ES name · version name").
   - Schedules marked as done are paler and struck through.
   - When there are more than 3 items, "n more" is shown below them.
@@ -5108,14 +5172,14 @@ What you can do in the month view:
    ![The "Add schedule" window opened by double-clicking a cell](images/guide/ch12-month-dblclick.png)
 
 > [!NOTE]
-> In the month view, clicking a schedule inside a cell does the same as clicking the cell (it selects the day); it does not open the edit window directly. To edit, click the schedule's "✎" in the card on the right. A schedule spanning several days appears in the month view only on its first day.
+> In the month view, clicking a schedule inside a cell does the same as clicking the cell (it selects the day); it does not open the edit window directly. To edit, click the schedule's "✎" in the card on the right.
 
 #### Week view
 
 Like a paper planner, the week view shows the 7 days from Monday to Sunday along a 24-hour timeline.
 
 - **The top row**: the weekday and date. Today's date is in a blue circle, and the selected day has a blue ring. Click a day to select it.
-- **The "All day" row**: shows all-day schedules, deadline schedules (company name only) and deadline markers ("⚑ company name"). An all-day schedule lasting several days appears only on its first day.
+- **The "All day" row**: shows all-day schedules, deadline schedules (company name only) and deadline markers ("⚑ company name"). An all-day schedule lasting several days appears on every day it covers.
   - Click a **schedule** there: opens the "Edit schedule" window directly.
   - Click a **deadline marker** there: selects that day (you can click it in the card on the right to jump to it).
 - **The timeline**: the hour marks are on the left. Each schedule with a specific time is a colored block, showing "time", "company name" and "title" from top to bottom.
@@ -5151,6 +5215,7 @@ The card in the upper right shows everything on **the selected day**. Its title 
 - When you have just opened the Calendar page and have not clicked any date yet, the card shows **today**.
 - If there is nothing left to do today (nothing at all is planned today, or all of today's schedules have ended or been marked as done, and there is no deadline marker today), the card automatically shows **tomorrow** instead.
 - Once you click a day, the card keeps showing the day you clicked until you click another date or click **Today**.
+- A schedule spanning several days appears in the card of every day it covers.
 - When there is nothing on the day, it shows "Nothing planned on this day".
 
 ![The "one day" card](images/guide/ch12-day-card.png)
@@ -5232,7 +5297,7 @@ The schedules on the Calendar page and the schedules on the "Schedule" tab of th
 4. When you are done, just close the window. **There is no "Save" button** (see "Automatic saving" below).
 
 > [!NOTE]
-> The "Company" dropdown lists **all** your offers, including companies whose status is "Declined", "Rejected" or "Closed". Schedules added to these companies are saved, but they are not shown on the Calendar page (you can see them only on the "Schedule" tab of that company's offer detail page).
+> The "Company" dropdown does not list offers whose status is "Declined", "Rejected" or "Closed" (schedules of these companies are not shown on the Calendar page). If you need to record a schedule for one of them, add it on the "Schedule" tab of that company's offer detail page.
 
 | Item | Description |
 |---|---|
@@ -5344,13 +5409,14 @@ The reminder text takes these forms:
 | Text | When it appears |
 |---|---|
 | `(company) "(title)" starts in n min` | A timed schedule, within 90 minutes of its start. |
-| `(company) "(title)" starts at (time)` | A timed schedule, more than 90 minutes before its start, for example when set to 3 h before, 1 day before or 3 days before. **Only the time of day is given, not the date.** |
+| `(company) "(title)" starts at (time)` | A timed schedule that starts today, more than 90 minutes before its start (for example, when set to 3 h before). |
+| `(company) "(title)" starts on (date) at (time)` | A timed schedule that starts on a later day (for example, when set to 1 day before or 3 days before), such as `XX Co. "First interview" starts on 12/11 at 10:00`. |
 | `(company) "(title)" has started` | A timed schedule whose start time has already come or passed when the reminder fires. |
-| `(company) "(title)" is today` | An all-day schedule. |
-| `(company) "(title)" is due today` | A deadline schedule. |
-
-> [!NOTE]
-> The reminder text for all-day and deadline schedules is always "is today" or "is due today". If you set them to "1 days before" or "3 days before", the reminder pops up early, but the text still says "is today"; for timed schedules set to "1 days before" or "3 days before", the text gives only the time of day. For reminders several days ahead, go by the schedule's actual date on the calendar.
+| `(company) "(title)" is today` | An all-day schedule, today (or one that started earlier and is still going on today). |
+| `(company) "(title)" is tomorrow (date)` | An all-day schedule set to 1 day before, such as `XX Co. "First interview" is tomorrow (12/11)`. |
+| `(company) "(title)" is in n days (date)` | An all-day schedule set to 2 or more days before, such as `XX Co. "First interview" is in 3 days (12/13)`. |
+| `(company) "(title)" is due today` | A deadline schedule, due today. |
+| `(company) "(title)" is due tomorrow (date)` / `… is due in n days (date)` | A deadline schedule, when the reminder is set 1 or more days ahead. |
 
 #### Setting how far in advance to remind
 
@@ -5366,6 +5432,8 @@ This is set separately for each schedule. Choose it in the "Reminder" dropdown o
 | "3 h before" | 3 hours before the start. |
 | "1 days before" | 24 hours before the start. |
 | "3 days before" | 72 hours before the start. |
+
+For schedules synced in from an external calendar, the lead time may not be one of the options above (for example, 15 minutes before). In that case the drop-down shows an extra option with its current setting (such as "15 min before"); you can keep it, or choose one of the options above instead.
 
 ![Options in the "Reminder" dropdown](images/guide/ch12-remind-options.png)
 
@@ -5385,7 +5453,6 @@ Not reminded:
 - Schedules of companies whose offer status is "Declined", "Rejected" or "Closed".
 - The "Reply deadline" and "ES deadline" markers on the calendar (they are not schedules). If you want a reminder for them, add a separate schedule of the "Deadline" type.
 - Schedules whose start date is more than 14 days away (they are checked only once they come within 14 days).
-- Schedules whose start date is yesterday or earlier (for example, a multi-day schedule that started yesterday and has not ended today).
 
 #### When the app or the page is closed
 
@@ -5398,9 +5465,9 @@ If you missed a reminder time, you are still **reminded once afterward** as long
 |---|---|
 | Timed schedule with an end time | Before the end time. |
 | Timed schedule without an end time | Within 15 minutes after the start. |
-| All-day schedule, deadline schedule | Before the end of the start day. |
+| All-day schedule, deadline schedule | Before the end of that day (for an all-day schedule lasting several days, before the end of the last day). |
 
-Late reminders apply only to schedules whose start date is today or later; once the start day has passed, there is no more reminder.
+Multi-day schedules that started yesterday or earlier and have not ended today are also reminded once, if they have not been reminded yet.
 
 Other things to know:
 
@@ -5411,27 +5478,44 @@ Other things to know:
 
 #### Turning on desktop notifications
 
-In-page reminders need no setup. Desktop notifications, however, need the browser to allow this app's address to send notifications. **The app has no "Enable desktop notifications" button and does not show a permission prompt automatically**; you need to allow it yourself in the browser's site settings:
+In-page reminders need no setup. Desktop notifications, however, need the browser to allow this app's address to send notifications; turn them on from the Calendar page:
 
-1. Open the app in the browser you normally use (<http://localhost:10010>).
-2. Open the browser's permission settings for the current site. In most browsers you can get there by clicking the icon next to the URL in the address bar, or you can find the place in the browser's own settings where permissions are managed per site.
+1. Open the **Calendar** page.
+2. Click **🔔 Enable desktop notifications** to the left of "+ Add schedule" at the top right of the calendar.
 
-3. Find the "Notifications" item and change it to allow.
-4. Go back to the app page and reload it once.
+   ![The "🔔 Enable desktop notifications" button on the Calendar page](images/guide/ch12-notify-button.png)
+
+3. The browser shows a prompt asking whether to allow this site to send notifications; choose allow.
+4. The button changes to "🔔 Desktop notifications on".
+
+   ![Desktop notifications on](images/guide/ch12-notify-on.png)
 
 From then on, when a schedule's reminder time comes, a desktop notification pops up on your computer in addition to the message in the lower-right corner of the page.
 
+Other text that may appear in the button's place:
+
+| Shown | Meaning and what to do |
+|---|---|
+| "🔔 Notifications are blocked by the browser; allow them in the site settings" | You chose block in the prompt, or blocked notifications in the browser before. Clicking the button also pops up the same red message at the bottom right. To restore them, see "Restoring after being blocked" below. |
+| "🔔 This browser does not support desktop notifications" | This browser does not support desktop notifications sent from web pages; you get only the in-page reminders. |
+
 > [!NOTE]
-> - The menu names and locations differ between browsers and versions. If you cannot find them, check the help of the browser you use.
-> - The permission is remembered per "browser + address". If you switch browsers, or open the app with `127.0.0.1` instead of `localhost`, you need to allow it again.
+> - The permission is remembered per "browser + address". If you switch browsers, or open the app with `127.0.0.1` instead of `localhost`, you need to turn it on again.
 > - Even if the browser allows it, you will not see desktop notifications if your computer's system has turned off notifications for that browser or a do-not-disturb kind of mode is on. Check the system's notification settings as well.
-> - A few browsers do not support desktop notifications sent directly from web pages; in that case you get only the in-page reminders.
 
 #### Turning off desktop notifications, and restoring them after the browser blocked them
 
-- **Turning off desktop notifications**: follow the same steps as above and change "Notifications" for this app's address to block (or back to default) in the browser's site settings. In-page reminders are not affected.
-- **You only want no reminder for one schedule**: choose "No reminder" in that schedule's "Reminder".
-- **You blocked it in the browser before and now want it back**: likewise, go to the browser's site settings, change "Notifications" for this app's address back to allow, and then reload the page.
+The app can only turn desktop notifications on, not off; both turning them off and restoring them are done in the browser's site settings:
+
+1. Open the app in the browser you normally use (<http://localhost:10010>).
+2. Open the browser's permission settings for the current site. In most browsers you can get there by clicking the icon next to the URL in the address bar, or you can find the place in the browser's own settings where permissions are managed per site (the menu names and locations differ between browsers; if you cannot find them, check the help of the browser you use).
+
+3. Find the "Notifications" item:
+   - **Turning off desktop notifications**: change it to block (or back to default). In-page reminders are not affected.
+   - **Restoring after being blocked**: change it to allow.
+4. Go back to the app page and reload it once.
+
+If you only want no reminder for one schedule, just choose "No reminder" in that schedule's "Reminder".
 
 ### 12-5. Behavior after syncing with an external calendar
 
@@ -5447,7 +5531,9 @@ There is no sync button on the Calendar page. Sync actions and status are all in
 | "Sync with" | Which calendar the schedules are written to. **+ New calendar** on its right creates a new calendar in the account and sets it as the sync target. |
 | "Sync now" | The **Sync now** button; to its right is "Last synced: (time)", or "Not synced yet" if it has never synced. |
 | Sync result | A line of text below the button showing the result of the latest sync; in red when it failed. This line is kept only while the app is running and disappears after you restart the app. |
+| Deletion record | When a sync has deleted schedules in the app because their events were deleted in the external calendar, a collapsible list "Schedules deleted here because their event was deleted in the calendar (latest N)" appears below the button; see "Deleting an event in the external calendar" below. |
 | "Live sync" | "On" or "Off". The default is off. |
+| "Scheduled sync" | Syncs automatically at a fixed interval; the default is "Off". When on, "Next run: (time)" is shown on its right. |
 
 ![A connected calendar in the "Calendar sync" card on the "Settings" page](images/guide/ch12-sync-card.png)
 
@@ -5473,18 +5559,20 @@ The following are **not** synced and exist only in the app: the schedule's "Type
 
 #### When syncing happens
 
-Syncing happens only in these two cases:
+Syncing happens only in these three cases:
 
 1. **Manually**: click **Sync now** under "Settings" → "Calendar sync".
 2. **Live sync**: after you set "Live sync" to "On" (the lower-right corner shows "Live sync on"), each time you add, edit or delete a schedule or mark one as done in the app, a sync runs automatically about 3 seconds later. Several changes in a row are combined into one sync. When you set it back to "Off", the message "Live sync off" appears.
 
    ![Turning on "Live sync"](images/guide/ch12-auto-sync-on.png)
 
+3. **Scheduled sync**: after you choose an interval ("Every 30 min" to "Every 24 h") in the "Scheduled sync" drop-down list, the app syncs automatically at that interval; see [6-5 Calendar sync](#6-5-calendar-sync) for how to set it.
+
 > [!IMPORTANT]
 > - Syncing happens only while the app is running.
-> - **There is no scheduled sync**: the app does not check the external calendar automatically at fixed intervals. Changes you make on your phone or in a calendar app reach the app only at **the next sync**, that is, after you click "Sync now", or, with "Live sync" on, after you change any schedule in the app. If you want to see a change made in the external calendar right away, click **Sync now** once by hand.
+> - Changes you make on your phone or in a calendar app reach the app only at **the next sync**: when you click "Sync now", when you change any schedule in the app with "Live sync" on, or when "Scheduled sync" comes due. To bring outside changes back regularly, turn on "Scheduled sync"; to see a change right away, click **Sync now** once by hand.
 > - When "Live sync" is off, changes in the app are not written to the external calendar automatically either; you need to sync manually.
-> - Syncs that "Live sync" runs automatically do not pop up a message. To see the result, look at the line of text below "Sync now" on the "Settings" page.
+> - Syncs that "Live sync" and "Scheduled sync" run automatically do not pop up a message (except while the Settings page is open). To see the result, look at the line of text below "Sync now" on the "Settings" page.
 
 #### Syncing manually
 
@@ -5536,7 +5624,7 @@ If you change the title, time, all-day setting, location, description or reminde
 - The "company name · " at the start of the title is removed automatically, and the rest becomes the schedule title.
 - A link at the end of the description is split off, and the rest becomes the notes.
 - The schedule's type and done status are not affected.
-- For how the reminder is taken, see "Differences between Google and iCloud" below. If the lead time set in the external calendar is not one of the 8 options in the app's "Reminder" dropdown (for example, 15 minutes before), the app still reminds you at that time, and the schedule card shows it as usual (such as "⏰ 15 min before").
+- For how the reminder is taken, see "Differences between Google and iCloud" below. If the lead time set in the external calendar is not one of the 8 options in the app's "Reminder" dropdown (for example, 15 minutes before), the app still reminds you at that time, the schedule card shows it as usual (such as "⏰ 15 min before"), and when you open the edit window, the "Reminder" dropdown also has this option.
 
 **Both sides changed the same schedule**
 
@@ -5546,6 +5634,8 @@ If you change the title, time, all-day setting, location, description or reminde
 
 > [!WARNING]
 > If you delete an event that the app synced over in the external calendar, at the next sync **the matching schedule in the app is deleted as well** (together with its entry in the "Progress log"), and it cannot be restored. If you just do not want to see it in your phone's calendar, do not delete the event.
+>
+> Schedules deleted this way are listed in the collapsible list "Schedules deleted here because their event was deleted in the calendar (latest N)" below "Sync now" in "Settings" → "Calendar sync" (it expands automatically when the latest sync deleted some; up to 20 are kept). Each line shows "date and time company · title" and the deletion time. If one was deleted by mistake, you can add it again from there; see [6-5 Calendar sync](#6-5-calendar-sync).
 
 **Deleting a schedule in the app**
 
@@ -5586,7 +5676,7 @@ For both calendars, the lead time is capped at 14 days.
 
 #### Switching the synced calendar
 
-After you change "Sync with" to another calendar, the message "Calendar switched: the next sync writes the schedules into the new calendar; events already in the old one stay there" appears; when you create one with "+ New calendar", the message is `Created the calendar "(name)" and set it as the one to sync with`. In both cases, "Last synced" goes back to "Not synced yet", but the previous result line below the button ("Done: …") is still shown; it is the result for the previous calendar. In other words: the events already written to the old calendar stay as they are and are no longer updated; the new calendar receives all schedules within the range at the next sync.
+After you change "Sync with" to another calendar, the message "Calendar switched: the next sync writes the schedules into the new calendar; events already in the old one stay there" appears (if the previous calendar had never been synced, the message is "Calendar set: the next sync writes the schedules into it"); when you create one with "+ New calendar", the message is `Created the calendar "(name)" and set it as the one to sync with`. In all these cases, "Last synced" goes back to "Not synced yet", and the previous result line below the button is no longer shown. In other words: the events already written to the old calendar stay as they are and are no longer updated; the new calendar receives all schedules within the range at the next sync.
 
 ![Switching the synced calendar](images/guide/ch12-switch-calendar.png)
 
@@ -5614,7 +5704,7 @@ Click **Overview** in the left menu to open it. It is also the first page you se
 
 ![The whole Overview page](images/guide/ch13-page-overview.png)
 
-The numbers on the page are counted **at the moment the page opens**. They do not update automatically while you stay on the page; to see the latest numbers, switch to another page and back, or reload the browser. While the data has not been read yet, it shows "Loading…"; when reading fails, "Failed to load: …" appears in the lower-right corner and the page stays at "Loading…". Make sure the app is still running and then reload the browser.
+The numbers on the page are counted **at the moment the page opens**. They do not update automatically while you stay on the page; to see the latest numbers, switch to another page and back, or reload the browser. While the data has not been read yet, it shows "Loading…"; when reading fails, "Failed to load: …" and a **Retry** button are shown in the middle of the page (the same message also pops up in the lower-right corner). Make sure the app is still running, then click **Retry** to read the data again.
 
 ![The Overview page when reading fails](images/guide/ch13-load-failed.png)
 
@@ -5650,7 +5740,7 @@ Each small card shows:
 Click anywhere on a small card to open that company's detail page ([Chapter 9 Offer detail page](#9-offer-detail-page)). The tags here are for display only and cannot be clicked separately as in the offer list. After you mark the messages / mails as read and confirm the to-dos on the detail page, the company is no longer listed here when you come back to the Overview.
 
 > [!NOTE]
-> The "To-dos" here count only the unconfirmed to-do items in the AI analysis; the "To-dos" tag in the offer list also includes schedule candidates you have not decided on, so the numbers for the same company may differ between the two places. Hovering over the "To-dos" tag here still shows the explanation "n to-dos or schedules of the AI analysis not dealt with yet", but the number does not include schedules.
+> The "To-dos" here count only the unconfirmed to-do items in the AI analysis; the "To-dos" tag in the offer list also includes schedule candidates you have not decided on, so the numbers for the same company may differ between the two places. Hovering over the "To-dos" tag here shows the explanation "To-dos of the AI analysis not dealt with yet: n".
 
 ### 13-2. The five number cards
 
@@ -5711,38 +5801,32 @@ A table grouped by the offers' "Source", with the sources that brought the most 
 > [!NOTE]
 > This is counted by the offer's **current status**. For example, if an offer once went into selection and was later rejected, its current status is "Rejected", so it is not counted in "Interview+".
 
-Source names are grouped by their exact text, so different spellings (such as "Website" and "Company website") count as two sources. Offers whose "Source" was cleared when they were added are grouped under a source row with a blank name, and that row has no clickable text.
+Source names are grouped by their exact text, so different spellings (such as "Website" and "Company website") count as two sources. Offers saved with "Source" cleared, when adding or editing them, have their source recorded as "Other" and are grouped under the "Other" row.
 
 When there are no offers at all, this shows "No data".
 
 ### 13-6. Upcoming schedule
 
-Lists the schedules from now on, from earliest to latest, **up to 8 items**.
+Lists the schedules in the calendar that have not ended yet (including ones in progress), from earliest to latest start time, **up to 8 items**.
 
 ![The "Upcoming schedule" card](images/guide/ch13-upcoming.png)
 
-The data in this card comes from each offer's "Progress log", not directly from the calendar: every entry whose time is after the current moment is listed (except status-change entries). There are two main sources:
+This card uses the same schedules as the Calendar page and the reminders, counted as follows:
 
-- Schedules. When you add a schedule (for example, on the "Schedule" tab of the detail page, or by syncing it in from an external calendar), an entry "Schedule: title" is left in the progress log automatically, timed at the schedule's start time; when you later edit the schedule, this entry changes with it.
-- Entries you added yourself in the detail page's "Progress log" with a time in the future.
-
-Because it is based on the progress log, it counts slightly differently from the calendar and the "Schedule" column of the offer list:
-
-- Only the start time is considered: schedules that have started but not yet ended are not here.
-- Schedules already marked as done, and schedules of offers whose status is already "Declined", "Rejected" or "Closed", also appear as long as their time has not come yet.
+- Only schedules not yet marked as done are listed.
+- Only schedules of offers that have not ended are listed: schedules of offers whose status is "Declined", "Rejected" or "Closed" are not here ("Accepted" ones are listed as usual).
+- Schedules that have already passed are not listed; schedules that have started but not yet ended are listed.
 - Schedules of the "Deadline" type also appear.
 
 Each item shows:
 
 | Position | Content |
 |---|---|
-| First line | The type label and the title. For a schedule, the title is "Schedule: " plus the schedule title |
+| First line | The schedule type label (such as "Interview", "Info session", "Test") and the schedule title |
 | Left of the second line | Company name |
-| Right of the second line | Date and time (when the time is exactly 0:00, such as for all-day schedules, only the date is shown) |
+| Right of the second line | Date and time (all-day schedules show "All day", and schedules timed as a deadline show "Deadline") |
 
-The type label is the progress log's type: interview schedules show "Interview", casual talks and info sessions show "Casual talk", tests and aptitude tests show "Test / coding test", and other schedules (internship, deadline, other) show "Note"; progress log entries you added yourself show the type you chose when adding them.
-
-Click any item to open that company's detail page.
+Click any item to open the "Schedule" tab of that company's detail page.
 
 When there are no schedules at all, it shows "No upcoming events. Add interview times on an offer's detail page."
 
@@ -6039,14 +6123,14 @@ At the top of the editor is this version's information: the version name on a li
 Below that come the module cards of the "Other content" section, and every field in every card can be edited:
 
 - **Shared modules**: the modules in the "Other content" section of the base version (self-PR, why this company, etc., plus any modules you added on the "Entry sheets" page). They have a **Compare with base** button at the top right of the card.
-- **Modules for this company only**: modules that belong to this company only. Their name is followed by a "This company only" tag, and at the top right there is a gray text button, **Delete**.
+- **Modules for this company only**: modules that belong to this company only. Their name is followed by a "This company only" tag, and at the top right there is a red text button, **Delete**.
 
 ![Shared modules and modules for this company only](images/guide/ch14-offer-es-cards.png)
 
-Typing and auto-save work the same as on the "Entry sheets" page ("Saving…" appears as soon as you type, the field is saved about 0.8 seconds after you stop typing, a failure shows "Save failed" with "Auto-save failed: …" at the bottom right, and long text boxes show a character count). When you switch to another tab or leave the detail page, the app immediately sends anything not yet saved; but unlike the "Entry sheets" page, no "Leave this page?" confirmation appears here, so if you see "Save failed", change something in that field again and wait for it to save successfully before leaving.
+Typing and auto-save work the same as on the "Entry sheets" page ("Saving…" appears as soon as you type, the field is saved about 0.8 seconds after you stop typing, a failure shows "Save failed" with "Auto-save failed: …" at the bottom right, and long text boxes show a character count). When you switch to another tab or leave the detail page, the app first sends anything not yet saved; if some content still failed to save, a "Leave this page?" confirmation appears just as on the "Entry sheets" page ("Some content failed to auto-save. Leaving will lose these changes."). Click **Cancel** to stay, or **Leave** to give up the changes that were not saved.
 
 > [!NOTE]
-> - Module names here are shown as the original text that was saved. As long as a built-in module has not been renamed, its original Japanese name is shown even in the English interface (for example "自己PR" or "志望動機および入社後に取り組みたいこと"), not the English name shown on the "Entry sheets" page. Field names inside modules ("Title", "Text", "Summary", "Details") follow the interface language as usual.
+> - As long as a built-in module has not been renamed, its name is shown in the interface language, just as on the "Entry sheets" page (for example "Self-PR"); field names inside modules ("Title", "Text", "Summary", "Details") also follow the interface language.
 > - "Basic information", "Education" and "Qualifications and awards" are not shown here. They are the same for every company; edit them on the "Entry sheets" page.
 > - If the "Other content" section of the "Entry sheets" page has no modules at all, this shows "The ES has no "Other content" fields yet. Add them on the ES page first.".
 > - You cannot rename modules or change their order here; the names and order of shared modules follow the "Entry sheets" page.
@@ -6184,7 +6268,7 @@ After deletion:
 - **No history**: each field keeps only its current text; there is no change history and no undo (in an input box you can undo what you just typed with the browser's own Ctrl + Z, but not after you leave the page). Before a major rewrite, copy the original somewhere else.
 - **Changing the base version does not change company versions**: after you edit the base version, existing company versions are not updated automatically. To bring them in line, go to that company's "ES" tab and overwrite field by field with "Compare with base", or delete it and create it again.
 - **Deleting a shared card affects every version**: deleting an education card or a module card on the "Entry sheets" page also deletes the matching content in every company version.
-- **Delete an offer's company version before deleting the offer**: when you delete an offer, its company version is not deleted with it, but afterwards it can no longer be opened or deleted from the interface. If that version's status is still "Draft" and it has a deadline, its "ES deadline" mark stays in the calendar for good (clicking it only opens the "Entry sheets" page). So when you are sure you want to delete an offer, first go to its "ES" tab and click **Delete this version**, then delete the offer.
+- **Deleting an offer also deletes its company version**: when you delete an offer, this company's version (together with its modules for this company only) is deleted with it, and the matching "ES deadline" mark on the calendar disappears as well; the base version is not affected. If you want to keep a copy of the content, copy it out before deleting the offer.
 - **Do not edit the same field in two windows at once**: each field keeps whatever was saved last, and the old content in the other window does not refresh by itself.
 - **Write the content in Japanese**: field names in the interface follow the interface language, but the ES content is for the company to read, and AI-written content is always in Japanese too.
 - **Where the data is kept**: ES content is stored on your computer like all other data; see [16-1 Where the data is stored](#16-1-where-the-data-is-stored).
@@ -6490,7 +6574,7 @@ Its location is `backend/data/` inside the app folder.
 This folder is created automatically the first time the app starts. Updating the app does not touch it.
 
 > [!NOTE]
-> If you set the environment variable `OFFER_DB` when starting (see [3-8 Optional environment variables](#3-8-optional-environment-variables)), the database `offers.db` and the two folders `images/` and `logos/` are stored at the location you specified instead, while the other files stay in `backend/data/`. In that case, include both places when backing up, moving or resetting as described in this chapter.
+> If you set the environment variable `OFFER_DB` when starting (see [3-8 Optional environment variables](#3-8-optional-environment-variables)), the database `offers.db` and the three folders `images/`, `logos/` and `outbox_files/` are stored at the location you specified instead, while the other files stay in `backend/data/`. In that case, include both places when backing up, moving or resetting as described in this chapter.
 
 ### 16-2. What is in the data folder
 
@@ -6604,9 +6688,9 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 |---|---|
 | Downloading Python / Node.js fails at startup (the window shows `[ERROR] Download failed. Check the network and start again.` or similar) | Check your network and start again. You can also install Python 3.10 or later and Node.js 20.19 or later (20.x) or 22.12 or later yourself; the start script will use them directly. |
 | <http://localhost:10010> does not open in the browser | Make sure the startup window already shows `Frontend:  http://localhost:10010`. If not, look at the line starting with `[ERROR]` in the window and follow [3-5 If the app fails to start](#3-5-if-the-app-fails-to-start). |
-| The page opens, but "Welcome" never appears, or "Failed to load: …" appears at the bottom right | The backend is not ready yet (the first start is slower). Wait a moment and reload the page; if it does not work for a long time, look at the error in the startup window. |
+| The page opens, but "Welcome" never appears, or "Cannot reach the backend: …" or "Failed to load: …" appears | The backend is not ready yet (the first start is slower). "Welcome" pops up automatically once the backend is ready; on other pages, wait a moment and reload. If it does not work for a long time, look at the error in the startup window. |
 | The startup window shows `Port 10011 is held by ...` | Normal: the start script is cleaning up a backend that was not shut down properly last time. |
-| The frontend fails to start because port 10010 is in use | Close the program using it (usually another Offer Tracker window that is already open), then start again. |
+| The start window shows `[ERROR] Port 10010 is already in use: Offer Tracker is probably running already.` | The app is most likely already running, and the running app is not affected. Just open <http://localhost:10010> in the browser; if you want to restart, close the other start window first. If it is not Offer Tracker that is using the port, close the program using it and start again. |
 | After updating yourself with `git pull`, startup complains about missing modules | The start script installs the backend components only when core components are missing, and the page components only when `frontend/node_modules` does not exist. From now on, use the update script or "Update" in the app; this time, delete `.venv` (and also `frontend/node_modules` if the page shows errors) and start again, and the start script reinstalls them. |
 | The "Update" button is gray | The latest check result was "Up to date". Click "Check for updates" first. |
 | "System" shows only a line of red text and no update button | The red text is "git was not found. Install Git to update from here" or "The app folder is not a git checkout (get it with git clone), so it cannot update itself": Git is not installed on the computer, or the app was not obtained with `git clone`. See [3-7 Updating the app](#3-7-updating-the-app). |
@@ -6614,20 +6698,20 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | "System" shows "There are N local commits that are not on GitHub; the update cannot run" | There are commits you made yourself locally that diverge from the remote, and updating only supports fast-forward. Sort it out with git yourself (push, rebase or undo those commits), then update. |
 | Checking for updates shows "The current branch has no remote branch to pull from" | The git branch you are on has no matching remote branch. Switch back to a branch with a remote (e.g. `git checkout main`) and check again. |
 | "System" shows "Checking for updates failed at …: …", or "The update timed out. Check the network and try again" appears | Usually GitHub cannot be reached. Check your network and click "Check for updates" to try again; when the automatic check fails, it tries again in the next cycle. |
-| "The code was updated, but installing dependencies (pip) failed: …" or "… (npm) failed: …" appears | The program files have been updated, but the new components were not installed. Close the app; if pip failed, delete `.venv`, if npm failed, delete `frontend/node_modules`; then run the start script again and it reinstalls them. |
+| "The code was updated, but installing dependencies (pip) failed: …" or "… (npm) failed: …" appears | The program files have been updated, but the new components were not installed, and neither the update script nor the start script installs them for you. Close the app and install them by hand in the app folder: if pip failed, run `.venv\Scripts\python.exe -m pip install -r backend/requirements.txt` (Windows) or `.venv/bin/python -m pip install -r backend/requirements.txt` (macOS); if npm failed, go into the `frontend` folder and run `npm install`. Then run the start script again. |
 | After updating, "The backend did not restart by itself. Close the app and run the start script again" or "The code was updated, but the backend must be restarted: close the app and run the start script again" appears | Quit the app and run the start script again. |
 | "System" shows "The backend was not started by the start script, so the app has to be restarted by hand after an update" | The backend was not started with `windows-start.bat` / `mac-start.sh`, so it cannot restart automatically after an update. Restart the app yourself after the update, or start it with the start script instead. |
 | "Frontend dependencies changed. If the page looks wrong, run the start script again" appears | The update brought new page components. If the page looks fine, there is nothing to do; if it looks wrong, quit the app and run the start script again. |
 | I clicked "Later", but the "↑" on "Settings" is still there | Normal. "Later" only hides the notice in the sidebar; the "↑" goes away once the update is done. |
 | With "Update automatically" on, a sync or AI analysis was cut off midway | Automatic updates check on the "Check for updates automatically" cycle, and when a new version is found it is installed immediately and the backend restarts. If that bothers you, turn it off and update by hand at a time you choose. |
-| The "Update automatically" switch cannot be clicked | It shows "Turn on "Check for updates automatically" first" below: set "Check for updates automatically" to a cycle first. |
+| The "Update automatically" switch is grayed out and cannot be clicked | It shows "Turn on "Check for updates automatically" first" below: set "Check for updates automatically" to a cycle first. |
 | Other devices on the same Wi-Fi can open my app | The app is open to the local network and has no login password. Be careful on public networks; see [3-9 Security notes](#3-9-security-notes). |
 
 ### 17-2. First-run setup and the interface
 
 | Symptom | Cause and what to do |
 |---|---|
-| The "Welcome" screen is in Japanese and I cannot read it | This screen is always in Japanese when it first appears. Click "English", and the interface switches immediately. |
+| The "Welcome" screen is in Japanese and I cannot read it | If this browser has never saved an interface language, the screen appears in Japanese at first. Click "English", and the interface switches immediately. |
 | I chose the wrong language | Change it under "Interface language" and "AI output language" in "Settings" → "General". |
 | After switching browsers, the interface language changed or the sidebar is expanded again | These preferences are kept only in the browser; a browser where no interface language has been chosen first follows the "AI output language". Choose the interface language again in "Settings" → "General". |
 | I changed the "AI output language", but earlier analyses and reports are still in the old language | It only applies to results generated from then on. For research, click "Re-run research"; AI analysis rereads everything on the next analysis (click "Redo all" if there are no new messages); for videos, click "↻ Analyze again". |
@@ -6639,9 +6723,9 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | Symptom | Cause and what to do |
 |---|---|
 | The Settings page shows "This AI is not set up yet: sign in or enter an API key below", or elsewhere you see "DeepSeek API key is not set. …" or "Not signed in to ChatGPT. …" | Enter an API key, or sign in with ChatGPT, in "Settings" → "AI model". See [6-6 AI model](#6-6-ai-model). |
-| ChatGPT sign-in fails with "ChatGPT sign-in failed: ports 1455 / 1457 are in use (is a Codex login open?)" | Signing in uses port 1455 or 1457 on your computer. If another program's sign-in page (such as Codex) is open, close it and try again. |
+| Clicking "Sign in with ChatGPT" shows "Cannot start the ChatGPT sign-in: local ports 1455 / 1457 are in use (is a Codex sign-in still open?). Close it and try again" | Signing in uses port 1455 or 1457 on your computer. If another program's sign-in page (such as Codex) is open, close it and try again. |
 | "Waiting for sign-in…" turned back into "Sign in with ChatGPT" by itself | The page waits for at most 10 minutes. Click "Sign in with ChatGPT" again. |
-| "The ChatGPT sign-in has expired. Sign in again on the Settings page." appears | Go to "Settings" → "AI model" and click "Sign in with ChatGPT" to sign in again (if the button is not there, click "Sign out" first). |
+| "The ChatGPT sign-in has expired. Sign in again on the Settings page." appears | Go to "Settings" → "AI model" and click "Sign in with ChatGPT" to sign in again (when the sign-in expires, the app has already forgotten it, so the button is shown again). |
 | Clicking "Sign in with ChatGPT" or "Connect Google Calendar" does nothing, and "The browser blocked the pop-up; allow it and try again" appears | Allow pop-ups for this page in the browser and try again. |
 | After testing, "Test failed; see "Test result" for details" appears, with "Chat" ✓ but "Web search" ✗ | Features such as AI analysis work, but company research cannot run. Deal with the cause shown in "Test result". |
 | The API key I entered has no effect, and below it says "(from the DEEPSEEK_API_KEY environment variable, which takes precedence over this setting)" | The environment variable takes priority over the Settings page. Remove the environment variable or change its value. |
@@ -6680,7 +6764,7 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | I cannot find a save button in the schedule window | Schedules are saved automatically; shortly after a change, "Saved automatically" appears, and you can just close the window. |
 | The schedule window shows "Please choose a company", "Please enter a start time", "Please enter the start time of day" or "The end cannot be before the start" | Nothing is saved automatically in this state. It is saved only after you fix what the message says. |
 | I changed something casually in the "Add schedule" window and, without clicking save, ended up with an extra schedule | The window saves automatically: a schedule is created as soon as anything changes, and if the title is empty the type name is used as the title. Open that schedule and click "Delete". |
-| Uploading shows "Images must be 20 MB or smaller", "Videos must be 4 GB or smaller", or "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV audio are supported" | Compress the file, or convert it to one of the formats listed in the message. |
+| Uploading shows "Images must be 20 MB or smaller", "Videos must be 4 GB or smaller", or "Only PNG / JPEG / GIF / WebP / BMP images, MP4 / WebM / MOV / MKV videos and MP3 / M4A / WAV / OGG / WebM audio are supported" | Compress the file, or convert it to one of the formats listed in the message. |
 | Uploading shows "Upload failed: the backend cannot be reached" | The app's backend is not running or is restarting. Make sure the startup window is still open, and upload again a little later. |
 | Dragging in a PDF or Word file does nothing | The "Images / Videos" tab only accepts images, videos and audio; other files are ignored without any message. |
 | Pasting a screenshot with Ctrl + V does nothing | Paste-to-upload does not trigger while the cursor is in an input box. Click an empty part of the page first. |
@@ -6700,11 +6784,11 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | "No web pages about this company were found, so no result was saved. Check that the company name is correct." appears | Change the company name to its full official name and try again. |
 | "DeepSeek Search is unreachable right now. Check your network and try again in a few minutes." or "… web search is not available right now. Check your network or quota and try again in a few minutes." appears | The web search step failed; the existing report is not affected. Try again in a few minutes; if it keeps failing, go to "Settings" → "AI model", click "Test", and look at the reason for the "Web search" item. |
 | "The AI could not read anything from the pages found (rate limit or a broken connection), so no result was saved and the previous one is kept. Please try again later." appears | As the message says, click "Re-run research" again a little later. |
-| "A background check for this company is already running" or "A batch background check is already running" appears | Research for the same company is already running (companies with the same name share one report), or queued research from the list has not finished. Wait for it to complete. |
+| "A background check for this company is already running", "This company is already being researched. Try again later." or "A batch background check is already running" appears | Research for the same company is already running (companies with the same name share one report), or queued research from the list has not finished. Wait for it to complete. |
 | A row in the Offer list has no "Research" button | Companies that already have a total score do not show this button. Open the detail page and click "Re-run research". |
 | I set a "Most wanted company", but the scores did not change, and below it says "This company has no research total yet. Scores are scaled against it once its research is done." | That company has no research total score yet. Set up the AI first, then click "View" to go to the benchmark research page and run the research. The company name must be written exactly as in the offer for the report to be shared. |
 | With "Auto company research" on, older offers were not researched | It only applies to offers added after you turned it on, whose status is still active and whose company has no report yet. For older offers, click "Research" in the list. |
-| After turning on "Auto-analyze mail", the AI was suddenly called many times | Once turned on, it analyzes every company that still has unanalyzed messages or mail, once per company. |
+| After turning on "Auto-analyze mail and messages", the AI was suddenly called many times | Once turned on, it analyzes every company that still has unanalyzed messages or mail, once per company. |
 | Automatic research or analysis failed, but I saw no message | Failure messages only pop up if the matching page is open at that moment. The reason a research run failed can be seen under "AI log" in that company's "Company research"; AI analysis failures leave no record, so run it once more by hand in that company's "AI analysis" to see the reason. |
 | Clicking "Analyze" shows "This company has no messages or mail to analyze yet" | AI analysis reads the site messages from sync and the mail assigned to this company. Sync first, or assign mail to it on the "Mail" page. |
 | The "Analyze new" button is gray | There are no new messages or mail. To reread everything, click "Redo all". |
@@ -6737,12 +6821,12 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | A mail was assigned to the wrong company automatically | Choose the correct company in the drop-down. Once you have decided by hand, the app will not change that mail automatically again. |
 | A mail clearly from a company was not assigned automatically | It is not assigned automatically when the company name is too short (fewer than 2 kanji or kana, or fewer than 3 English letters) or when one mail points to several companies. Assign it by hand once, and later mail from the same sender follows; the exception is the shared addresses of job sites, whose mail is assigned automatically only when the company name appears in the subject, the sender name or the start of the text. |
 | Excluding a sender shows "… is a public mail provider and cannot be excluded as a whole. Exclude the specific address instead" | Public mail domains (such as gmail.com) cannot be excluded as a whole domain. Exclude the specific address instead (in the exclude window, choose "Only this address: …"). |
-| I clicked send and changed my mind | Within the undo time (5 seconds by default), click "Undo" in the message; a scheduled mail can be cancelled before its time by clicking "Cancel send" under "Scheduled". Otherwise it cannot be taken back. |
-| Clicking "Undo" or "Cancel send" shows "This mail has started to go out; it is too late to undo" | The undo time has passed and the mail is being sent; it cannot be taken back. |
+| I clicked send and changed my mind | Within the undo time (5 seconds by default), click "Undo" in the message; a scheduled mail can be put back into the drafts before its time by clicking "Back to drafts" under "Scheduled". Otherwise it cannot be taken back. |
+| Clicking "Undo" or "Back to drafts" shows "This mail has started to go out; it is too late to undo" | The undo time has passed and the mail is being sent; it cannot be taken back. |
 | A scheduled mail was not sent on time | It is only sent while the app is running. If the app was closed at that time, it is sent the next time the app starts. |
 | Scheduling a site message shows "To send a message at a set time, enter the … account and password in Settings first (it runs in the background, nobody can log in by hand)" | Save this site's account and password in "Settings" → "Job sites", or send it right away instead. |
 | It shows "The app was closed while this was being sent, so it may or may not have gone out. Check your mailbox or the site before deciding to send it again" | First check Gmail's "Sent" or the site, then decide whether to send it again. |
-| A failed send never went out | Failed sends are not retried automatically. Open it from the "Drafts" tab on the Mail page and send it again, or click "Send again" in the "Drafts & sending" panel. |
+| A failed send never went out | Failed sends are not retried automatically (while the page is open, "The mail “subject” was not sent: …" pops up at the bottom right). Open it from the "Drafts" tab on the Mail page and send it again, or click "Send again" in the "Drafts & sending" panel. |
 | Sending failed with the reason "The attached files of this mail are missing, so it was not sent. Open it and attach them again: …" | The mail was not sent. Open it, add the attachments again, then send. |
 | The "Send" button cannot be clicked | There must be at least one recipient, and attachments must total no more than 25 MB (beyond that it shows "The attachments add up to …, more than Gmail’s 25 MB limit. Remove some"). The AI reply window also requires both subject and text to be non-empty, and a scheduled send time must be later than now. |
 | Sending shows "“…” is not a valid mail address" or "The mail has no subject, text or attachment, so it cannot be sent" | Correct the wrong address in To, Cc or Bcc; there must be at least one of subject, text or attachment. |
@@ -6757,7 +6841,7 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 
 | Symptom | Cause and what to do |
 |---|---|
-| I cannot find an "Enable desktop notifications" button, and there are no desktop notifications | The app has no such switch. In the browser's site settings, set "Notifications" for this app's address to "Allow", then reload the page. Reminders at the bottom right of the page need no setup. |
+| No desktop notifications | On the "Calendar" page, click the **🔔 Enable desktop notifications** button in the toolbar to turn them on; see [12-4 Reminders and desktop notifications](#12-4-reminders-and-desktop-notifications). If you refused notifications in the browser before, clicking the button does not ask again; in the browser's site settings, set "Notifications" for this app's address to "Allow", then reload the page. Reminders at the bottom right of the page need no setup. |
 | A schedule's time came but there was no reminder | Reminders are only sent while the app page is open in the browser, and checked about once a minute; for a schedule without an end time, if you open the page more than 15 minutes after it started, the reminder is not sent late. Also check whether the schedule is set to "No reminder", whether it is marked done, and whether the company is already "Declined / Rejected / Closed". |
 | The same reminder popped up again | The record of what has already been reminded is kept in the current browser. After switching browsers, clearing browser data, or changing the schedule's time or reminder setting, you are reminded once more. |
 | Reminders for all-day or deadline schedules pop up in the middle of the night | They are calculated from 0:00 on that day, so "1 h before" means 23:00 the day before. To be reminded during the day, change it to a schedule with a specific time. |
@@ -6766,7 +6850,7 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | Clicking "Connect Google Calendar" shows "Enter the Google OAuth client ID first" | First fill in the client ID and client secret in "Settings" → "Calendar sync"; for how to get them, see [6-5 Calendar sync](#6-5-calendar-sync). |
 | Connecting iCloud shows "Calendar sign-in failed: check the account and app-specific password, or connect again" | Make sure you entered your Apple ID and an **app-specific password** (in `xxxx-xxxx-xxxx-xxxx` format), not your Apple ID password. |
 | The sync result shows "Not synced: pick the calendar to sync with first" | It is connected but no calendar is chosen yet. Choose a calendar under "Sync with", or choose "New calendar" to create one. |
-| I changed or added events in my phone's calendar, but nothing changed in the app | The app does not pull on a schedule. Go to "Settings" → "Calendar sync" and click "Sync now". |
+| I changed or added events in my phone's calendar, but nothing changed in the app | "Scheduled sync" is off by default. Go to "Settings" → "Calendar sync" and click "Sync now", or set "Scheduled sync" to an interval. |
 | Events I created in my phone's calendar were not imported into the app | The title must contain the company name of one of your offers; repeating events are not imported; the event must be in the calendar chosen under "Sync with"; and its start must be between 30 days ago and 365 days ahead. |
 | Schedules in the app disappeared by themselves | When the matching event is deleted in the external calendar, the schedule in the app is also deleted on sync, and it cannot be recovered. |
 | A schedule without an end time became 1 hour long in Google / iCloud | Events in external calendars must have an end time, so the app writes it as 1 hour. In the app it still has no end time. |

@@ -21,14 +21,14 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
-from .database import DATA_DIR, add_coded_event, connect, get_db, get_settings, now_iso
+from .database import DATA_DIR, DB_PATH, add_coded_event, connect, get_db, get_settings, now_iso
 from .gmail_sync import kick as gmail_kick
 from .mail import (ATTACH_LIMIT, OUTBOX_VIEWS, address_list, check_size, decode_files, fetch_mail, original_files, require_login,
                    send_and_store)
 from .mail_reply import draft_of, entries, fmt, from_name, signature_block, with_headers
 from .mail_style import example_part, learn_soon, record_sample, style_prompt
 from .mailbox import MailError
-from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis
+from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis, set_confirmed
 from .research import ResearchError, _chat, model_name
 from .schemas import OutboxDraftIn, OutboxIn, ReplyDraftIn
 from .sync import JOBS
@@ -46,7 +46,9 @@ OTHER_ITEMS = 4  # the newest items of the other channel (messages for a mail, m
 OTHER_CHARS = 1200
 ITEM_CHARS = 3000
 ANALYZE_WAIT = 5 * 60  # seconds the AI 分析 after a send waits for one of the company that is under way
-FILES_DIR = DATA_DIR / "outbox_files"  # <outbox id>/<file id>: the attachments of a reply until it went out
+# <outbox id>/<file id>: the attachments of a reply until it went out. Beside the database, as images/ and logos/: the outbox ids
+# are those of that database, so another one (OFFER_DB) must not share the folder (without OFFER_DB it is DATA_DIR/outbox_files)
+FILES_DIR = DB_PATH.parent / "outbox_files"
 _stop = threading.Event()
 _thread: threading.Thread | None = None
 
@@ -515,17 +517,24 @@ def queue(db: sqlite3.Connection, offer_id: int | None, payload: OutboxIn) -> di
     to_addr, cc_addr, bcc_addr, new = mail_fields(payload, before, strict=True)
     due = (send_at if later else now + timedelta(seconds=undo)).isoformat(timespec="seconds")
     ai = json.dumps({"draft": payload.ai_draft, "tunes": payload.ai_tunes}, ensure_ascii=False) if payload.ai_draft.strip() else None
+    # the 关联待办 is kept with the draft meta: it is confirmed when the reply has gone out (deliver), and stays linked when the
+    # reply is taken back to the drafts
+    meta = json.loads(draft["draft"]) if draft is not None and draft["draft"] else {}
+    if payload.action_id or "action_id" in payload.model_fields_set:
+        meta["action_id"] = payload.action_id or None
+    meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
     values = (offer_id, payload.kind, payload.ref_id, mail_mode(payload), to_addr, cc_addr, bcc_addr, int(payload.quote),
-              int(payload.forward_files), subject, in_reply_to, payload.html if payload.kind == "mail" else "", body, due, ai)
+              int(payload.forward_files), subject, in_reply_to, payload.html if payload.kind == "mail" else "", body, due, ai, meta_json)
     if draft is not None:
         outbox_id = draft["id"]
         db.execute("UPDATE outbox SET offer_id = ?, kind = ?, ref_id = ?, mode = ?, to_addr = ?, cc_addr = ?, bcc_addr = ?, quote = ?,"
-                   " forward_files = ?, subject = ?, in_reply_to = ?, html = ?, body = ?, send_at = ?, ai = ?, status = 'pending',"
+                   " forward_files = ?, subject = ?, in_reply_to = ?, html = ?, body = ?, send_at = ?, ai = ?, draft = ?, status = 'pending',"
                    " error = NULL WHERE id = ?", (*values, outbox_id))
     else:
         outbox_id = db.execute(
             "INSERT INTO outbox (offer_id, kind, ref_id, mode, to_addr, cc_addr, bcc_addr, quote, forward_files, subject, in_reply_to,"
-            " html, body, send_at, ai, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*values, now_iso())).lastrowid
+            " html, body, send_at, ai, draft, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (*values, now_iso())).lastrowid
     store_files(db, outbox_id, before, payload.keep_files if payload.kind == "mail" else [], new)
     db.commit()
     if not later:
@@ -629,6 +638,18 @@ def unsend_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
     return outbox_row(db, outbox_id)
 
 
+@router.post("/outbox/{outbox_id}/send-now")
+def send_now_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """立即发送: a waiting reply goes out now instead of at its time (no 撤销发送 wait: the user just confirmed it). Returns it."""
+    if not db.execute("UPDATE outbox SET send_at = ? WHERE id = ? AND status = 'pending'", (now_iso(), outbox_id)).rowcount:
+        if db.execute("SELECT 1 FROM outbox WHERE id = ?", (outbox_id,)).fetchone():
+            raise HTTPException(409, detail={"code": "reply.too_late"})
+        raise HTTPException(404, detail={"code": "reply.not_found"})
+    db.commit()
+    threading.Thread(target=dispatch_due, daemon=True).start()
+    return outbox_row(db, outbox_id)
+
+
 @router.delete("/outbox/{outbox_id}", status_code=204)
 def delete_outbox(outbox_id: int, db: sqlite3.Connection = Depends(get_db)):
     """Cancels a waiting reply, or clears a finished one. One that is being sent cannot be taken back."""
@@ -707,8 +728,7 @@ def run_chrome(db: sqlite3.Connection, source: str, module: str, log_name: str, 
     outcome = None
     with open(log_path, "w", encoding="utf-8") as log:
         proc = subprocess.Popen(
-            # in the exe sys.executable is the program itself: launcher.py takes over --run-module (see sync/base.py)
-            [sys.executable, "--run-module", module] if getattr(sys, "frozen", False) else [sys.executable, "-m", module],
+            [sys.executable, "-m", module],
             cwd=BACKEND_DIR, env=env, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8")
         timer = threading.Timer(SEND_TIMEOUT, stop_tree, (proc,))
         timer.start()
@@ -747,7 +767,7 @@ def deliver_message(db: sqlite3.Connection, row) -> None:
     try:  # the sent message joins the company's thread at once; the next sync finds it on the site and takes this row over
         db.execute(
             "INSERT OR IGNORE INTO messages (offer_id, source, external_id, direction, sender, body, sent_at, fetched_at, unread)"
-            " VALUES (?, ?, ?, 'out', '我', ?, ?, ?, 0)",
+            " VALUES (?, ?, ?, 'out', '', ?, ?, ?, 0)",  # no name: the page shows 'me' in the user's language
             (row["offer_id"], source, f"{SENT_PREFIX}{row['id']}", row["body"], now_iso(), now_iso()))
     except sqlite3.Error:
         traceback.print_exc()
@@ -778,6 +798,19 @@ def analyze_after_send(offer_id: int) -> None:
         traceback.print_exc()
     finally:
         db.close()
+
+
+def confirm_linked(db: sqlite3.Connection, row) -> None:
+    """The 关联待办 of a reply that went out is 已确认 now (a reply taken back, cancelled or failed leaves it open)."""
+    action_id = (json.loads(row["draft"]) if row["draft"] else {}).get("action_id")
+    if not action_id or row["offer_id"] is None:
+        return
+    try:
+        set_confirmed(db, row["offer_id"], action_id, now_iso())
+    except HTTPException:  # the analysis was made again without that to-do: nothing to confirm
+        pass
+    except Exception:  # noqa: BLE001  the reply went out all the same
+        traceback.print_exc()
 
 
 def deliver(outbox_id: int) -> None:
@@ -826,6 +859,8 @@ def deliver(outbox_id: int) -> None:
                 add_coded_event(db, row["offer_id"], "message", code, now_iso(), {}, note=row["body"][:300])
             if row["kind"] in ("mail", "message") and row["ai"]:
                 record_sample(db, offer_id, row["kind"], json.loads(row["ai"]), row["body"])
+            if row["kind"] in ("mail", "message"):
+                confirm_linked(db, row)  # commits with the rest: the page sees 'sent' and the to-do confirmed together
         db.commit()
         if not error and row["ai"]:
             learn_soon()

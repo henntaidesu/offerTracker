@@ -3,9 +3,10 @@ it brings along, decodes any format: no ffmpeg needed), and the transcript goes 
 which says what the video is about: what kind of video it is, a summary, the key points with the time they come up, what the user
 should note, and questions worth asking the company.
 
-The speech model (settings page: whisper_model) is downloaded once into data/whisper/<model>. One transcription runs at a time,
-since it takes every CPU core: the others wait as queued. The transcript is kept, so analyzing again (another AI, another language)
-only repeats the AI call; full=true transcribes again too. A run can be stopped while it waits or transcribes.
+The speech model (settings key whisper_model; the settings page has no picker, so it stays small) is downloaded once into
+data/whisper/<model>. One transcription runs at a time, since it takes every CPU core: the others wait as queued. The transcript
+is kept, so analyzing again (another AI, another language) only repeats the AI call; full=true transcribes again too. A run can
+be stopped while it waits or transcribes; stopped during the AI call, its answer is dropped.
 
 Saved per file (media_analyses): transcript [{start, end, text}] (seconds), language, duration, whisper_model,
 result {kind, summary, points: [{title, detail, time, at}], tips, questions, actions} (at = time in seconds or None), model, error, created_at.
@@ -109,7 +110,7 @@ def _stage(job: dict, stage: str, progress: float | None = None) -> None:
 
 
 def _model(name: str, job: dict):
-    """The speech model, downloaded on first use; int8 on the CPU (a GPU needs CUDA libraries the exe does not ship)."""
+    """The speech model, downloaded on first use; int8 on the CPU (a GPU would need extra CUDA libraries)."""
     from faster_whisper import WhisperModel
     from faster_whisper.utils import download_model
 
@@ -239,17 +240,26 @@ def _run(image_id: int, job: dict, lang: str, full: bool) -> None:
         image = fetch_media(db, image_id)
         company = db.execute("SELECT company FROM offers WHERE id = ?", (image["offer_id"],)).fetchone()["company"]
         saved = saved_analysis(db, image_id)
-        if full or saved is None or saved["transcript"] is None:
-            with _transcribing:
+        # an empty transcript (nothing recognized last time) is transcribed again rather than failing for good
+        if full or saved is None or not saved["transcript"]:
+            while not _transcribing.acquire(timeout=0.5):  # queued: a stop takes effect while it waits, too
+                if job["cancel"].is_set():
+                    raise Cancelled
+            try:
                 transcript, language, duration = transcribe(IMAGES_DIR / image["filename"], job["model"], company, job)
+            finally:
+                _transcribing.release()
+            # an earlier analysis stays until the new one is saved: a stop (or failure) in the AI step does not lose it
             _save(db, image_id, transcript=json.dumps(transcript, ensure_ascii=False), language=language, duration=duration,
-                  whisper_model=job["model"], result=None, error=None)
+                  whisper_model=job["model"], error=None, **({} if transcript else {"result": None}))
         else:
             transcript, language, duration = saved["transcript"], saved["language"], saved["duration"]
         if not transcript:
             raise MediaError("media.no_speech")
         _stage(job, "analyze")
         result, model = summarize(company, image["name"], transcript, language, duration, lang)
+        if job["cancel"].is_set():  # stopped while the AI was answering: its answer is dropped
+            raise Cancelled
         _save(db, image_id, result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
         try:  # what the video asks the user to do goes among the company's to-dos (AI 分析 of the 消息 / 邮件 tabs)
             add_media_actions(image["offer_id"], image_id, result["actions"], lang)
@@ -284,7 +294,8 @@ def start(image_id: int, lang: str, full: bool, whisper_model: str) -> None:
 
 
 def cancel(image_id: int) -> None:
-    """Stops the run of this file, if one is under way (it ends at the next segment; a model download is finished first)."""
+    """Stops the run of this file, if one is under way (it ends at the next segment; a model download is finished first;
+    during the AI call the run ends when the answer comes, which is then dropped)."""
     with _jobs_lock:
         if job := _jobs.get(image_id):
             job["cancel"].set()

@@ -15,6 +15,8 @@ const props = defineProps({
 const { t, te } = useI18n()
 
 const SUMMARY = 'research.stage_summarize'
+// initials on the answer's avatar, by the AI that wrote it (aiProviderName)
+const AVATAR = { DeepSeek: 'DS', ChatGPT: 'GPT', Gemini: 'GM', AI: 'AI' }
 const filter = ref('all')
 const prompts = reactive({}) // call id -> full messages, once expanded
 const promptOpen = reactive({})
@@ -113,7 +115,7 @@ watch(
 
         <!-- how it reasoned -->
         <div class="msg ai">
-          <div class="avatar">DS</div>
+          <div class="avatar" :title="aiProviderName(c.model)">{{ AVATAR[aiProviderName(c.model)] }}</div>
           <div class="body">
             <div v-if="c.reasoning || thinking(c)" class="think">
               <button class="thead small" @click="thinkOpen[c.id] = !isThinkOpen(c)">

@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "FAILED="
 echo ========================================
 echo   Offer Tracker - dev startup
 echo ========================================
@@ -87,6 +88,16 @@ if errorlevel 1 (
 )
 for /f "delims=" %%v in ('node --version') do echo Using node: %%v
 
+rem ---- already running? ----
+rem A second start would stop the running backend and then fail on the frontend port, leaving nothing working.
+netstat -ano | findstr ":%WEB_PORT% " | findstr LISTENING >nul 2>&1
+if not errorlevel 1 (
+    echo [ERROR] Port %WEB_PORT% is already in use: Offer Tracker is probably running already.
+    echo         Open http://localhost:%WEB_PORT% in the browser, or close the other start window first.
+    pause
+    exit /b 1
+)
+
 rem ---- stale backend ----
 rem A backend left over from a killed window still holds the port, and the new one would fail to bind.
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do (
@@ -96,12 +107,40 @@ for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LIS
 
 rem ---- backend ----
 echo [1/2] Starting backend ^(uvicorn :%API_PORT%^) ...
+rem this file appears when the backend process ends, so a crash during startup is noticed below
+set "BACKEND_EXITED=%TEMP%\offertracker-backend-%RANDOM%%RANDOM%.exited"
+if exist "%BACKEND_EXITED%" del "%BACKEND_EXITED%"
 pushd "%BACKEND%"
 rem serve.py runs uvicorn and starts it again after the update button (settings page) has pulled an update
-start "OfferTracker-Backend" /b "%PY%" serve.py --host 127.0.0.1 --port %API_PORT%
+start "OfferTracker-Backend" /b cmd /c ""%PY%" serve.py --host 127.0.0.1 --port %API_PORT% & type nul > "%BACKEND_EXITED%""
 popd
 
-timeout /t 2 /nobreak >nul
+rem wait until it answers (the first start imports faster-whisper etc. and can take a while); stop if it crashed
+set /a WAITED=0
+<nul set /p "=    waiting for backend"
+:wait_backend
+if exist "%BACKEND_EXITED%" (
+    del "%BACKEND_EXITED%" >nul 2>&1
+    echo.
+    echo [ERROR] Backend exited during startup, see the traceback above.
+    pause
+    exit /b 1
+)
+"%CURL%" -s --noproxy "*" --max-time 2 -o nul "http://127.0.0.1:%API_PORT%/api/settings" >nul 2>&1
+if not errorlevel 1 (
+    echo  ok
+    goto :backend_ready
+)
+set /a WAITED+=1
+if %WAITED% geq 120 (
+    echo.
+    echo [!] Backend has not answered after 120 seconds, starting the frontend anyway ...
+    goto :backend_ready
+)
+<nul set /p "=."
+timeout /t 1 /nobreak >nul
+goto :wait_backend
+:backend_ready
 
 rem ---- frontend ----
 echo [2/2] Preparing frontend dev server ...
@@ -112,6 +151,7 @@ if not exist "node_modules" (
     if errorlevel 1 (
         echo [ERROR] npm install failed. Check the network or package.json
         popd
+        set "FAILED=1"
         goto :stop_backend
     )
 )
@@ -125,12 +165,31 @@ echo ========================================
 echo.
 
 call npm run dev
+set "DEV_RC=%ERRORLEVEL%"
+rem stopping with Ctrl+C ends it with STATUS_CONTROL_C_EXIT (or 130 from node): a normal stop, not an error
+if "%DEV_RC%"=="-1073741510" set "DEV_RC=0"
+if "%DEV_RC%"=="3221225786" set "DEV_RC=0"
+if "%DEV_RC%"=="130" set "DEV_RC=0"
+if not "%DEV_RC%"=="0" (
+    echo.
+    echo [ERROR] The frontend dev server stopped with an error, see the messages above.
+    set "FAILED=1"
+)
 popd
 
 :stop_backend
 echo.
 echo Stopping backend on port %API_PORT% ...
 for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":%API_PORT% " ^| findstr LISTENING') do taskkill /T /F /PID %%a >nul 2>&1
+rem the backend's exit leaves its marker file behind
+timeout /t 1 /nobreak >nul
+if exist "%BACKEND_EXITED%" del "%BACKEND_EXITED%" >nul 2>&1
+rem keep the window open on an error, so it can be read (a double-clicked window closes at once otherwise)
+if defined FAILED (
+    pause
+    endlocal
+    exit /b 1
+)
 endlocal
 exit /b 0
 

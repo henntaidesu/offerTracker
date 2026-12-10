@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { api } from './api'
 import { t } from './i18n'
-import { isoDate } from './constants'
+import { daysUntil, isoDate } from './constants'
 import { toast } from './toast'
 
 // Unfinished schedules of the next 14 days, polled once a minute while the app is open. A schedule pops a toast
@@ -35,12 +35,15 @@ function writeSent(list) {
 const startMs = (s) => new Date(s.start_at).getTime()
 
 function message(s, now) {
-  const params = { company: s.company, title: s.title, time: s.start_at.slice(11, 16) }
-  if (s.due) return t('schedule.reminderDueToday', params)
-  if (s.all_day) return t('schedule.reminderToday', params)
+  // a lead of a day or more fires on an earlier day, so the text names the day instead of saying "today"
+  const days = daysUntil(s.start_at)
+  const params = { company: s.company, title: s.title, time: s.start_at.slice(11, 16), date: s.start_at.slice(5, 10).replace('-', '/'), n: days }
+  if (s.due) return t(days <= 0 ? 'schedule.reminderDueToday' : days === 1 ? 'schedule.reminderDueTomorrow' : 'schedule.reminderDueInDays', params)
+  if (s.all_day) return t(days <= 0 ? 'schedule.reminderToday' : days === 1 ? 'schedule.reminderTomorrow' : 'schedule.reminderInDays', params)
   const mins = Math.round((startMs(s) - now) / 60000)
   if (mins <= 0) return t('schedule.reminderNow', params)
-  return mins <= 90 ? t('schedule.reminderSoon', { ...params, n: mins }) : t('schedule.reminderLater', params)
+  if (mins <= 90) return t('schedule.reminderSoon', { ...params, n: mins })
+  return t(days > 0 ? 'schedule.reminderLaterOn' : 'schedule.reminderLater', params)
 }
 
 function notify(s, text) {
@@ -83,7 +86,8 @@ export async function refreshReminders() {
     return // backend not reachable right now; try again on the next tick
   }
   const today = isoDate(new Date())
-  reminders.todayCount = reminders.upcoming.filter((s) => s.start_at.startsWith(today)).length
+  // today's, and those that started earlier and are still running today
+  reminders.todayCount = reminders.upcoming.filter((s) => s.start_at.slice(0, 10) <= today).length
   check()
 }
 

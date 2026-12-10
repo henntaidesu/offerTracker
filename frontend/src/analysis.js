@@ -212,7 +212,7 @@ function refreshDone(ids = []) {
 export function jobResult(status) {
   if (!status.total) return t('analyze.all.nothing')
   const failed = status.failed.length
-  return t(`analyze.all.${status.state === 'cancelled' ? 'stopped' : 'done'}${failed ? 'Failed' : ''}`, { n: status.updated, failed })
+  return t(`analyze.all.${status.state === 'cancelled' ? 'stopped' : 'done'}${failed ? 'Failed' : ''}`, { n: status.updated, failed }, status.updated)
 }
 
 function announce(status) {

@@ -2,8 +2,7 @@
 
 Only a git checkout can be updated here. Started with windows-start.bat / mac-start.sh the backend runs under
 backend/serve.py, which starts it again after an update (``restart``); started any other way, the update still pulls
-the code, but the app has to be started again by hand. The packaged exe has no checkout and is updated by downloading
-a new release. windows-update.bat / mac-update.sh do the same update from a terminal.
+the code, but the app has to be started again by hand. windows-update.bat / mac-update.sh do the same update from a terminal.
 
 自动检查更新 (setting ``update_check``: every 1, 3 or 7 days, or off) fetches and remembers what it found, for the page
 to show; installing waits for the user to press 更新系统. With 自动更新 (setting ``auto_update``) on as well, what that
@@ -46,8 +45,6 @@ _checker: threading.Thread | None = None
 
 def unsupported() -> str | None:
     """Why this install cannot update itself, or None."""
-    if getattr(sys, "frozen", False):
-        return "frozen"
     if not shutil.which("git"):
         return "no_git"
     if not (ROOT / ".git").exists():

@@ -8,7 +8,7 @@ import { intlLocale } from '../i18n'
 import ScheduleForm from '../components/ScheduleForm.vue'
 import ScheduleEntryCard from '../components/ScheduleEntryCard.vue'
 import { SCHEDULE_MAP, daysUntil, isoDate } from '../constants'
-import { refreshReminders, reminders } from '../reminders'
+import { enableNotifications, refreshReminders, reminders } from '../reminders'
 
 const route = useRoute()
 const router = useRouter()
@@ -60,13 +60,20 @@ async function load() {
 }
 watch(rangeKey, load, { immediate: true })
 
-// date -> entries: deadlines and all-day schedules first, then by start time
+// date -> entries: deadlines and all-day schedules first, then by start time; a schedule over several days is on each
+// of them (cont = a day after its first, which sorts with the all-day ones)
 const byDay = computed(() => {
   const map = {}
   for (const d of data.value.deadlines) (map[d.date] ??= []).push({ key: `d-${d.kind}-${d.version_id ?? d.offer_id}`, deadline: d, sort: '' })
   for (const s of data.value.schedules) {
-    const sort = s.all_day ? '0' : s.start_at.slice(11, 16)
-    ;(map[s.start_at.slice(0, 10)] ??= []).push({ key: `s-${s.id}`, schedule: s, sort })
+    const first = s.start_at.slice(0, 10)
+    // a timed one ending exactly at midnight does not reach into that day
+    const last = !s.end_at ? first : !s.all_day && s.end_at.slice(11, 16) === '00:00' ? addDays(s.end_at.slice(0, 10), -1) : s.end_at.slice(0, 10)
+    for (let iso = first; iso === first || iso <= last; iso = addDays(iso, 1)) {
+      const cont = iso !== first
+      const sort = s.all_day || cont ? '0' : s.start_at.slice(11, 16)
+      ;(map[iso] ??= []).push({ key: `s-${s.id}-${iso}`, schedule: s, sort, cont })
+    }
   }
   for (const list of Object.values(map)) list.sort((a, b) => a.sort.localeCompare(b.sort))
   return map
@@ -318,6 +325,14 @@ function relDay(iso) {
   return n === 0 ? t('schedule.today') : n === 1 ? t('schedule.tomorrow') : t('schedule.inDays', { n })
 }
 
+// desktop notifications for the reminders: 'default' (not on yet) / 'granted' / 'denied' / 'unsupported'
+const notifyState = ref('Notification' in window ? Notification.permission : 'unsupported')
+const NOTIFY_TEXT = { granted: 'schedule.notifyOn', denied: 'schedule.notifyDenied', unsupported: 'schedule.notifyUnsupported' }
+async function turnOnNotifications() {
+  notifyState.value = await enableNotifications()
+  if (notifyState.value === 'denied') toast(t('schedule.notifyDenied'), 'err')
+}
+
 // the form autosaves; refresh after each save while it stays open
 async function onSaved() {
   await Promise.all([load(), refreshReminders()])
@@ -340,6 +355,8 @@ async function onSaved() {
             <h2 class="period">{{ periodTitle }}</h2>
           </div>
           <div class="head-actions">
+            <button v-if="notifyState === 'default'" class="btn sm" @click="turnOnNotifications">🔔 {{ $t('schedule.notifyEnable') }}</button>
+            <span v-else class="small notify" :class="{ on: notifyState === 'granted' }">🔔 {{ $t(NOTIFY_TEXT[notifyState]) }}</span>
             <button class="btn sm primary" @click="editing = {}">{{ $t('schedule.add') }}</button>
           </div>
         </div>
@@ -418,7 +435,7 @@ async function onSaved() {
               :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
             >
               <template v-if="e.schedule">
-                <span v-if="!e.schedule.all_day" class="num tm">{{ e.schedule.start_at.slice(11, 16) }}</span>
+                <span v-if="!e.schedule.all_day && !e.cont" class="num tm">{{ e.schedule.start_at.slice(11, 16) }}</span>
                 {{ e.schedule.company }}
               </template>
               <template v-else>⚑ {{ e.deadline.company ?? e.deadline.name }}</template>
@@ -481,6 +498,8 @@ async function onSaved() {
 <style scoped>
 .head-actions { display: flex; align-items: center; gap: 10px; }
 .small { font-size: 12px; }
+.notify { color: var(--muted); }
+.notify.on { color: var(--text-2); }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
 .side { display: flex; flex-direction: column; gap: 14px; }
 
@@ -577,7 +596,7 @@ a.entry:hover { border-color: var(--border-strong); }
 .row1 .tm { color: var(--text-2); }
 .ttl { margin-top: 3px; font-weight: 500; }
 
-/* 接下来 14 天: the rail runs through every day; a ring marks each day, a dot (the schedule's colour) each card */
+/* 接下来 7 天: the rail runs through every day; a ring marks each day, a dot (the schedule's colour) each card */
 .tl { list-style: none; margin: 0; padding: 0 0 0 22px; position: relative; }
 .tl::before { content: ''; position: absolute; left: 6px; top: 8px; bottom: 8px; width: 2px; background: var(--border-strong); border-radius: 1px; }
 .tl-day { position: relative; margin: 14px 0 8px; }

@@ -114,7 +114,7 @@ async function pollBatch() {
     } else if (batch.value.finished_at) {
       const errs = batch.value.errors
       toast(
-        errs.length ? t('offers.batchFailed', { n: errs.length, first: batchErrorText(errs[0]) }) : t('offers.batchDone', { n: batch.value.done }),
+        errs.length ? t('offers.batchFailed', { n: errs.length, first: batchErrorText(errs[0]) }) : t('offers.batchDone', { n: batch.value.done }, batch.value.done),
         errs.length ? 'err' : 'ok',
       )
     }
@@ -232,7 +232,7 @@ function scheduleHint(sc) {
               </div>
             </td>
             <td class="r num">{{ formatSalary(o) }}</td>
-            <td class="text-2">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</td>
+            <td class="text-2"><div class="clip loc">{{ [o.location, workStyleLabel(o.work_style)].filter(Boolean).join(' · ') || '—' }}</div></td>
             <td class="num text-2">{{ formatDate(o.received_at) }}</td>
             <td class="sched">
               <div v-if="o.upcoming_schedules.length" class="sched-list">
@@ -261,7 +261,7 @@ function scheduleHint(sc) {
               <span v-else-if="queuePos(o) > 0" class="queue-tag">{{ $t('offers.rowQueued', { n: queuePos(o) }) }}</span>
               <button v-else class="btn sm research-btn" @click.stop="enqueueResearch(o)">{{ $t('offers.rowResearch') }}</button>
             </td>
-            <td class="progress text-2" :title="nextActionTitle(o)">{{ o.next_action || '—' }}</td>
+            <td class="text-2" :title="nextActionTitle(o)"><div class="clip progress">{{ o.next_action || '—' }}</div></td>
           </tr>
         </tbody>
       </table>
@@ -283,25 +283,27 @@ function scheduleHint(sc) {
 .tbl { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 900px; }
 .tbl th {
   text-align: left; font-weight: 500; font-size: 12px; color: var(--muted);
-  padding: 11px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
+  padding: 11px 10px; border-bottom: 1px solid var(--border); white-space: nowrap;
 }
-.tbl td { height: 56px; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.tbl td { height: 56px; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
 .tbl tbody tr { cursor: pointer; transition: background .1s; }
 .tbl tbody tr:hover { background: var(--surface-2); }
 .tbl tbody tr:last-child td { border-bottom: 0; }
 .r { text-align: right !important; }
-.co { max-width: 300px; }
+/* widths are capped on blocks inside the cells (a table ignores max-width on a cell) so all nine columns fit at ~1360px */
 .co-line { display: flex; align-items: center; gap: 10px; }
-.co-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.co-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: 170px; }
+.clip { overflow: hidden; text-overflow: ellipsis; }
+.loc { max-width: 130px; }
 .co-tags { display: flex; justify-content: flex-start; flex-wrap: wrap; gap: 4px; }
 .company { font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.progress { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-.sched { max-width: 240px; }
+.progress { max-width: 120px; }
+.sched-list { max-width: 160px; }
 .sched-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .sched-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .sched-when { flex: none; font-weight: 600; }
 .sched-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--text-2, inherit); }
-.sched-list { display: flex; flex-direction: column; gap: 3px; }
+.sched-list { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .overdue { color: var(--danger); }
 .soon { color: var(--warn); }
 

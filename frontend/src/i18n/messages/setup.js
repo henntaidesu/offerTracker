@@ -32,7 +32,7 @@ export default {
     start: 'はじめる',
     saving: '保存中…',
     confirmTitle: '言語の確認',
-    confirm: 'AI 分析・企業リサーチなどは「{name}」で出力されます。後から設定で変更できます。よろしいですか？',
+    confirm: 'AI 分析・企業調査などは「{name}」で出力されます。後から設定で変更できます。よろしいですか？',
     confirmOk: '確定',
     done: '設定が完了しました',
   },

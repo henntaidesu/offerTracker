@@ -7,13 +7,13 @@ import MailFiles from './MailFiles.vue'
 import MailQuote from './MailQuote.vue'
 import Modal from './Modal.vue'
 import { api } from '../api'
-import { analyses, confirmAction, loadAnalysis } from '../analysis'
+import { analyses, loadAnalysis } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { formatDateTime, isoDate, localNow } from '../constants'
 import { currentLocale } from '../i18n'
 import { jaLabel } from '../jaLabels'
 import { useMailFiles } from '../mailFiles'
-import { announceQueued, refreshOutbox } from '../outbox'
+import { announceQueued, followMail, refreshOutbox } from '../outbox'
 import { toast } from '../toast'
 
 // An AI reply in two steps. First the user says what they want to answer (optional: without points the AI works out the
@@ -33,7 +33,7 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 const { t } = useI18n()
 
-const linked = ref(props.saved?.draft?.action_id ?? props.actionId ?? '') // the to-do linked; confirmed once the mail / message is queued
+const linked = ref(props.saved?.draft?.action_id ?? props.actionId ?? '') // the to-do linked; confirmed once the mail / message has gone out
 // the open to-dos of the company a new mail / message can be about
 const todos = computed(() => (analyses[props.offerId]?.actions ?? []).filter((a) => !a.confirmed_at || a.id === linked.value))
 // what POST /reply/draft returned; null while the first step is showing (a saved draft opens on the second)
@@ -237,11 +237,13 @@ async function submit() {
       ai_tunes: tunes.value,
       send_at: mode.value === 'later' ? sendAt.value : null,
       draft_id: draftId.value,
+      action_id: linked.value || null, // confirmed by the server once the reply has gone out
     })
     // sent now: it waits the 撤销发送 time first, and 撤销 puts it back on the list as a draft
-    if (mode.value === 'later') toast(t('reply.queuedLater', { time: `${when.date} ${when.time}` }))
-    else announceQueued(row, t('reply.queuedNow'), () => refreshOutbox(props.offerId))
-    if (linked.value) await confirmAction(props.offerId, linked.value)
+    if (mode.value === 'later') {
+      toast(t('reply.queuedLater', { time: `${when.date} ${when.time}` }))
+      followMail(row)
+    } else announceQueued(row, () => refreshOutbox(props.offerId))
     await refreshOutbox(props.offerId)
     emit('close')
   } catch (e) {

@@ -162,7 +162,7 @@ async function addPicked() {
       n++
     }
     candidates.value = null
-    toast(t('questions.added', { n }))
+    toast(t('questions.added', { n }, n))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -176,7 +176,7 @@ async function addSuggested() {
   try {
     const res = await api.addSuggestedQuestions()
     questions.value = res.questions
-    toast(res.added ? t('questions.suggested', { n: res.added }) : t('questions.suggestedNone'))
+    toast(res.added ? t('questions.suggested', { n: res.added }, res.added) : t('questions.suggestedNone'))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -207,7 +207,7 @@ async function addSuggested() {
         <button :class="{ on: !starredOnly }" @click="starredOnly = false">{{ $t('questions.all') }}</button>
         <button :class="{ on: starredOnly }" @click="starredOnly = true">{{ $t('questions.starredOnly') }}</button>
       </div>
-      <span class="muted small count">{{ $t('questions.count', { n: visible.length }) }}</span>
+      <span class="muted small count">{{ $t('questions.count', { n: visible.length }, visible.length) }}</span>
     </div>
     <div v-if="scopeCompany" class="scope-bar">
       <span class="muted small">{{ $t('questions.scopeHint', { company: scopeCompany }) }}</span>

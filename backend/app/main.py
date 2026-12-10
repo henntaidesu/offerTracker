@@ -1,7 +1,6 @@
 import asyncio
 import json
 import sqlite3
-import sys
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -42,7 +41,7 @@ from .media import router as media_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
-from .schedules import offer_schedules, schedules_changed
+from .schedules import LIVE_OFFER, SCHEDULE_SELECT, offer_schedules, schedule_dict, schedules_changed
 from .site_action import router as site_action_router
 from .schedules import router as schedules_router
 from .sync import JOBS, login_status, save_login
@@ -51,7 +50,7 @@ from .sync_tasks import start_scheduler, stop_scheduler
 from .system import exit_if_restarting, start_update_checker, stop_update_checker
 from .system import router as system_router
 
-FRONTEND_DIST = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
                "mypage_url", "mypage_account", "mypage_password"}
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
@@ -250,6 +249,7 @@ def get_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
 @app.post("/api/offers", status_code=201)
 def create_offer(payload: OfferIn, db: sqlite3.Connection = Depends(get_db)):
     data = payload.model_dump(mode="json")
+    data["source"] = data["source"].strip() or "其他"  # a cleared 来源 box would leave a blank row in 来源效果
     data["created_at"] = data["updated_at"] = now_iso()
     cols = ", ".join(data)
     marks = ", ".join("?" * len(data))
@@ -281,6 +281,8 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
     for key in TEXT_FIELDS & changes.keys():
         if changes[key] is None:
             changes[key] = ""
+    if "source" in changes:
+        changes["source"] = changes["source"].strip() or "其他"
     merged = {**current, **changes}
     if merged["salary_min"] is not None and merged["salary_max"] is not None and merged["salary_min"] > merged["salary_max"]:
         raise HTTPException(422, detail={"code": "errors.salary_range"})
@@ -316,6 +318,11 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
 def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     fetch_offer(db, offer_id)
     files = [r["filename"] for r in db.execute("SELECT filename FROM offer_images WHERE offer_id = ?", (offer_id,))]
+    # its ES 公司专用版 go too (answers, its own modules and snapshots cascade): left behind they could not be opened
+    # anywhere, and a draft's deadline would stay on the calendar. A sheet's base version (its first) is never one of
+    # them, even if linked: it only loses the link (ON DELETE SET NULL)
+    db.execute("DELETE FROM es_versions WHERE offer_id = ? AND id NOT IN (SELECT MIN(id) FROM es_versions GROUP BY sheet_id)",
+               (offer_id,))
     db.execute("DELETE FROM offers WHERE id = ?", (offer_id,))
     db.commit()
     schedules_changed()  # its schedules went with it
@@ -748,12 +755,14 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
     }
     monthly = [{"month": mo, "count": counts.get(mo, 0)} for mo in months]
 
+    # the calendar's 日程 still ahead (or running now), as the calendar and the reminders see them: not done, offer not over
     upcoming = [
-        event_dict(r)
+        schedule_dict(r)
         for r in db.execute(
-            """SELECT e.*, o.company, o.position FROM events e JOIN offers o ON o.id = e.offer_id
-               WHERE e.happened_at >= ? AND e.type != 'status' ORDER BY e.happened_at LIMIT 8""",
-            (datetime.now().isoformat(timespec="seconds"),),
+            f"""{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.done = 0
+                AND COALESCE(s.end_at, s.start_at) >= CASE WHEN s.all_day THEN ? ELSE ? END
+                ORDER BY s.start_at, s.id LIMIT 8""",
+            (today.isoformat(), datetime.now().isoformat(timespec="seconds")),
         )
     ]
     deadlines = [
@@ -780,7 +789,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
 
     # companies with something unread (the one written last first), then the open ones whose AI 分析 still has a to-do not
     # confirmed (the 日程 not decided on are left out: they belong to the calendar, not to what is to be done now);
-    # the list shows a few, the totals count them all
+    # all of them are returned and listed, and the totals count them all
     rows = [
         dict(r)
         for r in db.execute(

@@ -93,7 +93,7 @@ const aiCount = computed(() => [...ai.value.text].length)
     </div>
 
     <div v-if="q.kind === 'textarea'" class="foot">
-      <span class="count num">{{ $t('esField.count', { count }) }}</span>
+      <span class="count num">{{ $t('esField.count', { count }, count) }}</span>
     </div>
 
     <div v-if="ai.open" class="ai-panel">
@@ -105,7 +105,7 @@ const aiCount = computed(() => [...ai.value.text].length)
       <template v-if="ai.text">
         <div class="ai-head">
           <span>{{ $t('esField.aiSuggestion') }}</span>
-          <span class="count num">{{ $t('esField.count', { count: aiCount }) }}</span>
+          <span class="count num">{{ $t('esField.count', { count: aiCount }, aiCount) }}</span>
         </div>
         <div class="ai-text">{{ ai.text }}</div>
       </template>

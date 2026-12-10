@@ -85,11 +85,17 @@ changed() { ! git diff --quiet "$OLD" "$NEW" -- "$@"; }
 
 echo "[3/4] Dependencies ..."
 if changed backend/requirements.txt && [[ -x "$VENV/bin/python" ]]; then
-    "$VENV/bin/python" -m pip install -r backend/requirements.txt
+    if ! "$VENV/bin/python" -m pip install -r backend/requirements.txt; then
+        echo "[ERROR] pip install failed. Run it again with: .venv/bin/python -m pip install -r backend/requirements.txt"
+        exit 1
+    fi
 fi
 if changed frontend/package.json frontend/package-lock.json && [[ -d frontend/node_modules ]]; then
     if command -v npm >/dev/null 2>&1; then
-        (cd frontend && npm install)
+        if ! (cd frontend && npm install); then
+            echo "[ERROR] npm install failed. Run it again with: cd frontend && npm install"
+            exit 1
+        fi
     else
         echo "    npm not found, skipped (mac-start.sh installs them on start)"
     fi

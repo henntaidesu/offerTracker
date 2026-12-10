@@ -22,7 +22,7 @@ const emit = defineEmits(['remove'])
     </li>
   </ul>
   <p v-if="files.length" class="sum muted" :class="{ over: tooBig }">
-    {{ tooBig ? $t('mail.compose.tooBig', { size: fileSize(total) }) : $t('mail.compose.attachTotal', { n: files.length, size: fileSize(total) }) }}
+    {{ tooBig ? $t('mail.compose.tooBig', { size: fileSize(total) }) : $t('mail.compose.attachTotal', { n: files.length, size: fileSize(total) }, files.length) }}
   </p>
   <div v-if="dragging" class="drop">{{ $t('mail.compose.dropHint') }}</div>
 </template>

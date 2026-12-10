@@ -7,6 +7,7 @@ all-day events with an inclusive end day like the schedules table.
 calendar_links keeps, per provider, which schedule is which remote event plus the state both had at the last sync
 (the remote etag, the schedule's updated_at). On a sync:
 - a link whose schedule is gone -> the remote event is deleted; whose remote event is gone -> the schedule is deleted
+  (and noted in calendar_{provider}_deleted, which the settings page lists)
 - only one side changed -> it is copied to the other; both changed -> the newer change wins
 - a calendar event that is not linked yet and whose title names an offer's company -> imported as that offer's schedule
   (or linked to a schedule of that offer at the same start); other calendar events are left alone
@@ -55,6 +56,24 @@ def make_client(db, provider: str, cfg: dict | None = None):
         save_config(db, provider, new_cfg)
         db.commit()
     return GoogleCalendar(cfg, save) if provider == "google" else CalDavCalendar(cfg, save)
+
+
+DELETED_KEEP = 20  # schedules deleted here because their event was deleted in the calendar: the latest ones kept
+
+
+def recent_deleted(db, provider: str) -> list[dict]:
+    """The schedules a sync deleted here because their calendar event was deleted, newest first (settings page)."""
+    row = db.execute("SELECT value FROM settings WHERE key = ?", (f"calendar_{provider}_deleted",)).fetchone()
+    return json.loads(row["value"]) if row else []
+
+
+def log_deleted(db, provider: str, s: dict) -> None:
+    # a key of its own: the client's token refresh rewrites calendar_{provider} from the copy it was made with
+    entry = {"company": s.get("company") or "", "title": s["title"], "start_at": s["start_at"],
+             "all_day": bool(s["all_day"]), "due": bool(s.get("due")), "deleted_at": now_iso()}
+    log = [entry, *recent_deleted(db, provider)][:DELETED_KEEP]
+    db.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+               (f"calendar_{provider}_deleted", json.dumps(log, ensure_ascii=False)))
 
 
 def clear_links(db, provider: str) -> None:
@@ -230,6 +249,7 @@ def sync_calendar(db, provider: str, client=None, now: datetime | None = None) -
             db.commit()
             return
         if remote is None:
+            log_deleted(db, provider, s)  # listed on the settings page, so a deletion made in the calendar is not silent
             delete_local(db, sid)
             db.execute("DELETE FROM calendar_links WHERE provider = ? AND schedule_id = ?", (provider, sid))
             db.commit()
@@ -300,7 +320,8 @@ def sync_calendar(db, provider: str, client=None, now: datetime | None = None) -
     return stats
 
 
-# ---------- background job (manual 立即同步 and 定时同步) ----------
+# ---------- background job (manual 立即同步, 实时同步, and a calendar_* task in sync_tasks — which the settings page
+# offers no way to create) ----------
 
 AUTO_DELAY = 3  # seconds from a change here to the 实时同步 sync, so a burst of changes (and its commit) is one sync
 
@@ -312,6 +333,7 @@ class CalendarJob:
         self._state = {"state": "idle", "code": "", "params": {}, "started_at": None, "finished_at": None}
         self._timer = None
         self._again = False  # a change came in while a sync ran: sync once more after it
+        self._forgotten = False  # the target calendar changed while a sync ran: its result is not shown
 
     def soon(self) -> None:
         """A schedule changed here: sync in AUTO_DELAY seconds if 实时同步 is on (a later change moves it back)."""
@@ -340,6 +362,14 @@ class CalendarJob:
         with self._lock:
             return dict(self._state)
 
+    def forget(self) -> None:
+        """Another target calendar: the last result belonged to the old one, so it is no longer shown."""
+        with self._lock:
+            if self._state["state"] == "running":
+                self._forgotten = True  # the running sync's result is dropped when it ends
+            else:
+                self._state = {"state": "idle", "code": "", "params": {}, "started_at": None, "finished_at": None}
+
     def start(self) -> bool:
         """False = a sync of this calendar is running already, or it is not connected / has no target calendar."""
         db = connect()
@@ -364,11 +394,13 @@ class CalendarJob:
         from .google import AuthError as GoogleAuthError
         db = connect()
         try:
+            synced = get_config(db, self.provider).get("calendar_id")
             stats = sync_calendar(db, self.provider)
             cfg = get_config(db, self.provider)
-            cfg["last_synced_at"] = now_iso()
-            save_config(db, self.provider, cfg)
-            db.commit()
+            if cfg.get("calendar_id") == synced:  # not when another calendar was picked meanwhile
+                cfg["last_synced_at"] = now_iso()
+                save_config(db, self.provider, cfg)
+                db.commit()
             state = {"state": "done", "code": "calendar.done", "params": stats}
         except (GoogleAuthError, CalDavAuthError):
             traceback.print_exc()
@@ -379,7 +411,11 @@ class CalendarJob:
         finally:
             db.close()
         with self._lock:
-            self._state.update(state, finished_at=now_iso())
+            if self._forgotten:
+                self._state = {"state": "idle", "code": "", "params": {}, "started_at": None, "finished_at": None}
+            else:
+                self._state.update(state, finished_at=now_iso())
+            self._forgotten = False
             again, self._again = self._again, False
         if again:
             self.soon()

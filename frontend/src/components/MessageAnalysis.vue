@@ -50,8 +50,8 @@ const newer = computed(() => {
 })
 const basis = computed(() =>
   [
-    result.value.analyzed?.message?.length && t('analyze.nMessages', { n: result.value.analyzed.message.length }),
-    result.value.analyzed?.mail?.length && t('analyze.nMails', { n: result.value.analyzed.mail.length }),
+    result.value.analyzed?.message?.length && t('analyze.nMessages', { n: result.value.analyzed.message.length }, result.value.analyzed.message.length),
+    result.value.analyzed?.mail?.length && t('analyze.nMails', { n: result.value.analyzed.mail.length }, result.value.analyzed.mail.length),
   ].filter(Boolean).join(' + '),
 )
 
@@ -224,7 +224,7 @@ watch(
       </button>
     </header>
 
-    <p v-if="result && newer" class="stale">{{ $t('analyze.stale', { n: newer }) }}</p>
+    <p v-if="result && newer" class="stale">{{ $t('analyze.stale', { n: newer }, newer) }}</p>
 
     <template v-if="result">
       <div v-if="result.summary" class="summary"><span class="spark">✦</span><p>{{ result.summary }}</p></div>

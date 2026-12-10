@@ -285,8 +285,7 @@ def chatgpt_login_url() -> str:
             except OSError:
                 continue
         else:
-            raise LLMError("research.llm_login_failed", provider="ChatGPT",
-                           detail=f"ports {' / '.join(map(str, CHATGPT_PORTS))} are in use (is a Codex login open?)")
+            raise LLMError("research.chatgpt_ports_busy", ports=" / ".join(map(str, CHATGPT_PORTS)))
         threading.Thread(target=_serve_chatgpt, args=(_chatgpt_server,), daemon=True).start()
     redirect_uri = f"http://127.0.0.1:{_chatgpt_server.server_address[1]}/auth/callback"
     verifier, challenge = _pkce()
@@ -387,12 +386,21 @@ def _chatgpt_auth() -> dict:
         cfg = _load("chatgpt")
         if cfg.get("expires_at", 0) > time.time():
             return cfg
+        if not cfg.get("refresh_token"):  # a call that waited for the lock finds the login already forgotten
+            raise LLMError("research.llm_login_expired", provider="ChatGPT")
+        used = cfg["refresh_token"]
         try:
             tok = _post(f"{OPENAI_ISSUER}/oauth/token", payload={
                 "client_id": OPENAI_CLIENT_ID, "grant_type": "refresh_token",
-                "refresh_token": cfg["refresh_token"]})  # JSON here; the code exchange is form-encoded
+                "refresh_token": used})  # JSON here; the code exchange is form-encoded
         except urllib.error.HTTPError as e:
             if e.code in (400, 401):
+                # the refresh token is no good any more: the login is forgotten, so the settings page offers 登录 again
+                # (unless the user signed in anew meanwhile: that login is kept)
+                cur = _load("chatgpt")
+                if cur.get("refresh_token") == used:
+                    _store("chatgpt", {k: v for k, v in cur.items()
+                                       if k not in ("refresh_token", "access_token", "expires_at")})
                 raise LLMError("research.llm_login_expired", provider="ChatGPT") from e
             raise _http_error("chatgpt", e) from e
         except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:

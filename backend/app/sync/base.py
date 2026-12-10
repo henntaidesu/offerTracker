@@ -128,9 +128,11 @@ class SyncJob:
         return True
 
     def cancel(self) -> None:
-        if self._state["state"] not in RUNNING:
-            return
-        self._set(state="cancelled", code="sync.cancelled", params={}, finished_at=now_iso())
+        """Too late once the offers are being saved: that finishes (and says 完成), so nothing is left half stored."""
+        with self._lock:
+            if self._state["state"] not in RUNNING or self._state["state"] == "saving":
+                return
+            self._state.update(state="cancelled", code="sync.cancelled", params={}, finished_at=now_iso())
         proc = self._proc
         if proc:
             stop_tree(proc)  # the Chrome window goes with it
@@ -158,9 +160,7 @@ class SyncJob:
         try:
             with open(log_path, "w", encoding="utf-8") as log:
                 self._proc = subprocess.Popen(
-                    # exe 里 sys.executable 就是程序本身，没有 -m；由 launcher.py 接管 --run-module
-                    [sys.executable, "--run-module", self.module] if getattr(sys, "frozen", False)
-                    else [sys.executable, "-m", self.module],
+                    [sys.executable, "-m", self.module],
                     cwd=BACKEND_DIR, env=env,
                     stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
                 )
@@ -169,17 +169,21 @@ class SyncJob:
                         ev = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if self._state["state"] == "cancelled":
-                        break
+                    with self._lock:  # with cancel(): either cancelled before saving starts, or saving runs to its end
+                        if self._state["state"] == "cancelled":
+                            break
+                        if ev.get("state") == "result":
+                            self._state.update(state="saving", code="sync.saving", params={})
+                        else:
+                            self._state.update(state=ev.get("state", "fetching"), code=ev.get("code") or "",
+                                               params=ev.get("params") or {})
+                            if ev.get("state") == "error":
+                                self._state["finished_at"] = now_iso()
                     if ev.get("state") == "result":
                         got_result = True
-                        self._set(state="saving", code="sync.saving", params={})
                         result = self._upsert(ev.get("offers") or [])
                         self._set(state="done", result=result, finished_at=now_iso(), code="sync.done",
                                   params={k: result[k] for k in ("created", "updated", "total", "postings", "messages")})
-                    else:
-                        self._set(state=ev.get("state", "fetching"), code=ev.get("code") or "",
-                                  params=ev.get("params") or {})
                     if ev.get("state") in ("result", "error"):
                         # the scraper has nothing left to do: its browser must be gone now, even if closing it hangs
                         try:

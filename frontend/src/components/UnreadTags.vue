@@ -9,6 +9,8 @@ const props = defineProps({
   messages: { type: Number, default: 0 },
   mails: { type: Number, default: 0 },
   todos: { type: Number, default: 0 },
+  // the hover text of the 待办 tag: the offer list counts to-dos and undecided 日程, the overview to-dos only (todosOnlyTip)
+  todosTip: { type: String, default: 'todosTip' },
 })
 
 const tags = computed(() => [
@@ -26,7 +28,7 @@ function onClick(e) {
 <template>
   <component
     :is="id ? 'RouterLink' : 'span'" v-for="tag in tags" :key="tag.key" :to="id ? `/offers/${id}/${tag.tab}` : undefined"
-    class="utag" :class="{ todo: tag.key === 'todos' }" :title="$t(`offers.unread.${tag.key}Tip`, { n: tag.n })" @click="onClick"
+    class="utag" :class="{ todo: tag.key === 'todos' }" :title="$t(`offers.unread.${tag.key === 'todos' ? todosTip : tag.key + 'Tip'}`, { n: tag.n }, tag.n)" @click="onClick"
   >
     {{ $t(`offers.unread.${tag.key}`) }} <b class="num">{{ tag.n }}</b>
   </component>

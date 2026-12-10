@@ -1,12 +1,10 @@
 import json
 import os
 import sqlite3
-import sys
 from datetime import datetime
 from pathlib import Path
 
-# 打包成 exe 后数据放在 exe 同级的 data 目录；别用 __file__，那是每次启动现解压的临时目录
-DATA_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent) / "data"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DB_PATH = Path(os.environ.get("OFFER_DB", DATA_DIR / "offers.db"))
 IMAGES_DIR = DB_PATH.parent / "images"  # uploaded offer images; the DB only keeps their file names
 
@@ -22,7 +20,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     bcc_addr      TEXT    NOT NULL DEFAULT '',
     quote         INTEGER NOT NULL DEFAULT 0,        -- 1 = the mail answered / forwarded goes under the text, as Gmail does (mail_reply.py)
     forward_files INTEGER NOT NULL DEFAULT 1,        -- a forward carries the files of the mail forwarded
-    attachments   TEXT    NOT NULL DEFAULT '',       -- JSON [{id, name, type, size}]; the files are in DATA_DIR/outbox_files/<id>/
+    attachments   TEXT    NOT NULL DEFAULT '',       -- JSON [{id, name, type, size}]; the files are in outbox_files/<id>/ beside the database
     subject       TEXT    NOT NULL DEFAULT '',
     in_reply_to   TEXT    NOT NULL DEFAULT '',       -- Message-ID of the mail that is answered
     html          TEXT    NOT NULL DEFAULT '',       -- the text as rich text (the mail page's editor); '' = plain body only
@@ -453,7 +451,7 @@ DEFAULT_SETTINGS = {
     "deepseek_model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),  # model of each provider; settings page picks it
     "chatgpt_model": "gpt-6.1-terra",
     "benchmark_company": "",  # the most wanted company (typed in): its research total counts as 100, the others relative to it
-    "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); settings page picks it
+    "whisper_model": "small",  # local speech model that transcribes uploaded videos (media.py); the settings page has no picker, so it stays small
     "auto_analyze": False,  # 自动 AI 分析: new messages and mails are analyzed by themselves (auto_ai.py)
     "auto_research": False,  # 自动背调: companies added from now on are researched by themselves (auto_ai.py)
     "update_check": 1440,  # 自动检查更新: minutes between looks for a new version on git (1, 3 or 7 days), 0 = off (system.py);

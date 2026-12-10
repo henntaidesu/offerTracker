@@ -1,6 +1,6 @@
 <script setup>
 // 使用手册: the user guide of docs/ (getting-started.<lang>.md and its screenshots), shown in the interface language.
-// The same files are what GitHub shows; Vite bundles them, so the packaged exe carries them too.
+// The same files are what GitHub shows; Vite bundles them into the build.
 // The guide's own table of contents is left out: the page lists the headings beside the text instead.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -91,11 +91,24 @@ function scrollToHash(hash, behavior = 'smooth') {
     // a malformed hash is used as it is
   }
   const el = document.getElementById(id)
-  if (!el) return
+  if (!el) {
+    // #目录 / #目次 / #contents: the guide's own contents section is left out, the page's contents list stands in
+    if (TOC_TITLES.has(id.replace(/-/g, ' ').trim().toLowerCase())) showContents(behavior)
+    return
+  }
   el.scrollIntoView({ behavior, block: 'start' })
   pinned = id
   clearTimeout(pinTimer)
   pinTimer = setTimeout(unpin, 8000)
+}
+
+// beside the text the list stays in view (sticky), so the page goes back to the top; above the text (narrow window)
+// the page scrolls to the list
+function showContents(behavior) {
+  unpin()
+  const list = toc.value
+  if (list && getComputedStyle(list).position !== 'sticky') list.scrollIntoView({ behavior, block: 'start' })
+  else window.scrollTo({ top: 0, behavior })
 }
 
 // links inside the guide: #anchors and the other languages stay on this page
@@ -225,9 +238,13 @@ onBeforeUnmount(() => {
 .zoom p { margin: 0; color: var(--text-2); font-size: 13px; }
 .zoom .close { position: absolute; top: 16px; right: 16px; }
 
+/* no room beside the text: the contents list goes above it (the guide's own 目录 section is left out, see TOC_TITLES) */
 @media (max-width: 1180px) {
-  .layout { grid-template-columns: minmax(0, 860px); }
-  .toc { display: none; }
+  .layout { grid-template-columns: minmax(0, 860px); gap: 24px; }
+  .toc {
+    position: relative; order: -1; max-height: 40vh; /* relative: the links' offsetTop counts from the list */
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 8px;
+  }
 }
 </style>
 
@@ -236,6 +253,7 @@ onBeforeUnmount(() => {
 .guide-page .doc { min-width: 0; color: var(--text-2); font-size: 14px; line-height: 1.75; }
 .guide-page .doc > :first-child { margin-top: 0; }
 .guide-page .doc h1, .guide-page .doc h2, .guide-page .doc h3, .guide-page .doc h4 { color: var(--text); scroll-margin-top: 20px; }
+.guide-page .toc { scroll-margin-top: 20px; }
 .guide-page .doc h1 { font-size: 24px; margin: 0 0 12px; }
 .guide-page .doc h2 { font-size: 19px; margin: 40px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .guide-page .doc h3 { font-size: 16px; margin: 28px 0 10px; }
@@ -282,6 +300,8 @@ onBeforeUnmount(() => {
 .guide-page .doc .alert.caution { --c: var(--danger); }
 
 @media (max-width: 760px) {
-  .guide-page .doc h1, .guide-page .doc h2, .guide-page .doc h3, .guide-page .doc h4 { scroll-margin-top: 72px; }
+  /* below the two-row top bar of narrow windows (App.vue) */
+  .guide-page .doc h1, .guide-page .doc h2, .guide-page .doc h3, .guide-page .doc h4,
+  .guide-page .toc { scroll-margin-top: 120px; }
 }
 </style>

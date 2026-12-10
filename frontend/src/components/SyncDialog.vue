@@ -23,15 +23,23 @@ const message = computed(() => {
   return job.value.state === 'starting' ? t('syncDialog.starting') : ''
 })
 const running = computed(() => RUNNING.includes(job.value.state))
+// the step the sync was at last: an error or a cancel leaves the steps there (an error marks it failed), instead of
+// greying every step
+const lastStep = ref(-1)
 const stepIndex = computed(() => {
   if (job.value.state === 'done') return STEPS.length
-  return STEPS.findIndex((s) => s.key === job.value.state)
+  return running.value ? STEPS.findIndex((s) => s.key === job.value.state) : lastStep.value
 })
 let timer
 
+function setJob(next) {
+  job.value = next
+  if (RUNNING.includes(next.state)) lastStep.value = STEPS.findIndex((s) => s.key === next.state)
+}
+
 async function poll() {
   try {
-    job.value = await api.syncStatus(props.source)
+    setJob(await api.syncStatus(props.source))
     error.value = ''
   } catch (e) {
     error.value = e.message
@@ -42,8 +50,9 @@ async function poll() {
 
 async function start() {
   error.value = ''
+  lastStep.value = -1
   try {
-    job.value = await api.syncStart(props.source)
+    setJob(await api.syncStart(props.source))
   } catch (e) {
     // "already running" is not an error here: if a sync is in progress, follow it
     const status = await api.syncStatus(props.source).catch(() => null)
@@ -52,7 +61,7 @@ async function start() {
       job.value = { state: 'error', code: '', params: {} }
       return
     }
-    job.value = status
+    setJob(status)
   }
   emit('started', job.value)
   poll()
@@ -60,7 +69,8 @@ async function start() {
 
 async function cancel() {
   clearTimeout(timer)
-  job.value = await api.syncCancel(props.source)
+  setJob(await api.syncCancel(props.source))
+  if (running.value) poll() // too late to cancel (saving): it is followed to its end
 }
 
 onMounted(poll) // the page starts syncs in the background; this only shows one that is running
@@ -71,8 +81,8 @@ onUnmounted(() => clearTimeout(timer))
   <Modal :title="$t('syncDialog.title', { label })" width="520px" @close="emit('close')">
     <ol class="steps">
       <li v-for="(s, i) in STEPS" :key="s.key"
-        :class="{ done: i < stepIndex, on: i === stepIndex && running, fail: i === stepIndex && !running }">
-        <span class="dot">{{ i < stepIndex ? '✓' : i + 1 }}</span>{{ $t('syncDialog.steps.' + s.key) }}
+        :class="{ done: i < stepIndex, on: i === stepIndex && running, fail: i === stepIndex && job.state === 'error' }">
+        <span class="dot">{{ i < stepIndex ? '✓' : i === stepIndex && job.state === 'error' ? '✗' : i + 1 }}</span>{{ $t('syncDialog.steps.' + s.key) }}
       </li>
     </ol>
 
@@ -81,9 +91,11 @@ onUnmounted(() => clearTimeout(timer))
       {{ message }}
     </div>
 
-    <p v-if="job.state === 'waiting_login'" class="hint">
+    <!-- only when Chrome shows a window (no login saved): with one saved it runs without a window and logs in by itself -->
+    <p v-if="job.code === 'sync.waiting_login'" class="hint">
       {{ $t('syncDialog.loginHint', { label }) }}
     </p>
+    <p class="hint">{{ $t('syncDialog.readNote', { label }) }}</p>
 
     <div v-if="job.state === 'done' && job.result" class="result">
       <div><span class="num">{{ job.result.created }}</span>{{ $t('syncDialog.created') }}</div>
@@ -92,8 +104,8 @@ onUnmounted(() => clearTimeout(timer))
     </div>
 
     <template #footer>
-      <button v-if="running" class="btn danger" @click="cancel">{{ $t('syncDialog.cancelSync') }}</button>
-      <button v-else-if="job.state !== 'done'" class="btn" @click="start">{{ $t('syncDialog.retry') }}</button>
+      <button v-if="running && job.state !== 'saving'" class="btn danger" @click="cancel">{{ $t('syncDialog.cancelSync') }}</button>
+      <button v-else-if="!running && job.state !== 'done'" class="btn" @click="start">{{ $t('syncDialog.retry') }}</button>
       <button class="btn" :class="{ primary: !running }" @click="emit('close')">{{ running ? $t('syncDialog.runInBackground') : $t('common.close') }}</button>
     </template>
   </Modal>

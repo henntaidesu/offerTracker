@@ -37,7 +37,7 @@ const deadline = computed(() => {
   const d = props.offer.deadline
   if (!d) return ''
   const n = daysUntil(d)
-  const due = n < 0 ? t('offerDetail.due.past', { n: -n }) : n === 0 ? t('offerDetail.due.today') : t('offerDetail.due.left', { n })
+  const due = n < 0 ? t('offerDetail.due.past', { n: -n }, -n) : n === 0 ? t('offerDetail.due.today') : t('offerDetail.due.left', { n }, n)
   return t('siteAction.deadline', { date: formatDate(d), due })
 })
 const can = (action) => info.value?.actions.includes(action)

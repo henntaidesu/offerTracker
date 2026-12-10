@@ -6,20 +6,24 @@ import CompanyLogo from '../components/CompanyLogo.vue'
 import SourceIcon from '../components/SourceIcon.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import UnreadTags from '../components/UnreadTags.vue'
-import { EVENT_MAP, STATUSES, daysUntil, eventTitle, formatDate, formatDateTime } from '../constants'
+import { SCHEDULE_MAP, STATUSES, daysUntil, formatDate, formatDateTime, scheduleTime } from '../constants'
 import { intlLocale } from '../i18n'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const stats = ref(null)
+const loadError = ref('') // shown in place of 加载中… with a retry button when the stats could not be read
 
-onMounted(async () => {
+async function load() {
+  loadError.value = ''
   try {
     stats.value = await api.stats()
   } catch (e) {
-    toast(t('dashboard.loadFailed', { message: e.message }), 'err')
+    loadError.value = t('dashboard.loadFailed', { message: e.message })
+    toast(loadError.value, 'err')
   }
-})
+}
+onMounted(load)
 
 const kpis = computed(() => {
   const s = stats.value
@@ -57,14 +61,18 @@ const rate = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—')
 function dueLabel(d) {
   const n = daysUntil(d)
   if (n == null) return ''
-  if (n < 0) return t('dashboard.overdue', { n: -n })
-  return n === 0 ? t('dashboard.today') : t('dashboard.inDays', { n })
+  if (n < 0) return t('dashboard.overdue', { n: -n }, -n)
+  return n === 0 ? t('dashboard.today') : t('dashboard.inDays', { n }, n)
 }
 </script>
 
 <template>
   <div class="page">
-    <div v-if="!stats" class="empty">{{ $t('common.loading') }}</div>
+    <div v-if="!stats && loadError" class="empty load-error">
+      <p>{{ loadError }}</p>
+      <button class="btn" @click="load">{{ $t('dashboard.retry') }}</button>
+    </div>
+    <div v-else-if="!stats" class="empty">{{ $t('common.loading') }}</div>
 
     <template v-else>
       <!-- companies that wrote to me since I last looked, or whose AI 分析 still asks for something: shown only when there is one -->
@@ -87,7 +95,7 @@ function dueLabel(d) {
               </div>
               <div class="uside">
                 <span class="utags">
-                  <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" :todos="o.pending" />
+                  <UnreadTags :messages="o.unread_messages" :mails="o.unread_mails" :todos="o.pending" todos-tip="todosOnlyTip" />
                 </span>
                 <span v-if="o.latest_at" class="num muted">{{ formatDateTime(o.latest_at) }}</span>
               </div>
@@ -156,10 +164,10 @@ function dueLabel(d) {
           <div class="card-head"><h2>{{ $t('dashboard.upcomingTitle') }}</h2></div>
           <div class="card-body">
             <ul v-if="stats.upcoming.length" class="list">
-              <li v-for="e in stats.upcoming" :key="e.id">
-                <RouterLink :to="`/offers/${e.offer_id}`">
-                  <div class="l1"><span class="tag">{{ EVENT_MAP[e.type]?.label }}</span> {{ eventTitle(e) }}</div>
-                  <div class="l2"><span>{{ e.company }}</span><span class="num">{{ formatDateTime(e.happened_at) }}</span></div>
+              <li v-for="s in stats.upcoming" :key="s.id">
+                <RouterLink :to="`/offers/${s.offer_id}/schedule`">
+                  <div class="l1"><span class="tag">{{ SCHEDULE_MAP[s.type]?.label ?? s.type }}</span> {{ s.title }}</div>
+                  <div class="l2"><span>{{ s.company }}</span><span class="num">{{ formatDate(s.start_at) }} {{ scheduleTime(s) }}</span></div>
                 </RouterLink>
               </li>
             </ul>
@@ -240,7 +248,9 @@ function dueLabel(d) {
 .kpi-value { font-size: 30px; font-weight: 600; line-height: 1.1; }
 .kpi.hl .kpi-value { color: var(--ok); }
 
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
+.load-error p { margin: 0 0 12px; }
+/* minmax(0, 1fr): a long job title in 回复截止 is cut off instead of widening its column and pushing 待办行动 off screen */
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
 
 .pipeline { display: flex; flex-direction: column; gap: 2px; }
 .prow { display: grid; grid-template-columns: 76px 1fr 28px; align-items: center; gap: 10px; padding: 5px 6px; border-radius: 5px; }
@@ -276,13 +286,13 @@ function dueLabel(d) {
 
 @media (max-width: 1100px) {
   .kpis { grid-template-columns: repeat(3, 1fr); }
-  .grid { grid-template-columns: 1fr 1fr; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   .ucards { grid-template-columns: 1fr; }
 }
 @media (max-width: 700px) {
   .kpis { grid-template-columns: 1fr 1fr; }
-  .grid { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

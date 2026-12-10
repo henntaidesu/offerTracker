@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { confirmDialog } from '../confirm'
-import { LOCALES, setLocale } from '../i18n'
+import { LOCALES, savedLocale, setLocale } from '../i18n'
 import { loadSetup, setupState } from '../setup'
 import { toast } from '../toast'
 
@@ -20,17 +20,18 @@ const DEGREES = [
   { key: 'doctor', msg: 'settings.degreeDoctor' },
 ]
 
-// Japanese is picked by default (with 学士 below), and the screen opens in Japanese
+// The interface language this browser already saved is picked first; without one, Japanese (with 修士 below).
+// The screen opens in it, but nothing is saved before confirm, so a saved interface language is not overwritten.
 const DEFAULT_LANG = 'ja'
-const lang = ref(DEFAULT_LANG)
-setLocale(DEFAULT_LANG)
-const degree = ref('bachelor') // 学士 is picked by default
+const lang = ref(savedLocale() || DEFAULT_LANG)
+setLocale(lang.value, { save: false })
+const degree = ref('master') // 修士 is picked by default: the same as the backend's default (database.DEFAULT_SETTINGS)
 const saving = ref(false)
 const ready = computed(() => lang.value && degree.value && !saving.value)
 
 function pickLang(code) {
   lang.value = code
-  setLocale(code)
+  setLocale(code, { save: false })
 }
 
 async function submit() {
@@ -44,6 +45,7 @@ async function submit() {
   saving.value = true
   try {
     await api.setup({ locale: lang.value, degree: degree.value })
+    setLocale(lang.value) // the interface starts in the picked language (switchable in settings)
     setupState.aiLocale = lang.value
     setupState.needed = false
     toast(t('setup.done'))

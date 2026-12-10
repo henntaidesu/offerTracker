@@ -50,5 +50,9 @@ onUnmounted(() => {
 }
 header { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px; border-bottom: 1px solid var(--border); }
 .content { padding: 18px; }
-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--border); }
+/* a dialog taller than the window keeps its buttons in view (the overlay scrolls) */
+footer {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 14px 18px; border-top: 1px solid var(--border);
+  position: sticky; bottom: 0; z-index: 1; background: var(--surface); border-radius: 0 0 12px 12px;
+}
 </style>

@@ -42,9 +42,10 @@ export const i18n = createI18n({
   fallbackWarn: false,
 })
 
-/** Translate outside components (constants, api, toasts). Inside components prefer useI18n(). */
-export function t(key, params) {
-  return i18n.global.t(key, params ?? {})
+/** Translate outside components (constants, api, toasts). Inside components prefer useI18n().
+ * plural: the count that picks the form of a message written as 'one | many' (English); other messages ignore it. */
+export function t(key, params, plural) {
+  return plural == null ? i18n.global.t(key, params ?? {}) : i18n.global.t(key, params ?? {}, plural)
 }
 
 /** True when a key exists in the active locale (or its fallback). */
@@ -71,10 +72,12 @@ export function intlLocale() {
   return LOCALES.find((l) => l.code === currentLocale()).intl
 }
 
-export function setLocale(code) {
+/** Switches the interface language; `save: false` only shows it (the first-run screen saves it on confirm). */
+export function setLocale(code, { save = true } = {}) {
   if (!LOCALES.some((l) => l.code === code)) return
   i18n.global.locale.value = code
   document.documentElement.lang = intlLocale()
+  if (!save) return
   try {
     localStorage.setItem(STORAGE_KEY, code)
   } catch {

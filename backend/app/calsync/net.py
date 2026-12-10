@@ -1,4 +1,4 @@
-"""Small urllib wrapper (no extra dependency, so the PyInstaller build stays as it is)."""
+"""Small urllib wrapper (no extra dependency)."""
 import json
 import urllib.error
 import urllib.parse

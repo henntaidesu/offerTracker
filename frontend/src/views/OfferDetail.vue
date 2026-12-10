@@ -13,6 +13,7 @@ import MailCard from '../components/MailCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import MessageAnalysis from '../components/MessageAnalysis.vue'
 import OfferEsCard from '../components/OfferEsCard.vue'
+import PasswordInput from '../components/PasswordInput.vue'
 import { analyses, loadAnalysis } from '../analysis'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
@@ -103,6 +104,8 @@ async function saveNotes() {
 // 会社マイページ card: edited in place (pencil) like 基本信息
 const MYPAGE_FIELDS = ['mypage_url', 'mypage_account', 'mypage_password']
 const mypageForm = ref(null)
+const showPassword = ref(false) // the saved password shows as dots until asked for
+watch(() => props.id, () => (showPassword.value = false))
 function editMypage() {
   mypageForm.value = Object.fromEntries(MYPAGE_FIELDS.map((k) => [k, offer.value[k] ?? '']))
 }
@@ -114,8 +117,8 @@ async function saveMypage() {
   }
 }
 const tags = computed(() => (offer.value?.tags || '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean))
-const now = localNow()
-const isFuture = (e) => e.happened_at.slice(0, 16) > now
+// read the clock on every render: a record saved after the page has been open a while is not "upcoming"
+const isFuture = (e) => e.happened_at.slice(0, 16) > localNow().slice(0, 16)
 
 const info = computed(() => {
   const o = offer.value
@@ -134,7 +137,7 @@ const info = computed(() => {
 
 function dueText(d) {
   const n = daysUntil(d)
-  return n < 0 ? t('offerDetail.due.past', { n: -n }) : n === 0 ? t('offerDetail.due.today') : t('offerDetail.due.left', { n })
+  return n < 0 ? t('offerDetail.due.past', { n: -n }, -n) : n === 0 ? t('offerDetail.due.today') : t('offerDetail.due.left', { n }, n)
 }
 
 const next = computed(() => nextStatus(offer.value.status))
@@ -436,7 +439,7 @@ async function removeEvent(e) {
               <input v-model="mypageForm.mypage_account" class="input" autocomplete="off" />
             </label>
             <label class="field"><span>{{ $t('offerDetail.mypage.password') }}</span>
-              <input v-model="mypageForm.mypage_password" class="input" autocomplete="off" />
+              <PasswordInput v-model="mypageForm.mypage_password" class="pw-block" />
             </label>
             <div class="form-actions span2">
               <button class="btn" type="button" @click="mypageForm = null">{{ $t('common.cancel') }}</button>
@@ -448,7 +451,15 @@ async function removeEvent(e) {
               <dd><a v-if="offer.mypage_url" :href="offer.mypage_url" target="_blank" rel="noopener" class="mp-link">{{ offer.mypage_url }} ↗</a><template v-else>—</template></dd>
             </div>
             <div><dt>{{ $t('offerDetail.mypage.account') }}</dt><dd class="num">{{ offer.mypage_account || '—' }}</dd></div>
-            <div><dt>{{ $t('offerDetail.mypage.password') }}</dt><dd class="num">{{ offer.mypage_password || '—' }}</dd></div>
+            <div><dt>{{ $t('offerDetail.mypage.password') }}</dt>
+              <dd class="num">
+                <template v-if="offer.mypage_password">
+                  {{ showPassword ? offer.mypage_password : '••••••••' }}
+                  <button type="button" class="btn ghost sm pw-toggle" @click="showPassword = !showPassword">{{ showPassword ? $t('settings.hidePassword') : $t('settings.showPassword') }}</button>
+                </template>
+                <template v-else>—</template>
+              </dd>
+            </div>
           </dl>
         </div>
 
@@ -580,9 +591,11 @@ async function removeEvent(e) {
 .mypage-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .mp-link { color: var(--accent); overflow-wrap: anywhere; }
 .mp-link:hover { text-decoration: underline; }
+.pw-toggle { height: 22px; padding: 0 6px; margin-left: 6px; font-size: 12px; }
 
-.next { border-left: 3px solid var(--accent); }
-.next.unset { border-left-color: var(--border-strong); }
+/* .card.next, not .next: timeline entries of type "next" are <li class="next"> too */
+.card.next { border-left: 3px solid var(--accent); }
+.card.next.unset { border-left-color: var(--border-strong); }
 .next .label { font-size: 12px; color: var(--muted); margin-right: auto; }
 .next-head { display: flex; align-items: center; gap: 4px; min-height: 24px; margin-bottom: 4px; }
 .next-form { display: grid; grid-template-columns: 1fr 150px auto auto; gap: 8px; }
@@ -640,6 +653,8 @@ li:hover .del { opacity: 1; }
 .etitle { margin-top: 2px; }
 li.status .etitle { color: var(--text-2); font-size: 13px; }
 .enote { margin-top: 4px; color: var(--text-2); font-size: 13px; white-space: pre-wrap; }
+/* PasswordInput grows along a row (flex-basis 180px); in this column-direction .field that basis would become its height */
+.pw-block { flex: none; }
 
 @media (max-width: 980px) {
   .layout { grid-template-columns: 1fr; }

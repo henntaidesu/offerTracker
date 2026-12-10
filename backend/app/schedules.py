@@ -85,7 +85,9 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
     lo, hi = start.isoformat(), (end + timedelta(days=1)).isoformat()
     schedules = [
         schedule_dict(r)
-        for r in db.execute(f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id", (lo, hi))
+        # one that started earlier but runs into the range counts too (it shows on each of its days)
+        for r in db.execute(f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND COALESCE(s.end_at, s.start_at) >= ? AND s.start_at < ?"
+                            " ORDER BY s.start_at, s.id", (lo, hi))
     ]
     active_in = f"({','.join('?' * len(ACTIVE_STATUSES))})"
     deadlines = [
@@ -111,13 +113,15 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
 
 @router.get("/schedules/upcoming")
 def upcoming_schedules(days: int = 14, db: sqlite3.Connection = Depends(get_db)):
-    """Unfinished schedules of live offers from the start of today on, for the reminders and the calendar's side list."""
+    """Unfinished schedules of live offers from the start of today on (also those that started earlier and are still
+    running today), for the reminders and the calendar's side list."""
     today = date.today()
     hi = (today + timedelta(days=max(1, min(days, 60)) + 1)).isoformat()
     return [
         schedule_dict(r)
         for r in db.execute(
-            f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.done = 0 AND s.start_at >= ? AND s.start_at < ? ORDER BY s.start_at, s.id",
+            f"{SCHEDULE_SELECT} WHERE {LIVE_OFFER} AND s.done = 0 AND COALESCE(s.end_at, s.start_at) >= ? AND s.start_at < ?"
+            " ORDER BY s.start_at, s.id",
             (today.isoformat(), hi),
         )
     ]

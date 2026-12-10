@@ -13,6 +13,12 @@ const props = defineProps({
 const timed = computed(() => props.form.mode === 'timed')
 const due = computed(() => props.form.mode === 'due')
 
+// a lead brought in from an outside calendar (e.g. 15 minutes) is not one of the choices: it gets an entry of its own
+const remindOptions = computed(() => {
+  const m = props.form.remind_minutes
+  return m == null || REMIND_OPTIONS.includes(m) ? REMIND_OPTIONS : [...REMIND_OPTIONS, m].sort((a, b) => (a ?? -1) - (b ?? -1))
+})
+
 // a 截止 type is usually a 截止日程
 watch(() => props.form.type, (v) => { if (v === 'deadline') props.form.mode = 'due' })
 
@@ -46,7 +52,7 @@ watch(() => props.form.start_date, (v, old) => {
     </div>
 
     <label class="field span4"><span>{{ $t('schedule.label.title') }}</span>
-      <input v-model="form.title" class="input" :autofocus="autofocus" />
+      <input v-model="form.title" class="input" maxlength="300" :autofocus="autofocus" />
     </label>
 
     <div class="field span2">
@@ -64,20 +70,20 @@ watch(() => props.form.start_date, (v, old) => {
     </div>
 
     <label v-if="!due || form.location" class="field span2"><span>{{ $t('schedule.label.location') }}</span>
-      <input v-model="form.location" class="input" />
+      <input v-model="form.location" class="input" maxlength="300" />
     </label>
     <label class="field span2"><span>{{ $t('schedule.label.remind') }}</span>
       <select v-model="form.remind_minutes" class="select">
-        <option v-for="m in REMIND_OPTIONS" :key="String(m)" :value="m">{{ remindLabel(m) }}</option>
+        <option v-for="m in remindOptions" :key="String(m)" :value="m">{{ remindLabel(m) }}</option>
       </select>
     </label>
 
     <label class="field span4"><span>{{ $t(due ? 'schedule.label.link' : 'schedule.label.url') }}</span>
-      <input v-model="form.url" class="input" />
+      <input v-model="form.url" class="input" maxlength="1000" />
     </label>
 
     <label class="field span4"><span>{{ $t('schedule.label.note') }}</span>
-      <textarea v-model="form.note" class="textarea" rows="3" />
+      <textarea v-model="form.note" class="textarea" rows="3" maxlength="5000" />
     </label>
   </div>
 </template>

@@ -92,7 +92,7 @@ async function readAll() {
   try {
     await api.readMail({ view: 'assigned', offer_id: props.offer.id })
     setUnread(ids, false)
-    toast(t('mail.readAllDone', { n: ids.length }))
+    toast(t('mail.readAllDone', { n: ids.length }, ids.length))
   } catch (e) {
     toast(e.message, 'err')
   }

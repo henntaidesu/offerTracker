@@ -7,6 +7,7 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import PasswordInput from './PasswordInput.vue'
+import { formatDateTime } from '../constants'
 
 const { t, te, locale } = useI18n()
 
@@ -134,9 +135,12 @@ async function connectICloud() {
 async function pickCalendar(provider, id) {
   const cal = calendars.value[provider].find((c) => c.id === id)
   if (!cal) return
+  // "the old calendar keeps its events" only means something when the old one had been synced with
+  const before = status.value[provider]
+  const switched = !!(before.calendar_id && before.last_synced_at)
   try {
     status.value = { ...status.value, [provider]: await api.setCalendarTarget(provider, { calendar_id: cal.id, name: cal.name }) }
-    toast(t('calendarSync.calendarChanged'))
+    toast(t(switched ? 'calendarSync.calendarChanged' : 'calendarSync.calendarSet'))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -245,6 +249,17 @@ function calendarOptions(provider) {
             </div>
             <p v-if="status[p.key].job.code && status[p.key].job.state !== 'running'" class="note"
               :class="{ err: status[p.key].job.state === 'error' }">{{ jobText(status[p.key].job) }}</p>
+            <!-- schedules a sync deleted because their event was deleted in the calendar; opened when the latest sync did -->
+            <details v-if="status[p.key].recent_deleted?.length" class="help deleted" :open="status[p.key].job.params?.pulled_deleted > 0">
+              <summary>{{ $t('calendarSync.deletedTitle', { n: status[p.key].recent_deleted.length }) }}</summary>
+              <p>{{ $t('calendarSync.deletedHelp') }}</p>
+              <ul>
+                <li v-for="(d, i) in status[p.key].recent_deleted" :key="i">
+                  <span class="num">{{ formatDateTime(d.start_at) }}</span> {{ d.company ? `${d.company} · ` : '' }}{{ d.title }}
+                  <span class="sync-next">{{ $t('calendarSync.deletedAt', { time: clock(d.deleted_at) }) }}</span>
+                </li>
+              </ul>
+            </details>
 
             <label class="field-label" :for="`auto-${p.key}`">{{ $t('calendarSync.auto') }}</label>
             <select :id="`auto-${p.key}`" class="input auto" :value="status[p.key].auto_sync ? 'on' : 'off'"
@@ -252,6 +267,9 @@ function calendarOptions(provider) {
               <option value="on">{{ $t('calendarSync.on') }}</option>
               <option value="off">{{ $t('calendarSync.off') }}</option>
             </select>
+
+            <!-- scheduled sync: the settings page puts its task select here (a label and a control, like the rows above) -->
+            <slot name="schedule" :provider="p.key" />
           </div>
 
           <!-- Google, not connected: the user's own OAuth client -->
@@ -326,6 +344,7 @@ function calendarOptions(provider) {
 .help summary { cursor: pointer; font-size: 13px; color: var(--text-2); }
 .help summary:hover { color: var(--text); }
 .help p { margin: 8px 0 6px; font-size: 12px; line-height: 1.7; color: var(--text-2); }
+.deleted ul { margin: 0 0 6px; padding-left: 18px; font-size: 12px; line-height: 1.7; }
 .links { display: flex; gap: 6px 20px; flex-wrap: wrap; font-size: 12px; }
 .links a { color: var(--accent); }
 .links a:hover { text-decoration: underline; }

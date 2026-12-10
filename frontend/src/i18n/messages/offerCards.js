@@ -35,7 +35,7 @@ export default {
       unreadTip: 'Unread messages',
       markRead: 'Mark as read',
       readAll: 'Mark all as read',
-      readAllDone: 'Marked {n} messages as read',
+      readAllDone: 'Marked 1 message as read | Marked {n} messages as read',
       unknownDate: 'Date unknown',
     },
     postings: {

@@ -11,7 +11,7 @@ export default {
   },
   en: {
     running: 'Syncing…',
-    done: 'Done: calendar {pushed_new} created, {pushed} updated, {pushed_deleted} deleted; app {pulled_new} imported, {pulled} updated, {pulled_deleted} deleted; {conflicts} conflicts',
+    done: 'Done: calendar {pushed_new} created, {pushed} updated, {pushed_deleted} deleted; app {pulled_new} imported, {pulled} updated, {pulled_deleted} deleted; conflicts: {conflicts}',
     not_connected: 'Not synced: this calendar is not connected',
     no_calendar: 'Not synced: pick the calendar to sync with first',
     auth_failed: 'Sync failed: the calendar refused the sign-in, please connect again',

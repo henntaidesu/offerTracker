@@ -1,8 +1,6 @@
 // 逆質問 page (views/Questions.vue, components/QuestionForm.vue)
 export default {
   zh: {
-    title: '面谈提问',
-    subtitle: '面谈或面试最后被问「有什么想问的吗？」时用。按分类整理，可以只针对某家公司。',
     add: '添加问题',
     suggest: '载入推荐问题',
     suggested: '已添加 {n} 条推荐问题',
@@ -46,11 +44,9 @@ export default {
     general: '通用（所有公司）',
   },
   en: {
-    title: 'Questions to ask',
-    subtitle: 'For the "Do you have any questions for us?" moment in a casual talk or interview. Sorted by category; a question can be for one company only.',
     add: 'Add question',
     suggest: 'Load suggestions',
-    suggested: 'Added {n} suggested question(s)',
+    suggested: 'Added 1 suggested question | Added {n} suggested questions',
     suggestedNone: 'All suggested questions are already in the list',
     scopeAll: 'All questions',
     scopeGeneral: 'General questions only',
@@ -64,11 +60,11 @@ export default {
     generatedNone: 'No new questions were generated',
     regenerate: 'Generate again',
     addSelected: 'Add selected ({n})',
-    added: 'Added {n} question(s)',
+    added: 'Added 1 question | Added {n} questions',
     search: 'Search questions and notes…',
     all: 'All',
     starredOnly: '★ Key',
-    count: '{n} question(s)',
+    count: '1 question | {n} questions',
     uncategorized: 'Uncategorized',
     addTo: 'Add to this category',
     star: 'Mark as key',
@@ -91,8 +87,6 @@ export default {
     general: 'General (any company)',
   },
   ja: {
-    title: '逆質問',
-    subtitle: '面談・面接の「何か質問はありますか？」に備えて。分類ごとに整理し、特定の企業向けにもできます。',
     add: '質問を追加',
     suggest: 'おすすめの質問を読み込む',
     suggested: 'おすすめの質問を {n} 件追加しました',

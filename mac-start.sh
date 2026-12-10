@@ -105,6 +105,14 @@ if ! node_ok; then
 fi
 echo "Using node: $(node --version)"
 
+# ---- already running? ----
+# A second start would stop the running backend and then fail on the frontend port, leaving nothing working.
+if lsof -ti tcp:"$WEB_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "[ERROR] Port $WEB_PORT is already in use: Offer Tracker is probably running already."
+    echo "        Open http://localhost:$WEB_PORT in the browser, or stop the other start script (Ctrl+C) first."
+    exit 1
+fi
+
 # ---- stale backend ----
 # A backend left over from a killed terminal still holds the port, and the new one would fail to bind.
 stop_port() {

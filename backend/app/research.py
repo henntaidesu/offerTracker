@@ -191,6 +191,13 @@ RESULT_WORDS = {
     "en": {"not_found": "Not found", "unknown": "Unknown"},
     "ja": {"not_found": "見つからず", "unknown": "不明"},
 }
+# how the report cites the first-hand material (posting, message, mail, video), in the report's language;
+# FIRST_HAND_LABELS recognizes the first three in every language
+CITE_LABELS = {
+    "zh": ("（募集要项）", "（消息）", "（邮件）", "（视频）"),
+    "en": ("(posting)", "(message)", "(mail)", "(video)"),
+    "ja": ("（募集要項）", "（メッセージ）", "（メール）", "（動画）"),
+}
 OUTPUT_RULES = {
     "zh": "全部用简体中文回答，只输出一个 JSON 对象，不要输出其它内容。",
     "en": "Write every user-facing string in English (write 'Not found' and 'Unknown' where the rules above say 未找到 and 未知). Keep the JSON keys, the official company name in Japanese, and every enumerated value exactly as specified (dispatch.type uses the Chinese labels above). Output one JSON object only, nothing else.",
@@ -203,7 +210,7 @@ SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分
 - 薪资（pay、monthly_salary、salary_breakdown 等薪资构成）只能依据网络资料，每个数字都要带 [n]；网络资料里没有就写 null /「{unknown}」，不要使用募集要项或企业消息里的金额。
 - 新卒招聘写的金额是区间或「一例」（如「月給 約26万円〜34万円」）时，pay 里填下限（260000），文字里写出完整区间；招聘没有按学历分档时，这个金额就适用于所有学历，照填，不要因为是区间、示例或没分学历就写 null。
 - 求职者的学历是「{degree}」。初任给按学历分档时，pay 里的月薪总额、基本给等只取「{degree}」那一档的金额，不要取大学卒或其他学历的金额；monthly_salary 里列出各档，并写明哪一档对应「{degree}」。
-- 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「（募集要项）」「（消息）」「（邮件）」「（视频）」；视频里的数字只能作参考，不要作为 metrics 的唯一依据。
+- 就职信息（薪资以外）、metrics 优先依据这些资料逐项填写；引用网络资料时在句末写来源编号，如「年 2 回，合计 4.5 个月分 [3][7]」，引用一手资料写「{cite_posting}」「{cite_message}」「{cite_mail}」「{cite_video}」；视频里的数字只能作参考，不要作为 metrics 的唯一依据。
 - 新卒采用数据（Mynavi、リクナビ、官网采用页、しょくばらぼ）优先于中途/口碑；口碑里的数字注明「口碑」，多条口碑说法不一时写范围。
 - housing（住房支援）只能依据网络资料，每一项必须带 [n]；网络资料里没有就写「{not_found}」，绝对不要凭印象或募集要项以外的推测填写。
 - 资料里没有的内容只陈述你有把握的事实；不确定就写「{unknown}」（pay 里写 null），绝对不要编造数字、新闻或评价。
@@ -211,7 +218,7 @@ SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分
 - dispatch：判断这家公司对新人的实际工作形态。人才派遣 = 以劳动者派遣为主业、新人被派往客户公司；SES = 客先常驻的准委任技术服务；受托开发 = 在自社承接客户项目；自社业务 = 自社产品/服务/制造/销售。持有派遣许可（派xx-xxxxxx）但主业不是派遣的不算派遣，要写清楚。依据要带 [n]。
 - 就职信息每一项都尽量写满细节（金额、次数、条件、期限），不要只写「有」。
 - 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。
-- metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），每一项写 value 和 source：source 写来源编号 [n] 或「（募集要项）」「（消息）」「（邮件）」，数字必须是那个来源原文里写着的；不知道就 value 写 null，不要估算、不要换算；口碑评分取口碑网站写明的综合评分（5 分制），并在 source 里写是哪个网站的 [n]。程序会到来源原文里核对每个数字，对不上的不计分。
+- metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），每一项写 value 和 source：source 写来源编号 [n] 或「{cite_posting}」「{cite_message}」「{cite_mail}」，数字必须是那个来源原文里写着的；不知道就 value 写 null，不要估算、不要换算；口碑评分取口碑网站写明的综合评分（5 分制），并在 source 里写是哪个网站的 [n]。程序会到来源原文里核对每个数字，对不上的不计分。
 - pay 里的数字也会到网页原文里核对：只写网页上照写的金额（区间填下限），不要自己加减换算。
 - 评分为 0-10 的数字，严格按每个维度给出的评分标准打分；完全没有依据时 score 写 null（不计入总分），不要默认给 5；理由一句话，具体。
 - {output_rule}"""
@@ -288,7 +295,8 @@ FOLLOWUP_FACT = {
 BONUS_METHODS = {"stated", "review", "estimated"}
 
 
-def _schema_text() -> str:
+def _schema_text(lang: str = "zh") -> str:
+    posting, message, mail, _ = CITE_LABELS.get(lang, CITE_LABELS["zh"])
     emp = ", ".join(
         f'"{k}": "{label}{"：" + hint if hint else ""}"' for _, fields in EMPLOYMENT_GROUPS for k, label, hint in fields
     )
@@ -296,7 +304,7 @@ def _schema_text() -> str:
     basics = ", ".join(f'"{k}": "{label}"' for k, label in BASIC_FIELDS)
     dims = "\n".join(f'  - {k}（{label}）：{hint}' for k, label, _, hint in DIMENSIONS)
     scores = ", ".join(f'"{k}": {{"score": 0, "reason": ""}}' for k, *_ in DIMENSIONS)
-    metrics = ", ".join(f'"{k}": {{"value": "{METRIC_HINTS[k]}，数字或 null", "source": "[n] 或 （募集要项）/（消息）/（邮件）"}}' for k in METRICS)
+    metrics = ", ".join(f'"{k}": {{"value": "{METRIC_HINTS[k]}，数字或 null", "source": "[n] 或 {posting}/{message}/{mail}"}}' for k in METRICS)
     housing = ", ".join(f'"{k}": "{label}：{hint}，带 [n]"' for k, label, hint in HOUSING_FIELDS)
     housing += ", " + ", ".join(f'"{k}": "{hint}"' for k, hint in HOUSING_NUMBERS.items())
     allowance = ALLOWANCE_ITEM + "（网页上出现的每一种手当各一项，只能依据网络资料）"
@@ -819,11 +827,12 @@ def _web_text(pages: list[dict]) -> str:
 def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", lang: str = "zh",
                   trace: Trace | None = None, degree: str = "master") -> dict:
     words = RESULT_WORDS.get(lang, RESULT_WORDS["zh"])
+    cite = dict(zip(("cite_posting", "cite_message", "cite_mail", "cite_video"), CITE_LABELS.get(lang, CITE_LABELS["zh"])))
     system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"], degree=degree_label(degree),
-                                  output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]))
+                                  output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]), **cite)
     messages = [
         {"role": "system", "content": system},
-        {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text()]))},
+        {"role": "user", "content": "\n\n".join(filter(None, [_offer_context(offer), first_hand, web, _schema_text(lang)]))},
     ]
     call = trace.call("research.stage_summarize", offer["company"], model, messages) if trace else None
     return _chat(messages, model, call=call)

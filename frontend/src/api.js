@@ -39,26 +39,38 @@ async function request(method, url, body, { keepalive = false } = {}) {
     keepalive, // lets the last auto-save finish while the tab is closing
   })
   if (!res.ok) {
+    const text = await res.text().catch(() => '')
     let msg = `${res.status} ${res.statusText}`
     try {
-      msg = errorMessage(res, await res.json())
+      msg = errorMessage(res, JSON.parse(text))
     } catch {}
     const err = new Error(msg)
     err.status = res.status
+    if (backendUnreachable(res, text)) {
+      err.message = t('common.backendUnreachable')
+      err.unreachable = true
+    }
     throw err
   }
   return res.status === 204 ? null : res.json()
+}
+
+// The dev server's /api proxy answers 502 (older Vite: 500) with an empty body when the backend is not running or still
+// starting up; the backend's own errors always have a body.
+function backendUnreachable(res, text) {
+  return [500, 502, 503, 504].includes(res.status) && !text.trim()
 }
 
 // a file the server sends back (not JSON): the Blob, or the error as request() gives it
 async function download(url) {
   const res = await fetch('/api' + url, { headers: { 'Accept-Language': currentLocale() } })
   if (!res.ok) {
+    const text = await res.text().catch(() => '')
     let msg = `${res.status} ${res.statusText}`
     try {
-      msg = errorMessage(res, await res.json())
+      msg = errorMessage(res, JSON.parse(text))
     } catch {}
-    throw new Error(msg)
+    throw new Error(backendUnreachable(res, text) ? t('common.backendUnreachable') : msg)
   }
   return res.blob()
 }
@@ -99,7 +111,6 @@ export const api = {
   createOffer: (data) => request('POST', '/offers', data),
   updateOffer: (id, data) => request('PATCH', `/offers/${id}`, data),
   deleteOffer: (id) => request('DELETE', `/offers/${id}`),
-  addEvent: (id, data) => request('POST', `/offers/${id}/events`, data),
   deleteEvent: (id) => request('DELETE', `/events/${id}`),
   updateMessage: (id, data) => request('PATCH', `/messages/${id}`, data),
   readMessages: (offerId) => request('POST', `/offers/${offerId}/messages/read`), // marks every unread message of a company as read
@@ -130,14 +141,11 @@ export const api = {
   listSchedules: (start, end) => request('GET', '/schedules' + query({ start, end })),
   upcomingSchedules: (days) => request('GET', '/schedules/upcoming' + query({ days })),
   createSchedule: (offerId, data) => request('POST', `/offers/${offerId}/schedules`, data),
-  parseSchedules: (offerId, data) => request('POST', `/offers/${offerId}/schedules/parse`, data), // {schedules}: reads a message and returns its 日程 for the user to confirm; nothing is saved
   updateSchedule: (id, data) => request('PATCH', `/schedules/${id}`, data),
   deleteSchedule: (id) => request('DELETE', `/schedules/${id}`),
   listEntrySheets: () => request('GET', '/entry-sheets'),
   getEntrySheet: (id) => request('GET', `/entry-sheets/${id}`),
   createEntrySheet: (data) => request('POST', '/entry-sheets', data),
-  updateEntrySheet: (id, data) => request('PUT', `/entry-sheets/${id}`, data),
-  deleteEntrySheet: (id) => request('DELETE', `/entry-sheets/${id}`),
   createEsVersion: (sheetId, data) => request('POST', `/entry-sheets/${sheetId}/versions`, data),
   updateEsVersion: (sheetId, id, data) => request('PATCH', `/entry-sheets/${sheetId}/versions/${id}`, data),
   deleteEsVersion: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/versions/${id}`),
@@ -164,9 +172,7 @@ export const api = {
   researchRuns: (id) => request('GET', `/offers/${id}/research/runs`),
   researchRun: (runId) => request('GET', `/research/runs/${runId}`),
   batchResearchStatus: () => request('GET', '/research/batch'),
-  startBatchResearch: (refresh = false) => request('POST', '/research/batch' + query({ refresh: refresh || null })),
   enqueueResearch: (id) => request('POST', `/research/batch/${id}`),
-  cancelBatchResearch: () => request('DELETE', '/research/batch'),
   listQuestions: () => request('GET', '/questions'),
   createQuestion: (data) => request('POST', '/questions', data),
   updateQuestion: (id, data) => request('PATCH', `/questions/${id}`, data),
@@ -181,6 +187,7 @@ export const api = {
   retryOutbox: (id) => request('POST', `/outbox/${id}/retry`), // a failed reply goes back in the queue, to go out at once
   deleteOutbox: (id) => request('DELETE', `/outbox/${id}`), // cancels a waiting reply / clears a finished one
   unsendOutbox: (id) => request('POST', `/outbox/${id}/unsend`), // 撤销发送 / 取消定时: back to the drafts, unless it started to go out
+  sendOutboxNow: (id) => request('POST', `/outbox/${id}/send-now`), // 立即发送: a waiting one goes out now instead of at its time
   // the mail page: its mails need no company (offer_id in data; null = the matcher decides once it is sent)
   listMailOutbox: (view) => request('GET', '/outbox' + query({ view })), // 'drafts' (drafts + failed) | 'scheduled'
   queueMail: (data) => request('POST', '/outbox', data),
@@ -220,7 +227,6 @@ export const api = {
   updateSystem: () => request('POST', '/system/update'), // git pull + changed deps: {updated, current, restart, manual_restart, ...}
   restartSystem: () => request('POST', '/system/restart'), // the backend stops and backend/serve.py starts it again
   setup: (data) => request('POST', '/setup', data), // first run: { locale, degree }; the locale is fixed afterwards
-  syncSources: () => request('GET', '/sync'),
   syncStatus: (source) => request('GET', `/sync/${source}`),
   syncStart: (source) => request('POST', `/sync/${source}`),
   syncCancel: (source) => request('DELETE', `/sync/${source}`),

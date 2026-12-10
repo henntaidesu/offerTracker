@@ -20,12 +20,15 @@ const { t } = useI18n()
 const s = props.schedule
 const form = scheduleFormOf(s, { offerId: props.offerId, date: props.date })
 const offers = ref([])
+const DEAD_STATUSES = ['declined', 'rejected', 'closed']
 const pickOffer = !s && !props.offerId
 
 onMounted(async () => {
   if (!pickOffer) return
   try {
-    offers.value = await api.listOffers({ sort: 'updated' })
+    // offers that are over (已拒绝 / 被拒绝 / 已结束) are left out: their 日程 would not show on the calendar nor remind
+    // (backend schedules.py DEAD_STATUSES)
+    offers.value = (await api.listOffers({ sort: 'updated' })).filter((o) => !DEAD_STATUSES.includes(o.status))
   } catch (e) {
     toast(e.message, 'err')
   }

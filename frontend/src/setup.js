@@ -19,7 +19,9 @@ export async function loadSetup() {
       if (s.locale && !savedLocale()) setLocale(s.locale) // a browser that never picked one starts in the AI language
       return
     } catch (e) {
-      if (e.status) return // the backend answered with an error: nothing to wait for
+      // the backend answered with an error: nothing to wait for. No answer at all (fetch failed, or the dev server's
+      // proxy could not reach it) means it is still starting up: ask again.
+      if (e.status && !e.unreachable) return
       await new Promise((r) => setTimeout(r, RETRY_MS))
     }
   }

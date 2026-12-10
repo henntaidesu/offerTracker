@@ -421,13 +421,17 @@ def test_login(db: sqlite3.Connection = Depends(get_db)):
 
 
 @router.post("/read")
-def read_all(view: str = "all", offer_id: int | None = None, db: sqlite3.Connection = Depends(get_db)):
-    """Marks every unread mail of a tab (of one company, with offer_id) as read."""
+def read_all(view: str = "all", offer_id: int | None = None, q: str | None = None, db: sqlite3.Connection = Depends(get_db)):
+    """Marks every unread mail of a tab (of one company, with offer_id; matching the search q, as the list shows them) as read."""
     where = [VIEWS.get(view, VIEWS["all"]), "e.unread = 1"]
     params: list = []
     if offer_id is not None:
         where.append("e.offer_id = ?")
         params.append(offer_id)
+    if q:
+        where.append("(e.subject LIKE ? OR e.sender_name LIKE ? OR e.sender_addr LIKE ? OR e.to_addr LIKE ? OR e.cc_addr LIKE ?"
+                     " OR e.body LIKE ?)")
+        params += [f"%{q}%"] * 6
     ids = f"id IN (SELECT e.id {FROM} WHERE {' AND '.join(where)})"
     before_change(db, ids, params)
     marked = db.execute(f"UPDATE emails SET unread = 0 WHERE {ids}", params).rowcount
@@ -660,7 +664,7 @@ def update_mail(mail_id: int, payload: MailPatch, db: sqlite3.Connection = Depen
     """Assign to a company (offer_id), take out of one (offer_id null), ignore, mark read / unread, archive (归档: out of the
     Gmail inbox) or back to the inbox. A decision made here is final: the matcher never touches the mail again, and a mail
     decided on counts as read. 已读 / 归档 / the company label reach Gmail (gmail_sync.py).
-    `matched` = other mails the new assignment let the matcher place."""
+    `matched` = other mails of the same sender the new assignment let the matcher place in the same company."""
     fetch_mail(db, mail_id)
     changes = payload.model_dump(exclude_unset=True)
     before_change(db, "id = ?", (mail_id,))
@@ -683,7 +687,13 @@ def update_mail(mail_id: int, payload: MailPatch, db: sqlite3.Connection = Depen
     # putting a mail into a company by hand lifts it out of 已剔除 (a decision of the user beats the sender's exclusion)
     db.execute("UPDATE emails SET offer_id = ?, ignored = ?, assigned_by = ?, unread = 0,"
                " excluded = CASE WHEN ? IS NULL THEN excluded ELSE 0 END WHERE id = ?", (offer_id, ignored, by, offer_id, mail_id))
-    matched = auto_assign(db) if offer_id is not None else 0  # mails from the same address follow
+    matched = 0
+    if offer_id is not None:  # mails from the same address follow; matched counts only those that joined this company
+        same = ("SELECT COUNT(*) FROM emails WHERE offer_id = ? AND id != ?"
+                " AND sender_addr = (SELECT sender_addr FROM emails WHERE id = ?)")
+        before = db.execute(same, (offer_id, mail_id, mail_id)).fetchone()[0]
+        auto_assign(db)
+        matched = db.execute(same, (offer_id, mail_id, mail_id)).fetchone()[0] - before
     db.commit()
     kick()
     return {"mail": fetch_mail(db, mail_id), "matched": matched, "counts": mail_counts(db)}

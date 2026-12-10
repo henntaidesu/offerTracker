@@ -57,8 +57,12 @@ const CONFIDENCE_KEYS = ['high', 'medium', 'low']
 // the model writes "unknown" in the request language, so the sentinel check covers all three
 const UNKNOWN_VALUES = ['未知', 'Unknown', '不明']
 
+// bumped when another offer is shown or the card goes away: a look under way for the one before ends quietly
+let gen = 0
+
 async function load() {
   clearTimeout(poller)
+  gen++
   loaded.value = false
   running.value = false
   try {
@@ -74,13 +78,17 @@ async function load() {
     liveCalls.value = []
     progress.value = 0
     if (status.running) follow(status)
+    else await followBatch()
     loaded.value = true
   } catch (e) {
     toast(e.message, 'err')
   }
 }
 watch(() => [props.offer.id, props.offer.company], load, { immediate: true })
-onUnmounted(() => clearTimeout(poller))
+onUnmounted(() => {
+  gen++
+  clearTimeout(poller)
+})
 
 // research runs in the background for a few minutes; poll its stage until it ends
 function mergeCalls(calls) {
@@ -119,6 +127,42 @@ function follow(status) {
   }, 1500)
 }
 
+// the company may be researched by the background queue (batch or automatic research) instead of this page:
+// follow that run's stage until the queue moves on, then load its report. Returns whether it is being followed.
+async function followBatch() {
+  const company = props.offer.company
+  const g = gen
+  const b = await api.batchResearchStatus().catch(() => null)
+  if (g !== gen) return false
+  if (!b?.running || !company || b.current !== company) return false
+  job.value = { running: true, batch: true, code: b.code, params: b.params, done: b.params?.done ?? 0, total: b.params?.total ?? 0 }
+  running.value = true
+  clearTimeout(poller)
+  poller = setTimeout(async () => {
+    try {
+      const next = await api.batchResearchStatus()
+      if (g !== gen) return
+      if (next.running && next.current === company) return followBatch()
+      running.value = false
+      job.value = null
+      runs.value = await src.value.runs().catch(() => runs.value)
+      if (g !== gen) return
+      const err = next.errors?.find((x) => x.company === company)
+      if (err) return toast(backendText(err.code, err.params), 'err')
+      const got = await src.value.get()
+      if (g !== gen) return
+      report.value = got
+      runCalls.value = null
+      toast(t('researchCard.done'))
+    } catch (e) {
+      if (g !== gen) return
+      running.value = false
+      toast(e.message, 'err')
+    }
+  }, 1500)
+  return true
+}
+
 async function run() {
   if (running.value) return
   running.value = true // disable the button at once, before the server answers
@@ -128,8 +172,14 @@ async function run() {
   try {
     follow(await src.value.run())
   } catch (e) {
-    // already running (started in another tab, or before a reload): show that run's progress instead
-    if (e.status === 409) return follow(await src.value.status().catch(() => ({ running: false })))
+    // already running (started in another tab, before a reload, or by the research queue): show that run's progress instead
+    if (e.status === 409) {
+      const status = await src.value.status().catch(() => ({ running: false }))
+      if (status.running) return follow(status)
+      if (await followBatch()) return
+      running.value = false
+      return toast(t('researchCard.busy'), 'err')
+    }
     running.value = false
     toast(e.message, 'err')
   }
@@ -237,7 +287,7 @@ const moneyCards = computed(() => {
       label: t('researchCard.money.bonus'),
       // only the months a new-grad source writes: no assumed months, no amount worked out from them
       value: p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : unknown,
-      sub: p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }) : '',
+      sub: p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }, Number(p.bonus_times)) : '',
       tone: p.bonus_months == null ? 'muted' : '',
     },
     {
@@ -331,13 +381,14 @@ const texts = computed(() => [
     <div v-if="running" class="card-body run">
       <div class="phead">
         <span>{{ jobText }}</span>
-        <span class="muted small num">
+        <span v-if="job?.batch" class="muted small">{{ $t('researchCard.queueRun') }}</span>
+        <span v-else class="muted small num">
           {{ Math.round(progress * 100) }}%
           <template v-if="job?.elapsed != null"> · {{ $t('researchCard.progress.elapsed', { t: clock(job.elapsed) }) }}</template>
           <template v-if="job?.eta != null"> · {{ $t('researchCard.progress.eta', { t: clock(job.eta) }) }}</template>
         </span>
       </div>
-      <div class="pbar"><i :style="{ width: progress * 100 + '%' }" /></div>
+      <div v-if="!job?.batch" class="pbar"><i :style="{ width: progress * 100 + '%' }" /></div>
 
       <div v-if="liveCalls.length" class="live">
         <h3>{{ $t('researchCard.chat.title') }} <span class="muted small">{{ $t('researchCard.live.calls', { done: liveDone, total: liveCalls.length }) }}</span></h3>
@@ -353,7 +404,8 @@ const texts = computed(() => [
     </div>
     <div v-else-if="!report && !running" class="card-body muted">{{ $t('researchCard.empty', { provider: meta?.provider_name ?? 'AI' }) }}</div>
 
-    <template v-else-if="report">
+    <!-- an existing report stays readable while the AI is not set up (only re-running needs it) -->
+    <template v-if="report">
       <div class="card-body score-row">
         <div class="total" :style="{ '--c': scoreColor(report.total) }"
           :title="report.relative != null ? $t('researchCard.relativeTitle', { company: report.benchmark.company, bench: report.benchmark.total, total: report.total }) : undefined">
@@ -399,7 +451,7 @@ const texts = computed(() => [
         <div v-if="postingPay" class="small posting" :class="{ warn: report.posting_salary_gap != null && Math.abs(report.posting_salary_gap) >= 0.1 }">{{ postingPay }}</div>
         <div v-if="check" class="check small" :class="{ warn: check.unverified }">
           <b>{{ $t('researchCard.check.title') }}</b>
-          <template v-if="!check.unverified">{{ $t('researchCard.check.allOk', { n: check.checked }) }}</template>
+          <template v-if="!check.unverified">{{ $t('researchCard.check.allOk', { n: check.checked }, check.checked) }}</template>
           <template v-else>
             {{ $t('researchCard.check.some', { bad: check.unverified, n: check.checked }) }}
             <ul><li v-for="(x, i) in check.items" :key="i">{{ x }}</li></ul>
@@ -495,14 +547,14 @@ const texts = computed(() => [
           <li v-for="s in sources" :key="s.n" :class="{ unused: !s.used }">
             <span class="sn num" :class="{ official: s.official }">{{ s.n }}</span>
             <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
-            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.ai_text"> · {{ $t('researchCard.source.aiText') }}</template><template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }) }}</template></span>
+            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.ai_text"> · {{ $t('researchCard.source.aiText') }}</template><template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }, s.facts) }}</template></span>
           </li>
         </ol>
       </div>
 
       <p class="card-body disclaimer muted">
         <template v-if="sources.length">{{ $t('researchCard.disclaimer.sources', { provider: reportAi }) }}</template>
-        <template v-else>{{ $t('researchCard.disclaimer.legacy') }}</template>
+        <template v-else>{{ $t('researchCard.disclaimer.legacy', { provider: reportAi }) }}</template>
       </p>
     </template>
     <ResearchLog v-if="logRun != null" :runs="runs" :run-id="logRun" @close="logRun = null" />

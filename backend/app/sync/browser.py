@@ -24,8 +24,9 @@ SUBMIT_BUTTONS = ("button[type=submit]", "input[type=submit]")
 # "log in with Google / LINE …" buttons: OfferBox puts them above its own form, and they are submit buttons too
 SOCIAL_LOGIN = re.compile(r"(?<![a-z])(google|goologin|line|lilogin|facebook|apple|twitter|yahoo)(?![a-z])", re.I)
 AUTO_LOGIN_WAIT = 20  # seconds after sending the form before telling the user it did not work
-# headless: Chrome runs without a window (only when a login is stored, see run()); nobody can log in by hand then
-_auto_login = {"sent_at": None, "reported": False, "seen_at": None, "headless": False}
+# this sync's auto login (only with a stored login, when Chrome runs without a window: see run()): when the form was sent,
+# when a login page was first seen
+_auto_login = {"sent_at": None, "seen_at": None}
 
 
 class SyncError(Exception):
@@ -101,10 +102,10 @@ def find_login_form(page: Page):
 def try_auto_login(page: Page, site_label: str) -> bool:
     """Call while ``page`` shows a login page: fills in the stored email/password and sends the form.
 
-    Sent at most once per sync, so a wrong password can't lock the account; after that the user
-    logs in by hand as before, or, when Chrome runs headless, the sync ends with an error. Google's own login pages are never touched, and neither are the
-    "log in with Google" buttons of the site. Returns False when no login is stored (the caller
-    then shows its usual "please log in" status).
+    Sent at most once per sync, so a wrong password can't lock the account; if the site still shows a login page after
+    that, the sync ends with an error. A stored login always means Chrome runs headless (see run()), so nobody could log
+    in by hand. Google's own login pages are never touched, and neither are the "log in with Google" buttons of the site.
+    Returns False when no login is stored (Chrome shows a window then, and the caller asks the user to log in).
     """
     creds = login_credentials()
     if not (creds.get("email") and creds.get("password")):
@@ -113,13 +114,10 @@ def try_auto_login(page: Page, site_label: str) -> bool:
     if _auto_login["seen_at"] is None:
         _auto_login["seen_at"] = now
     if _auto_login["sent_at"] is not None:
-        if not _auto_login["reported"] and now - _auto_login["sent_at"] > AUTO_LOGIN_WAIT:
-            if _auto_login["headless"]:
-                raise SyncError("sync.auto_login_failed_headless", site=site_label)
-            _auto_login["reported"] = True
-            emit("waiting_login", "sync.auto_login_failed", {"site": site_label})
+        if now - _auto_login["sent_at"] > AUTO_LOGIN_WAIT:
+            raise SyncError("sync.auto_login_failed_headless", site=site_label)
         return True
-    if _auto_login["headless"] and now - _auto_login["seen_at"] > AUTO_LOGIN_WAIT:
+    if now - _auto_login["seen_at"] > AUTO_LOGIN_WAIT:
         raise SyncError("sync.auto_login_failed_headless", site=site_label)  # no form to fill (Google-only page …)
     if "accounts.google" in page.url:
         return True
@@ -177,7 +175,7 @@ def run(profile_name: str, start_url: str, base_url: str, login_markers: tuple[s
     profile = DATA_DIR / profile_name
     profile.mkdir(parents=True, exist_ok=True)
     creds = login_credentials()
-    headless = _auto_login["headless"] = bool(creds.get("email") and creds.get("password"))
+    headless = bool(creds.get("email") and creds.get("password"))
     emit("starting", "sync.opening_chrome")
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(

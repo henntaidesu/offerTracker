@@ -1,7 +1,7 @@
 <script setup>
 import { SCHEDULE_MAP, remindLabel, scheduleTime } from '../constants'
 
-// one 日程 as a card (the calendar's day list and its 接下来 14 天 timeline); past = it is over, shown greyed
+// one 日程 as a card (the calendar's day list and its 接下来 7 天 timeline); past = it is over, shown greyed
 defineProps({ schedule: { type: Object, required: true }, past: Boolean })
 defineEmits(['edit'])
 </script>

@@ -70,7 +70,7 @@ export function watchUpdates() {
     const before = updateState.system
     await loadSystem({ quiet: true })
     if (installedByBackend(before, updateState.system)) return reloadSoon()
-    if (updateState.system && !updateState.system.supported) return // the exe and the like: nothing to watch
+    if (updateState.system && !updateState.system.supported) return // no git or no checkout: nothing to watch
     setTimeout(tick, updateState.system?.auto_update ? AUTO_WATCH_MS : WATCH_MS)
   }
   tick()

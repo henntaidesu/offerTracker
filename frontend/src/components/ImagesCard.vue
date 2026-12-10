@@ -69,7 +69,7 @@ async function upload(files, groupId) {
       done++
       doneBytes += f.size
     }
-    toast(t('offerDetail.images.uploaded', { n: done }))
+    toast(t('offerDetail.images.uploaded', { n: done }, done))
   } catch (e) {
     toast(e.message, 'err')
   } finally {
@@ -106,6 +106,12 @@ function onPaste(e) {
 }
 onMounted(() => document.addEventListener('paste', onPaste))
 onBeforeUnmount(() => document.removeEventListener('paste', onPaste))
+// Esc closes the picture viewer like any dialog (the video / audio viewer is a Modal, which handles Esc itself)
+function onKey(e) {
+  if (e.key === 'Escape' && viewing.value && !isMedia(viewing.value)) viewing.value = null
+}
+onMounted(() => document.addEventListener('keydown', onKey))
+onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
 async function move(imageId, groupId) {
   const img = props.offer.images.find((i) => i.id === imageId)
@@ -190,6 +196,34 @@ const focusInput = (el) => el?.focus()
 function markAnalyzed(id) {
   emit('update:offer', { ...props.offer, images: props.offer.images.map((i) => (i.id === id ? { ...i, analyzed: true } : i)) })
 }
+
+// the viewer was closed while its analysis still runs: keep checking that file, so its thumbnail gets the mark when it ends
+const watching = new Map() // image id -> timer
+let unmounted = false
+function watchAnalysis(id) {
+  if (watching.has(id)) return
+  const check = async () => {
+    try {
+      const a = await api.getMediaAnalysis(id)
+      if (unmounted) return
+      if (a.job && props.offer.images.some((i) => i.id === id)) return watching.set(id, setTimeout(check, 3000))
+      if (a.result) markAnalyzed(id)
+    } catch {}
+    watching.delete(id)
+  }
+  watching.set(id, setTimeout(check, 0))
+}
+onBeforeUnmount(() => {
+  unmounted = true
+  watching.forEach((timer) => clearTimeout(timer))
+})
+
+function closeViewer() {
+  const img = viewing.value
+  viewing.value = null
+  analyzing.value = false
+  if (img && isMedia(img) && !props.offer.images.find((i) => i.id === img.id)?.analyzed) watchAnalysis(img.id)
+}
 </script>
 
 <template>
@@ -267,7 +301,7 @@ function markAnalyzed(id) {
 
     <MediaViewer
       v-if="viewing && isMedia(viewing)" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
-      @close="viewing = null; analyzing = false" @move="move(viewing.id, $event)" @analyzed="markAnalyzed"
+      @close="closeViewer" @move="move(viewing.id, $event)" @analyzed="markAnalyzed"
     />
     <div v-else-if="viewing" class="viewer" @click="viewing = null">
       <img :src="api.imageUrl(viewing.id)" :alt="viewing.name" />
@@ -339,10 +373,10 @@ function markAnalyzed(id) {
   align-items: center; justify-content: center; gap: 12px; padding: 24px; cursor: zoom-out;
 }
 .viewer img { max-width: 100%; max-height: calc(100% - 56px); object-fit: contain; }
-.viewer-bar { display: flex; align-items: center; gap: 16px; cursor: default; }
-.open { color: #fff; font-size: 13px; }
+.viewer-bar { display: flex; align-items: center; gap: 16px; cursor: default; max-width: 100%; }
+.open { color: #fff; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open:hover { text-decoration: underline; }
-.move { display: flex; align-items: center; gap: 6px; color: #fff; font-size: 13px; }
+.move { display: flex; align-items: center; gap: 6px; color: #fff; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
 .move .select { height: 28px; font-size: 13px; }
 .progress { margin: 4px 0 10px; }
 .p-row { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
