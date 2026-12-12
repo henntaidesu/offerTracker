@@ -5,6 +5,7 @@ speaks the OpenAI API (vLLM, SGLang, Ollama, LM Studio, llama.cpp …).
 
 research._chat sends every chat call to the provider chosen on the settings page; the calls here stream the answer
 into a Trace call dict (reasoning, content, finish_reason, usage) the same way the DeepSeek one does.
+A message may carry images ([(mime, base64)] under "images", the 图片分析 of media.py): each provider gets them its own way.
 Tokens are kept in the settings table (ai_chatgpt / ai_gemini, outside DEFAULT_SETTINGS) and refreshed when they expire;
 the Qwen server's address, its optional key and the key Qwen searches with in ai_qwen (apart from DeepSeek's own).
 """
@@ -452,7 +453,8 @@ def _chatgpt_chat(messages: list[dict], model: str, temperature: float, call: di
     (the backend rejects them for reasoning models; temperature is not used here)."""
     cfg = _chatgpt_auth()
     items = [{"type": "message", "role": "developer" if m["role"] == "system" else m["role"],
-              "content": [{"type": "output_text" if m["role"] == "assistant" else "input_text", "text": m["content"]}]}
+              "content": [{"type": "output_text" if m["role"] == "assistant" else "input_text", "text": m["content"]},
+                          *({"type": "input_image", "image_url": f"data:{mime};base64,{data}"} for mime, data in m.get("images") or [])]}
              for m in messages]
     session = str(uuid.uuid4())
     body = {"model": model, "input": items, "stream": True, "store": False, "tool_choice": "auto",
@@ -638,7 +640,8 @@ def _gemini_chat(messages: list[dict], model: str, temperature: float, call: dic
     """One Code Assist streamGenerateContent call; the answer is asked for as JSON, thoughts go to call['reasoning']."""
     cfg = _gemini_auth()
     system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
-    contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+    contents = [{"role": "model" if m["role"] == "assistant" else "user",
+                 "parts": [{"text": m["content"]}, *({"inlineData": {"mimeType": mime, "data": data}} for mime, data in m.get("images") or [])]}
                 for m in messages if m["role"] != "system"]
     request = {"contents": contents,
                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json",
@@ -727,6 +730,16 @@ def _think_split(text: str) -> tuple[str, str]:
     return "", text
 
 
+def _openai_message(m: dict) -> dict:
+    """A message with images ([(mime, base64)], 图片分析) -> OpenAI's text + image_url parts; a vision model (Qwen-VL,
+    Qwen3.5 …) reads them, a text-only one answers with an HTTP error."""
+    if not m.get("images"):
+        return {"role": m["role"], "content": m["content"]}
+    return {"role": m["role"], "content": [{"type": "text", "text": m["content"]},
+                                           *({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+                                             for mime, data in m["images"])]}
+
+
 def _qwen_chat(messages: list[dict], model: str, temperature: float, call: dict) -> None:
     """One streamed /chat/completions call. No response_format: not every server takes json_object (LM Studio only a
     schema, and vLLM would bind the thinking to it too); _parse_json picks the object out of the answer. The thinking
@@ -734,7 +747,7 @@ def _qwen_chat(messages: list[dict], model: str, temperature: float, call: dict)
     base, headers = _qwen_auth()
     if not model:
         raise LLMError("research.qwen_no_model")
-    body = {"model": model, "messages": messages, "temperature": temperature, "stream": True,
+    body = {"model": model, "messages": [_openai_message(m) for m in messages], "temperature": temperature, "stream": True,
             "stream_options": {"include_usage": True}}
     req = urllib.request.Request(f"{base}/chat/completions", data=json.dumps(body, ensure_ascii=False).encode(),
                                  headers={**headers, "Content-Type": "application/json", "Accept": "text/event-stream"})

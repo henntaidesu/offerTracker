@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS es_versions (
     offer_id   INTEGER REFERENCES offers(id) ON DELETE SET NULL,
     status     TEXT    NOT NULL DEFAULT 'draft',
     deadline   TEXT,
+    blank      INTEGER NOT NULL DEFAULT 0,  -- 1 = started from scratch: shows its own cards only, none of the shared ones
     created_at TEXT    NOT NULL,
     updated_at TEXT    NOT NULL
 );
@@ -591,6 +592,8 @@ def init_db() -> None:
             conn.execute("ALTER TABLE es_cards ADD COLUMN kind TEXT NOT NULL DEFAULT 'education'")
         if "version_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(es_cards)")}:
             conn.execute("ALTER TABLE es_cards ADD COLUMN version_id INTEGER REFERENCES es_versions(id) ON DELETE CASCADE")
+        if "blank" not in {r["name"] for r in conn.execute("PRAGMA table_info(es_versions)")}:
+            conn.execute("ALTER TABLE es_versions ADD COLUMN blank INTEGER NOT NULL DEFAULT 0")
         existing = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         for name, definition in EVENT_MIGRATIONS:
             if name not in existing:

@@ -4,21 +4,30 @@ which says what the video is about: what kind of video it is, a summary, the key
 should note, and questions worth asking the company.
 
 The speech model (settings key whisper_model; the settings page has no picker, so it stays small) is downloaded once into
-data/whisper/<model>. One transcription runs at a time, since it takes every CPU core: the others wait as queued. The transcript
-is kept, so analyzing again (another AI, another language) only repeats the AI call; full=true transcribes again too. A run can
-be stopped while it waits or transcribes; stopped during the AI call, its answer is dropped.
+data/whisper/<model>. It runs on an NVIDIA GPU when CUDA 12 works (the cuBLAS / cuDNN pip wheels, not in requirements.txt since
+they are about 1 GB), else on the CPU. One transcription runs at a time, since it takes every CPU core (or the GPU): the others
+wait as queued. The transcript is kept, so analyzing again (another AI, another language) only repeats the AI call; full=true
+transcribes again too. A run can be stopped while it waits or transcribes; stopped during the AI call, its answer is dropped.
 
 Saved per file (media_analyses): transcript [{start, end, text}] (seconds), language, duration, whisper_model,
 result {kind, summary, points: [{title, detail, time, at}], tips, questions, actions} (at = time in seconds or None), model, error, created_at.
 actions: what the video says the user has to do themself, e.g. 「選考を希望する方は別途メールでご連絡ください」 ({title, detail, kind,
 priority, due, time, at, contact}); they are also put among the company's to-dos (analyze.add_media_actions), where the mail that
 does it can be drafted by AI.
+
+图片分析: a picture (a screenshot of a 選考案内, 説明会 slides, a job posting …) goes to the same AI as an image — shrunk and
+re-encoded as JPEG here, so any of IMAGE_TYPES is accepted — which reads its text and answers with the same result plus
+text (what the picture says, as written). No transcript, no queue; DeepSeek reads no images (research.vision_unsupported).
 """
+import base64
+import io
 import json
 import os
 import sqlite3
+import sys
 import threading
 import traceback
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -37,6 +46,11 @@ MEDIA_TYPES = {
     "audio/webm": ".weba", "audio/ogg": ".ogg",
 }
 MEDIA_MAX_BYTES = 4 * 1024 ** 3
+IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
+IMAGE_WIDTH = 1600  # sent at most this wide; a long screenshot is cut into pieces of at most IMAGE_SLICE high,
+IMAGE_SLICE = 2000  # so its text stays legible (the models shrink a tall picture to fit their own limit)
+IMAGE_SLICES = 6
+IMAGE_TEXT_CHARS = 8000
 
 WHISPER_DIR = DATA_DIR / "whisper"
 WHISPER_MODELS = {"tiny": 75, "base": 145, "small": 484, "medium": 1530, "large-v3-turbo": 1620}  # MB downloaded once
@@ -66,6 +80,26 @@ PROMPT = """你在帮求职者整理日本公司「{company}」相关的一段�
 - time 必须取自文字稿里的时间。
 - 除 JSON 键名外的文字：{note_lang}；公司名、制度名等专有名词保留日文原文。"""
 
+IMAGE_PROMPT = """你在帮求职者整理日本公司「{company}」相关的一张图片（文件名：{name}），可能是说明会幻灯片、招聘页面或マイページ截图、选考通知、日程表、待遇说明、面试笔记等。
+
+先看清图里的文字和内容，再判断它讲了什么，只输出一个 JSON 对象：
+{{
+  "kind": "图片的类型，一个短语，如 選考案内、説明会スライド、募集要項、日程表、メール画面",
+  "summary": "整体讲了什么，2～5 句",
+  "text": "图中的文字原文，按阅读顺序逐行抄写，保留原语言；没有文字就空字符串",
+  "points": [{{"title": "要点（简短）", "detail": "具体内容，保留原文的数字、日期、制度名"}}],
+  "tips": ["对求职者值得注意的地方：要准备的事、要确认的条件、风险或亮点"],
+  "questions": ["面试或面谈时可以问这家公司的问题（逆質問），针对图里没讲清楚的地方"],
+  "actions": [{{"title": "要做的事（20 字内）", "detail": "具体怎么做、截止、要写什么或带什么，引用原文的关键句", "kind": "contact", "priority": "high", "due": null, "contact": "图里给出的联系邮箱，没有就空字符串"}}]
+}}
+规则：
+- points 最多 {max_points} 条；tips、questions 各最多 {max_tips} 条，没有就给空数组。
+- actions 只列图里明确要求求职者本人主动去做的事，最多 {max_tips} 条，没有就给空数组。「○日までに提出」「エントリーはこちらから」「参加希望の方はご連絡ください」这类不主动做就会错过的，必须列出。
+  kind：contact（主动发邮件 / 联系对方）、submit（提交材料、ES、エントリー）、test（适性检查、Web テスト）、attend（出席）、prepare（准备）、other。
+  priority：high（不做就会错过选考，或 3 天内截止）、medium、low。due：图里写了具体截止日期时写 YYYY-MM-DD，否则 null，不要猜。
+- 只写图里有的内容，不要编造；看不清、不确定的地方不要猜。
+- text 照抄原文，不翻译；其余除 JSON 键名外的文字：{note_lang}；公司名、制度名等专有名词保留日文原文。"""
+
 
 class MediaError(Exception):
     """code = a media.* code the frontend translates."""
@@ -86,10 +120,11 @@ _jobs: dict[int, dict] = {}  # image id -> the run under way: {stage, progress, 
 _jobs_lock = threading.Lock()
 _transcribing = threading.Lock()  # one transcription at a time
 _loaded: dict[str, object] = {}  # whisper model name -> WhisperModel, only the one used last stays in memory
+_gpu_ok: bool | None = None  # None until the first load tries the GPU; False keeps later loads on the CPU
 
 
 def job_state(image_id: int) -> dict | None:
-    """{stage: queued | download | load | transcribe | analyze, progress: 0..1 or None} of the run under way."""
+    """{stage: queued | download | load | transcribe | analyze | read (a picture), progress: 0..1 or None} of the run under way."""
     with _jobs_lock:
         job = _jobs.get(image_id)
         if job is None:
@@ -109,8 +144,46 @@ def _stage(job: dict, stage: str, progress: float | None = None) -> None:
         job.update(stage=stage, progress=progress)
 
 
+def _cuda_dlls() -> None:
+    """On Windows, CTranslate2 finds cuBLAS / cuDNN only on the DLL search path; the optional pip wheels
+    (nvidia-cublas-cu12, nvidia-cudnn-cu12) put them in site-packages/nvidia/*/bin."""
+    import site
+
+    if os.name != "nt":
+        return
+    for root in site.getsitepackages():
+        for folder in (Path(root) / "nvidia").glob("*/bin"):
+            os.add_dll_directory(str(folder))
+            os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', '')}"
+
+
+def _gpu_model(folder: Path):
+    """The model in float16 on an NVIDIA GPU, or None when there is none or its CUDA libraries are missing. Loading
+    succeeds without cuBLAS / cuDNN; only the first encode fails, so a second of silence is transcribed to find out."""
+    global _gpu_ok
+    if _gpu_ok is False:
+        return None
+    try:
+        import ctranslate2
+        import numpy as np
+        from faster_whisper import WhisperModel
+
+        if not ctranslate2.get_cuda_device_count():
+            _gpu_ok = False
+            return None
+        _cuda_dlls()
+        model = WhisperModel(str(folder), device="cuda", compute_type="float16")
+        list(model.transcribe(np.zeros(16000, dtype=np.float32), language="en")[0])
+    except Exception as e:  # noqa: BLE001  cublas64_12.dll / cudnn missing, too old a driver, out of video memory
+        print(f"media: GPU not usable, transcribing on the CPU ({str(e)[:200]})", file=sys.stderr, flush=True)
+        _gpu_ok = False
+        return None
+    _gpu_ok = True
+    return model
+
+
 def _model(name: str, job: dict):
-    """The speech model, downloaded on first use; int8 on the CPU (a GPU would need extra CUDA libraries)."""
+    """The speech model, downloaded on first use; float16 on an NVIDIA GPU when CUDA works, else int8 on the CPU."""
     from faster_whisper import WhisperModel
     from faster_whisper.utils import download_model
 
@@ -125,7 +198,8 @@ def _model(name: str, job: dict):
             raise MediaError("media.download_failed", detail=str(e)[:300]) from e
     _stage(job, "load")
     _loaded.clear()
-    _loaded[name] = WhisperModel(str(folder), device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
+    _loaded[name] = _gpu_model(folder) or WhisperModel(str(folder), device="cpu", compute_type="int8",
+                                                       cpu_threads=os.cpu_count() or 4)
     return _loaded[name]
 
 
@@ -228,6 +302,57 @@ def _actions(value) -> list[dict]:
     return out[:MAX_TIPS]
 
 
+def is_image(row: dict) -> bool:
+    return row["mime"] in IMAGE_TYPES
+
+
+def _jpegs(path) -> list[str]:
+    """The picture as base64 JPEGs every vision model takes (Gemini reads no GIF / BMP): at most IMAGE_WIDTH wide, a
+    long one cut top to bottom into up to IMAGE_SLICES pieces (overlapping a little, so no line is cut in two);
+    transparency on white, an animation's first frame."""
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(path) as img:
+            img.seek(0)
+            img = img.convert("RGBA")
+            w, h = img.size
+            overlap = IMAGE_SLICE // 20
+            scale = min(1.0, IMAGE_WIDTH / w, ((IMAGE_SLICE - overlap) * IMAGE_SLICES + overlap) / h)
+            if scale < 1:
+                img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.LANCZOS)
+            flat = Image.new("RGB", img.size, "white")
+            flat.paste(img, mask=img.getchannel("A"))
+    except (UnidentifiedImageError, OSError) as e:
+        raise MediaError("media.image_unreadable", detail=str(e)[:300]) from e
+    out, top = [], 0
+    while True:
+        buf = io.BytesIO()
+        flat.crop((0, top, flat.width, min(top + IMAGE_SLICE, flat.height))).save(buf, "JPEG", quality=90)
+        out.append(base64.b64encode(buf.getvalue()).decode())
+        if top + IMAGE_SLICE >= flat.height:
+            return out
+        top += IMAGE_SLICE - overlap
+
+
+def describe(company: str, name: str, path, lang: str) -> tuple[dict, str]:
+    """One AI call with the picture -> (result, model): the same result as summarize, points without times, plus text."""
+    system = IMAGE_PROMPT.format(company=company, name=name or "-", max_points=MAX_POINTS, max_tips=MAX_TIPS,
+                                 note_lang=NOTE_LANG[lang]) + output_rule(lang)
+    parts = _jpegs(path)
+    ask = "请分析这张图片。" if len(parts) == 1 else f"请分析这张图片。图片较长，按从上到下的顺序切成了 {len(parts)} 段（相邻两段略有重叠），请当作一张图来读。"
+    user = {"role": "user", "content": ask, "images": [("image/jpeg", p) for p in parts]}
+    model = model_name()
+    out = _chat([{"role": "system", "content": system}, user], model, temperature=0.2)
+    points = [{"title": str(p.get("title") or "").strip(), "detail": str(p.get("detail") or "").strip(), "time": "", "at": None}
+              for p in (out.get("points") if isinstance(out.get("points"), list) else [])
+              if isinstance(p, dict) and (p.get("title") or p.get("detail"))]
+    return {"kind": str(out.get("kind") or "").strip(), "summary": str(out.get("summary") or "").strip(),
+            "text": str(out.get("text") or "").strip()[:IMAGE_TEXT_CHARS],
+            "points": points[:MAX_POINTS], "tips": _texts(out.get("tips"), MAX_TIPS),
+            "questions": _texts(out.get("questions"), MAX_TIPS), "actions": _actions(out.get("actions"))}, model
+
+
 def _save(db: sqlite3.Connection, image_id: int, **fields) -> None:
     db.execute("INSERT OR IGNORE INTO media_analyses (image_id, created_at) VALUES (?, ?)", (image_id, now_iso()))
     db.execute(f"UPDATE media_analyses SET {', '.join(f'{k} = ?' for k in fields)} WHERE image_id = ?", (*fields.values(), image_id))
@@ -239,6 +364,17 @@ def _run(image_id: int, job: dict, lang: str, full: bool) -> None:
     try:
         image = fetch_media(db, image_id)
         company = db.execute("SELECT company FROM offers WHERE id = ?", (image["offer_id"],)).fetchone()["company"]
+        if is_image(image):
+            _stage(job, "read")
+            result, model = describe(company, image["name"], IMAGES_DIR / image["filename"], lang)
+            if job["cancel"].is_set():
+                raise Cancelled
+            _save(db, image_id, result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
+            try:
+                add_media_actions(image["offer_id"], image_id, result["actions"], lang)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            return
         saved = saved_analysis(db, image_id)
         # an empty transcript (nothing recognized last time) is transcribed again rather than failing for good
         if full or saved is None or not saved["transcript"]:
@@ -307,7 +443,7 @@ def fetch_media(db: sqlite3.Connection, image_id: int) -> dict:
     row = db.execute("SELECT * FROM offer_images WHERE id = ?", (image_id,)).fetchone()
     if row is None:
         raise HTTPException(404, detail={"code": "errors.image_not_found"})
-    if row["mime"] not in MEDIA_TYPES:
+    if row["mime"] not in MEDIA_TYPES and row["mime"] not in IMAGE_TYPES:
         raise HTTPException(415, detail={"code": "media.not_media"})
     return dict(row)
 
@@ -333,10 +469,10 @@ def read(db: sqlite3.Connection, image_id: int) -> dict:
 
 
 def media_notes(db: sqlite3.Connection, offer_id: int, chars: int = 5000) -> str:
-    """What the analyzed videos of a company say, as prompt text for the other AI features (公司背调 reads it as first-hand
+    """What the analyzed videos and pictures of a company say, as prompt text for the other AI features (公司背调 reads it as first-hand
     material, 逆質問 as what the company said): kind, summary and key points of each, newest first, within chars."""
     rows = db.execute(
-        "SELECT i.name, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id"
+        "SELECT i.name, i.mime, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id"
         " WHERE i.offer_id = ? AND a.result IS NOT NULL ORDER BY a.created_at DESC", (offer_id,)).fetchall()
     parts, left = [], chars
     for r in rows:
@@ -344,8 +480,8 @@ def media_notes(db: sqlite3.Connection, offer_id: int, chars: int = 5000) -> str
             res = json.loads(r["result"])
         except json.JSONDecodeError:
             continue
-        lines = [f"【视频「{r['name'] or '-'}」" + (f" · {res.get('kind')}" if res.get("kind") else "") + f"】{res.get('summary', '')}"]
-        lines += [f"- [{p.get('time') or '-'}] {p.get('title', '')}：{p.get('detail', '')}" for p in res.get("points") or []]
+        lines = [f"【{'图片' if r['mime'] in IMAGE_TYPES else '视频'}「{r['name'] or '-'}」" + (f" · {res.get('kind')}" if res.get("kind") else "") + f"】{res.get('summary', '')}"]
+        lines += [(f"- [{p['time']}] " if p.get("time") else "- ") + f"{p.get('title', '')}：{p.get('detail', '')}" for p in res.get("points") or []]
         text = "\n".join(lines)[:left]
         parts.append(text)
         left -= len(text)
@@ -364,7 +500,8 @@ def read_analysis(image_id: int, db: sqlite3.Connection = Depends(get_db)):
 @router.post("/images/{image_id}/analyze", status_code=202)
 def analyze(image_id: int, full: bool = False, db: sqlite3.Connection = Depends(get_db), lang: str = Depends(get_lang)):
     """Starts the analysis in the background (poll GET .../analysis): transcribes the file unless its transcript is saved
-    already (full=true: always), then asks the AI. Nothing is sent anywhere but the transcript to the AI."""
+    already (full=true: always), then asks the AI. Nothing is sent anywhere but the transcript to the AI; a picture is
+    sent to the AI itself."""
     fetch_media(db, image_id)
     start(image_id, lang, full, get_settings(db)["whisper_model"])
     return read(db, image_id)

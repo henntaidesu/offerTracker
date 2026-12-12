@@ -2841,7 +2841,8 @@ To stop partway, click **Stop** next to the progress; "Stopped" appears. A queue
 
 > [!NOTE]
 > - The speech model is always small (about 480 MB); there is currently no place in Settings to change it. It is downloaded only once, on first use, and stored in `backend/data/whisper/`. The download requires access to huggingface.co.
-> - Transcription runs on your computer's CPU and uses all cores. A long video can take from a few minutes to several tens of minutes, and your computer will be slower meanwhile.
+> - Transcription runs on your computer, by default on the CPU, and uses all cores. A long video can take from a few minutes to several tens of minutes, and your computer will be slower meanwhile.
+> - On a Windows PC with an NVIDIA graphics card, transcription can run on the card instead, which is much faster (about 5 times or more): run `.venv\Scripts\python.exe -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"` once in the project folder (about 1 GB), then restart offerManager. From then on the graphics card is used automatically; if it cannot be used, the CPU is used as before.
 > - Only the transcript is sent to the AI. If the transcript is very long (roughly more than three hours of speech), only the first part is handed to the AI.
 
 Viewing the result: at the top of the right side are two toggle buttons, **Analysis** and **Transcript** (the number next to "Transcript" is the number of sentences), and to their right **↻ Analyze again** and **Transcribe again**.

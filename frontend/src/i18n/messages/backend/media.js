@@ -1,9 +1,10 @@
-// Backend media codes (media.*): 视频分析 of a video or audio file on the 图片 tab. Key = code without the "media." prefix.
+// Backend media codes (media.*): AI 分析 of an image, video or audio file on the 图片 tab. Key = code without the "media." prefix.
 // Shown as t('backend.media.<key>', params).
 export default {
   zh: {
-    not_media: '这不是视频或音频文件',
-    running: '这个视频正在分析中，请稍候',
+    not_media: '这种文件不能分析',
+    running: '这个文件正在分析中，请稍候',
+    image_unreadable: '无法读取这张图片：{detail}',
     no_audio: '这个视频没有声音，无法转写',
     no_speech: '视频里没有识别出说话内容',
     decode_failed: '无法读取这个视频：{detail}',
@@ -11,8 +12,9 @@ export default {
     failed: '分析失败：{detail}',
   },
   en: {
-    not_media: 'This is not a video or audio file',
-    running: 'This video is being analyzed right now, please wait',
+    not_media: 'This kind of file cannot be analyzed',
+    running: 'This file is being analyzed right now, please wait',
+    image_unreadable: 'Could not read this image: {detail}',
     no_audio: 'This video has no sound to transcribe',
     no_speech: 'No speech was recognized in this video',
     decode_failed: 'Could not read this video: {detail}',
@@ -20,8 +22,9 @@ export default {
     failed: 'Analysis failed: {detail}',
   },
   ja: {
-    not_media: '動画・音声ファイルではありません',
-    running: 'この動画は分析中です。しばらくお待ちください',
+    not_media: 'この種類のファイルは分析できません',
+    running: 'このファイルは分析中です。しばらくお待ちください',
+    image_unreadable: 'この画像を読み込めません：{detail}',
     no_audio: 'この動画には音声がないため文字起こしできません',
     no_speech: '動画から発話を認識できませんでした',
     decode_failed: 'この動画を読み込めません：{detail}',

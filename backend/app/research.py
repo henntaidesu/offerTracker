@@ -728,6 +728,8 @@ def _chat(messages: list[dict], model: str, temperature: float = 0.3, call: dict
     key = api_key() if provider == "deepseek" else None
     if provider == "deepseek" and not key:
         raise ResearchError("research.no_api_key")
+    if provider == "deepseek" and any(m.get("images") for m in messages):  # its chat API reads text only
+        raise ResearchError("research.vision_unsupported", provider=PROVIDERS[provider])
     call = call if call is not None else {"reasoning": "", "content": ""}
     reasked = False
     started = time.time()

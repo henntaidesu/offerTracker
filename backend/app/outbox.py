@@ -256,17 +256,17 @@ def company_address(db: sqlite3.Connection, offer, mine: set[str]) -> str:
 
 
 def action_lines(db: sqlite3.Connection, offer_id: int, action: dict | None) -> list[str]:
-    """The to-do the mail / message is about (关联待办); one from a 视频分析 brings what that video said."""
+    """The to-do the mail / message is about (关联待办); one from an AI 分析 of a video / picture brings what that file said."""
     if not action:
         return []
     lines = [f"这封要办的待办：{action['title']}" + (f"（截止 {action['due']}）" if action["due"] else "")
              + (f"：{action['detail']}" if action["detail"] else "")]
     if action["source"] == "media":
-        row = db.execute("SELECT i.name, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id WHERE a.image_id = ?",
+        row = db.execute("SELECT i.name, i.mime, a.result FROM media_analyses a JOIN offer_images i ON i.id = a.image_id WHERE a.image_id = ?",
                          (action["ref_id"],)).fetchone()
         if row and row["result"]:
             res = json.loads(row["result"])
-            lines.append(f"这件待办出自视频「{row['name'] or '-'}」" + (f"（{res['kind']}）" if res.get("kind") else "") + f"：{res.get('summary', '')}")
+            lines.append(f"这件待办出自{'图片' if row['mime'].startswith('image/') else '视频'}「{row['name'] or '-'}」" + (f"（{res['kind']}）" if res.get("kind") else "") + f"：{res.get('summary', '')}")
             lines += [f"- {p.get('title', '')}：{p.get('detail', '')}" for p in (res.get("points") or [])[:8]]
     return lines
 

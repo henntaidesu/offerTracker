@@ -1,6 +1,6 @@
 <script setup>
-import { ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import OfferForm from './components/OfferForm.vue'
 import SetupDialog from './components/SetupDialog.vue'
@@ -13,8 +13,20 @@ import { toasts } from './toast'
 const SIDE_KEY = 'side-collapsed'
 
 const router = useRouter()
+const route = useRoute()
 const showNew = ref(false)
 const collapsed = ref(readCollapsed())
+
+// 一级导航记住各自上次停留的页面（含详情页、tab 和筛选），从别的导航切回来时回到那里
+const lastPath = reactive({})
+const sectionOf = (path) => '/' + path.split('/')[1]
+router.afterEach((to) => {
+  lastPath[sectionOf(to.path)] = to.fullPath
+})
+// 已在该导航内时再点一次回到它的首页（例如从公司详情回到列表）
+function navTo(section) {
+  return sectionOf(route.path) === section ? section : (lastPath[section] ?? section)
+}
 
 startReminders(router)
 watchUpdates() // 自动检查更新: shows what the backend found; updating still waits for the user
@@ -58,29 +70,29 @@ function onCreated(offer) {
         >{{ collapsed ? '»' : '«' }}</button>
       </div>
       <nav>
-        <RouterLink to="/" class="nav" exact-active-class="on" :title="collapsed ? $t('nav.overview') : null">
+        <RouterLink :to="navTo('/')" class="nav" :class="{ on: sectionOf(route.path) === '/' }" :title="collapsed ? $t('nav.overview') : null">
           <span class="ico">▦</span><span class="label">{{ $t('nav.overview') }}</span>
         </RouterLink>
-        <RouterLink to="/offers" class="nav" active-class="on" :title="collapsed ? $t('nav.offers') : null">
+        <RouterLink :to="navTo('/offers')" class="nav" :class="{ on: sectionOf(route.path) === '/offers' }" :title="collapsed ? $t('nav.offers') : null">
           <span class="ico">☰</span><span class="label">{{ $t('nav.offers') }}</span>
         </RouterLink>
-        <RouterLink to="/calendar" class="nav" active-class="on" :title="collapsed ? $t('nav.calendar') : null">
+        <RouterLink :to="navTo('/calendar')" class="nav" :class="{ on: sectionOf(route.path) === '/calendar' }" :title="collapsed ? $t('nav.calendar') : null">
           <span class="ico">▤</span><span class="label">{{ $t('nav.calendar') }}</span>
           <span v-if="reminders.todayCount" class="nbadge num">{{ reminders.todayCount }}</span>
         </RouterLink>
-        <RouterLink to="/mail" class="nav" active-class="on" :title="collapsed ? $t('nav.mail') : null">
+        <RouterLink :to="navTo('/mail')" class="nav" :class="{ on: sectionOf(route.path) === '/mail' }" :title="collapsed ? $t('nav.mail') : null">
           <span class="ico">✉</span><span class="label">{{ $t('nav.mail') }}</span>
         </RouterLink>
-        <RouterLink to="/entry-sheets" class="nav" active-class="on" :title="collapsed ? $t('nav.entrySheets') : null">
+        <RouterLink :to="navTo('/entry-sheets')" class="nav" :class="{ on: sectionOf(route.path) === '/entry-sheets' }" :title="collapsed ? $t('nav.entrySheets') : null">
           <span class="ico">✎</span><span class="label">{{ $t('nav.entrySheets') }}</span>
         </RouterLink>
-        <RouterLink to="/questions" class="nav" active-class="on" :title="collapsed ? $t('nav.questions') : null">
+        <RouterLink :to="navTo('/questions')" class="nav" :class="{ on: sectionOf(route.path) === '/questions' }" :title="collapsed ? $t('nav.questions') : null">
           <span class="ico">？</span><span class="label">{{ $t('nav.questions') }}</span>
         </RouterLink>
-        <RouterLink to="/guide" class="nav" active-class="on" :title="collapsed ? $t('nav.guide') : null">
+        <RouterLink :to="navTo('/guide')" class="nav" :class="{ on: sectionOf(route.path) === '/guide' }" :title="collapsed ? $t('nav.guide') : null">
           <span class="ico">ⓘ</span><span class="label">{{ $t('nav.guide') }}</span>
         </RouterLink>
-        <RouterLink to="/settings" class="nav" active-class="on" :title="collapsed ? $t('nav.settings') : null">
+        <RouterLink :to="navTo('/settings')" class="nav" :class="{ on: sectionOf(route.path) === '/settings' }" :title="collapsed ? $t('nav.settings') : null">
           <span class="ico">⚙</span><span class="label">{{ $t('nav.settings') }}</span>
           <span v-if="updateAvailable" class="nbadge update" :title="$t('nav.updateNotice', { n: lastCheck.behind }, lastCheck.behind)">↑</span>
         </RouterLink>

@@ -157,6 +157,10 @@ export const api = {
     request('POST', `/entry-sheets/${sheetId}/cards`, { name, kind, version_id: versionId }),
   renameEsCard: (sheetId, id, name) => request('PATCH', `/entry-sheets/${sheetId}/cards/${id}`, { name }),
   deleteEsCard: (sheetId, id) => request('DELETE', `/entry-sheets/${sheetId}/cards/${id}`),
+  // the points of one card ('' = its plain 本文)
+  createEsField: (sheetId, cardId, question = '') => request('POST', `/entry-sheets/${sheetId}/cards/${cardId}/fields`, { question }),
+  renameEsField: (sheetId, cardId, id, question) => request('PATCH', `/entry-sheets/${sheetId}/cards/${cardId}/fields/${id}`, { question }),
+  deleteEsField: (sheetId, cardId, id) => request('DELETE', `/entry-sheets/${sheetId}/cards/${cardId}/fields/${id}`),
   orderEsCards: (sheetId, ids) => request('PUT', `/entry-sheets/${sheetId}/cards/order`, { ids }),
   researchMeta: () => request('GET', '/research/meta'),
   aiModels: () => request('GET', '/ai/models'), // models of the AI provider chosen on the settings page

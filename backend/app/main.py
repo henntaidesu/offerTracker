@@ -35,7 +35,7 @@ from .mail_style import router as mail_style_router
 from .gmail_sync import kick as gmail_kick
 from .gmail_sync import last_error as gmail_sync_error
 from .gmail_sync import start_gmail_sync, stop_gmail_sync
-from .media import MEDIA_MAX_BYTES, MEDIA_TYPES
+from .media import IMAGE_TYPES, MEDIA_MAX_BYTES, MEDIA_TYPES
 from .media import cancel as cancel_media
 from .media import router as media_router
 from .outbox import router as outbox_router
@@ -54,7 +54,6 @@ from .system import router as system_router
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
                "mypage_url", "mypage_account", "mypage_password"}
-IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
 IMAGE_MAX_BYTES = 20 * 1024 * 1024
 SORTS = {
     "updated": "o.updated_at DESC",
@@ -151,7 +150,7 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
     offer["image_groups"] = [
         dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
     ]
-    # images, videos and audio recordings (mime tells them apart); analyzed = a video whose 视频分析 is done
+    # images, videos and audio recordings (mime tells them apart); analyzed = its AI 分析 (media.py) is done
     offer["images"] = [
         {**dict(r), "analyzed": bool(r["analyzed"])}
         for r in db.execute(
@@ -497,7 +496,7 @@ def move_image(image_id: int, payload: ImagePatch, db: sqlite3.Connection = Depe
 @app.delete("/api/images/{image_id}", status_code=204)
 def delete_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
     image = fetch_image(db, image_id)
-    cancel_media(image_id)  # a 视频分析 under way stops
+    cancel_media(image_id)  # an AI 分析 under way stops
     db.execute("DELETE FROM offer_images WHERE id = ?", (image_id,))
     db.commit()
     try:

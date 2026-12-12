@@ -192,6 +192,7 @@ class EsVersionIn(BaseModel):
     status: EsStatus = "draft"
     deadline: date | None = None
     copy_from: int | None = None  # version whose current answers seed the new one
+    blank: bool = False  # started from scratch: none of the shared その他の内容 cards, only cards added to it
 
 
 class EsVersionPatch(BaseModel):
@@ -205,6 +206,10 @@ class EsCardIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     kind: Literal["education", "pr", "research", "motivation", "skills", "custom"] = "education"  # only used when creating
     version_id: int | None = None  # only used when creating: set = a card of that (company) version only
+
+
+class EsFieldIn(BaseModel):
+    question: str = Field("", max_length=500)  # what this box of a card asks; '' = the card's plain 本文
 
 
 class EsCardOrder(BaseModel):

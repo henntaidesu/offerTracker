@@ -8,7 +8,7 @@ from .database import get_db, now_iso
 from .es_standard import (
     CARD_FIELDS, CARD_SECTION, DEFAULT_EDUCATION, DEFAULT_PR_CARDS, LEGACY_CARDS, PR_SECTION, RETIRED_KEYS, STANDARD_QUESTIONS,
 )
-from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsGenerateIn, EsVersionIn, EsVersionPatch
+from .schemas import EntrySheetIn, EsAnswerIn, EsCardIn, EsCardOrder, EsFieldIn, EsGenerateIn, EsVersionIn, EsVersionPatch
 
 router = APIRouter(prefix="/api/entry-sheets")
 
@@ -335,6 +335,50 @@ def delete_card(sheet_id: int, card_id: int, db: sqlite3.Connection = Depends(ge
     """Deletes the card with its fields and every version's answers to them."""
     get_card(db, sheet_id, card_id)
     db.execute("DELETE FROM es_cards WHERE id = ?", (card_id,))
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+# ---------- the fields of a card: the points a company asks under one heading (志望動機書 -> 志望理由, 志望職種, ...) ----------
+
+def get_field(db: sqlite3.Connection, card_id: int, question_id: int) -> None:
+    if db.execute("SELECT 1 FROM es_questions WHERE id = ? AND card_id = ?", (question_id, card_id)).fetchone() is None:
+        raise HTTPException(404, detail={"code": "errors.question_not_found"})
+
+
+def field_label(payload: EsFieldIn) -> str:
+    return payload.question.strip() or "本文"
+
+
+@router.post("/{sheet_id}/cards/{card_id}/fields", status_code=201)
+def create_field(sheet_id: int, card_id: int, payload: EsFieldIn, db: sqlite3.Connection = Depends(get_db)):
+    card = get_card(db, sheet_id, card_id)
+    position = db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM es_questions WHERE card_id = ?", (card_id,)).fetchone()[0]
+    db.execute(
+        "INSERT INTO es_questions (sheet_id, position, kind, grp, question, card_id) VALUES (?, ?, 'textarea', ?, ?, ?)",
+        (sheet_id, position, card["name"], field_label(payload), card_id),
+    )
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+@router.patch("/{sheet_id}/cards/{card_id}/fields/{question_id}")
+def rename_field(sheet_id: int, card_id: int, question_id: int, payload: EsFieldIn, db: sqlite3.Connection = Depends(get_db)):
+    get_card(db, sheet_id, card_id)
+    get_field(db, card_id, question_id)
+    db.execute("UPDATE es_questions SET question = ? WHERE id = ?", (field_label(payload), question_id))
+    db.commit()
+    return {"questions": question_list(db, sheet_id)}
+
+
+@router.delete("/{sheet_id}/cards/{card_id}/fields/{question_id}")
+def delete_field(sheet_id: int, card_id: int, question_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Deletes one box with every version's answer to it. A card keeps at least one: delete the card instead."""
+    get_card(db, sheet_id, card_id)
+    get_field(db, card_id, question_id)
+    if db.execute("SELECT COUNT(*) FROM es_questions WHERE card_id = ?", (card_id,)).fetchone()[0] <= 1:
+        raise HTTPException(422, detail={"code": "errors.es_card_last_field"})
+    db.execute("DELETE FROM es_questions WHERE id = ?", (question_id,))
     db.commit()
     return {"questions": question_list(db, sheet_id)}
 

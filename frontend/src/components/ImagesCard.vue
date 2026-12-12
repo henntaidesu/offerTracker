@@ -48,7 +48,7 @@ function fmtSize(n) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`
 }
 const dragOver = ref(undefined) // section id under a drag (null = 未分组), undefined = none
-const viewing = ref(null) // image shown full size, or video / audio in the MediaViewer
+const viewing = ref(null) // the file open in the MediaViewer (its AI 分析 and 删除 are there, not on the thumbnail)
 const analyzing = ref(false) // opened from the thumbnail's AI 分析 button: the viewer starts the analysis itself
 
 async function upload(files, groupId) {
@@ -106,12 +106,6 @@ function onPaste(e) {
 }
 onMounted(() => document.addEventListener('paste', onPaste))
 onBeforeUnmount(() => document.removeEventListener('paste', onPaste))
-// Esc closes the picture viewer like any dialog (the video / audio viewer is a Modal, which handles Esc itself)
-function onKey(e) {
-  if (e.key === 'Escape' && viewing.value && !isMedia(viewing.value)) viewing.value = null
-}
-onMounted(() => document.addEventListener('keydown', onKey))
-onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
 async function move(imageId, groupId) {
   const img = props.offer.images.find((i) => i.id === imageId)
@@ -129,7 +123,10 @@ async function remove(img) {
   try {
     await api.deleteImage(img.id)
     emit('update:offer', { ...props.offer, images: props.offer.images.filter((x) => x.id !== img.id) })
-    if (viewing.value?.id === img.id) viewing.value = null
+    if (viewing.value?.id === img.id) {
+      viewing.value = null
+      analyzing.value = false
+    }
     toast(t('offerDetail.images.deleted'))
   } catch (e) {
     toast(e.message, 'err')
@@ -192,7 +189,7 @@ async function removeGroup(s) {
 
 const focusInput = (el) => el?.focus()
 
-// the MediaViewer finished a 视频分析: the thumbnail gets its 已分析 mark
+// the MediaViewer finished an AI 分析: the thumbnail gets its 已分析 mark
 function markAnalyzed(id) {
   emit('update:offer', { ...props.offer, images: props.offer.images.map((i) => (i.id === id ? { ...i, analyzed: true } : i)) })
 }
@@ -222,7 +219,7 @@ function closeViewer() {
   const img = viewing.value
   viewing.value = null
   analyzing.value = false
-  if (img && isMedia(img) && !props.offer.images.find((i) => i.id === img.id)?.analyzed) watchAnalysis(img.id)
+  if (img && props.offer.images.some((i) => i.id === img.id && !i.analyzed)) watchAnalysis(img.id)
 }
 </script>
 
@@ -289,10 +286,9 @@ function closeViewer() {
             </template>
             <img v-else :src="api.imageUrl(img.id)" :alt="img.name" loading="lazy" draggable="false" @click="viewing = img" />
             <span v-if="img.analyzed" class="done">✦ {{ $t('offerDetail.images.analyzed') }}</span>
-            <button v-else-if="isMedia(img)" class="ai" draggable="false" @click.stop="analyzing = true; viewing = img">
+            <button v-else class="ai" draggable="false" @click.stop="analyzing = true; viewing = img">
               ✦ {{ $t('offerDetail.media.analyze') }}
             </button>
-            <button class="del" :title="$t('common.delete')" @click.stop="remove(img)">✕</button>
           </div>
         </div>
         <button v-else class="drop" :disabled="uploading" @click.stop="pick(s.id)">{{ $t('offerDetail.images.hint') }}</button>
@@ -300,21 +296,9 @@ function closeViewer() {
     </div>
 
     <MediaViewer
-      v-if="viewing && isMedia(viewing)" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
-      @close="closeViewer" @move="move(viewing.id, $event)" @analyzed="markAnalyzed"
+      v-if="viewing" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
+      @close="closeViewer" @move="move(viewing.id, $event)" @analyzed="markAnalyzed" @delete="remove(viewing)"
     />
-    <div v-else-if="viewing" class="viewer" @click="viewing = null">
-      <img :src="api.imageUrl(viewing.id)" :alt="viewing.name" />
-      <div class="viewer-bar" @click.stop>
-        <a class="open" :href="api.imageUrl(viewing.id)" target="_blank" rel="noopener">{{ viewing.name || '↗' }} ↗</a>
-        <label v-if="offer.image_groups.length" class="move">{{ $t('offerDetail.images.moveTo') }}
-          <select class="select" :value="viewing.group_id ?? ''" @change="move(viewing.id, $event.target.value ? Number($event.target.value) : null)">
-            <option value="">{{ $t('offerDetail.images.ungrouped') }}</option>
-            <option v-for="g in offer.image_groups" :key="g.id" :value="g.id">{{ g.name }}</option>
-          </select>
-        </label>
-      </div>
-    </div>
   </div>
 </template>
 
@@ -357,27 +341,12 @@ function closeViewer() {
   position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; font-size: 11px;
   background: rgb(0 0 0 / 0.65); color: #fff; pointer-events: none;
 }
-.del {
-  position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; border-radius: 50%;
-  background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; cursor: pointer; opacity: 0;
-}
-.thumb:hover .del { opacity: 1; }
 .drop {
   width: 100%; padding: 36px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm);
   background: none; color: var(--muted); font: 13px var(--font); cursor: pointer;
 }
 .drop:hover { color: var(--text); border-color: var(--accent); }
 
-.viewer {
-  position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / 0.8); display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 12px; padding: 24px; cursor: zoom-out;
-}
-.viewer img { max-width: 100%; max-height: calc(100% - 56px); object-fit: contain; }
-.viewer-bar { display: flex; align-items: center; gap: 16px; cursor: default; max-width: 100%; }
-.open { color: #fff; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.open:hover { text-decoration: underline; }
-.move { display: flex; align-items: center; gap: 6px; color: #fff; font-size: 13px; white-space: nowrap; flex-shrink: 0; }
-.move .select { height: 28px; font-size: 13px; }
 .progress { margin: 4px 0 10px; }
 .p-row { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
 .p-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }

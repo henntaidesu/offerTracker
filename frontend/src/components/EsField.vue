@@ -10,6 +10,8 @@ const props = defineProps({
   state: { type: String, default: '' }, // '' = saved, 'pending' / 'saving' = on its way, 'error' = failed
   // set = the box has an AI 生成 button: (current text, extra wish) -> Promise of a text written for the company
   generate: { type: Function, default: null },
+  hideName: { type: Boolean, default: false }, // the box's label is left out
+  aiInBox: { type: Boolean, default: false }, // the AI 生成 button, the count and the save state sit in the box's bottom-right corner
 })
 const emit = defineEmits(['input'])
 
@@ -61,26 +63,39 @@ function adopt() {
   closeAi()
 }
 const aiCount = computed(() => [...ai.value.text].length)
+const toggleAi = () => (ai.value.open ? closeAi() : (ai.value.open = true))
+const inBox = computed(() => props.aiInBox && (props.q.kind === 'text' || props.q.kind === 'textarea'))
 </script>
 
 <template>
   <div class="cell" :class="q.kind">
-    <div class="label">
-      <span class="name" :title="jaLabel(q.question)">{{ jaLabel(q.question) || $t('esField.unnamed') }}</span>
-      <span class="right">
+    <div v-if="!(aiInBox && hideName)" class="label">
+      <span v-if="!hideName" class="name" :title="jaLabel(q.question)">{{ jaLabel(q.question) || $t('esField.unnamed') }}</span>
+      <span v-else />
+      <span v-if="!aiInBox" class="right">
         <span v-if="state" class="state" :class="state">{{ state === 'error' ? $t('esField.failed') : $t('esField.saving') }}</span>
         <button
           v-if="generate" class="btn ghost sm ai-btn" :class="{ on: ai.open }" type="button" :title="$t('esField.aiTitle')"
-          @click="ai.open ? closeAi() : (ai.open = true)"
-        >✨ {{ $t('esField.ai') }}</button>
+          @click="toggleAi"
+        >{{ $t('esField.ai') }}</button>
       </span>
     </div>
 
-    <input v-if="q.kind === 'text'" class="input" :value="text" @input="emit('input', $event.target.value)" />
-    <textarea
-      v-else-if="q.kind === 'textarea'" ref="area" class="textarea" :placeholder="$t('esField.placeholder')"
-      :value="text" @input="emit('input', $event.target.value)"
-    />
+    <div v-if="q.kind === 'text' || q.kind === 'textarea'" class="box" :class="{ 'in-box': inBox }">
+      <input v-if="q.kind === 'text'" class="input" :value="text" @input="emit('input', $event.target.value)" />
+      <textarea
+        v-else ref="area" class="textarea" :placeholder="aiInBox ? '' : $t('esField.placeholder')"
+        :value="text" @input="emit('input', $event.target.value)"
+      />
+      <div v-if="inBox" class="corner">
+        <span v-if="state" class="state" :class="state">{{ state === 'error' ? $t('esField.failed') : $t('esField.saving') }}</span>
+        <span v-if="q.kind === 'textarea'" class="count num">{{ $t('esField.count', { count }, count) }}</span>
+        <button
+          v-if="generate" class="btn ghost sm ai-btn" :class="{ on: ai.open }" type="button" :title="$t('esField.aiTitle')"
+          @click="toggleAi"
+        >{{ $t('esField.ai') }}</button>
+      </div>
+    </div>
     <div v-else-if="q.kind === 'choice'" class="opts">
       <label v-for="o in q.options" :key="o" class="opt">
         <input type="radio" :name="`q${q.id}`" :checked="text === o" @change="emit('input', o)" /> {{ o }}
@@ -92,15 +107,15 @@ const aiCount = computed(() => [...ai.value.text].length)
       </label>
     </div>
 
-    <div v-if="q.kind === 'textarea'" class="foot">
+    <div v-if="q.kind === 'textarea' && !inBox" class="foot">
       <span class="count num">{{ $t('esField.count', { count }, count) }}</span>
     </div>
 
     <div v-if="ai.open" class="ai-panel">
-      <label class="ai-head" :for="`ai-wish-${q.id}`">✨ {{ $t('esField.aiGuide') }}</label>
+      <label class="ai-head" :for="`ai-wish-${q.id}`">{{ $t('esField.aiGuide') }}</label>
       <textarea
         :id="`ai-wish-${q.id}`" v-model="ai.wish" class="textarea ai-wish" rows="2" maxlength="1000"
-        :placeholder="$t('esField.aiWish')" @keydown.ctrl.enter.prevent="runAi"
+        :placeholder="aiInBox ? '' : $t('esField.aiWish')" @keydown.ctrl.enter.prevent="runAi"
       />
       <template v-if="ai.text">
         <div class="ai-head">
@@ -127,7 +142,18 @@ const aiCount = computed(() => [...ai.value.text].length)
 }
 .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; }
 .right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.ai-btn { height: 24px; padding: 0 8px; font-size: 12px; gap: 6px; }
+.ai-btn {
+  height: 24px; padding: 0 10px; font-size: 12px; font-weight: 600; gap: 6px;
+  color: var(--accent); border: 1px solid var(--accent-soft); border-radius: 999px;
+}
+.ai-btn:hover { background: var(--accent-soft); color: var(--accent); }
+.box { position: relative; }
+.corner { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 10px; }
+.corner .ai-btn { background: var(--surface); }
+.corner .ai-btn:hover, .corner .ai-btn.on { background: var(--accent-soft); }
+.box.in-box .textarea { padding-bottom: 40px; }
+.box.in-box .input { padding-right: 160px; }
+.box:has(.input) .corner { top: 50%; bottom: auto; transform: translateY(-50%); }
 .ai-panel {
   display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 10px 12px;
   border: 1px dashed var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft);

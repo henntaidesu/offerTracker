@@ -8,14 +8,15 @@ import Modal from './Modal.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import { analyses, loadAnalysis } from '../analysis'
 
-// a video or audio file of the 图片 tab: the player, and its 视频分析 (local transcript + what the AI makes of it)
+// a file of the 图片 tab: the picture or the player, its AI 分析 (a video: local transcript + what the AI makes of it;
+// a picture: what the AI reads in it), and the 删除 of the file
 const props = defineProps({
   media: { type: Object, required: true },
   offer: { type: Object, default: null }, // the company: what the video asks the user to do goes among its to-dos
   groups: { type: Array, default: () => [] },
   autostart: Boolean, // start the analysis right away when the file has none yet
 })
-const emit = defineEmits(['close', 'move', 'analyzed'])
+const emit = defineEmits(['close', 'move', 'analyzed', 'delete'])
 const { t } = useI18n()
 
 const POLL_MS = 1500
@@ -34,6 +35,7 @@ const mailing = ref(null) // the to-do the AI mail dialog is open for
 // the to-do of the AI 分析 a point of the video became (the same title, from this file)
 const todoOf = (x) => props.offer && analyses[props.offer.id]?.actions.find((a) => a.source === 'media' && a.ref_id === props.media.id && a.title === x.title)
 const isAudio = computed(() => props.media.mime.startsWith('audio/'))
+const isImage = computed(() => props.media.mime.startsWith('image/'))
 
 let timer = null
 async function load() {
@@ -109,10 +111,10 @@ function seek(sec) {
 }
 
 async function copyTranscript() {
-  const text = transcript.value.map((s) => `[${clock(s.start)}] ${s.text}`).join('\n')
+  const text = isImage.value ? result.value?.text ?? '' : transcript.value.map((s) => `[${clock(s.start)}] ${s.text}`).join('\n')
   try {
     await navigator.clipboard.writeText(text)
-    toast(t('offerDetail.media.copied'))
+    toast(t(isImage.value ? 'offerDetail.media.copiedText' : 'offerDetail.media.copied'))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -123,7 +125,10 @@ async function copyTranscript() {
   <Modal :title="media.name || '—'" width="1180px" @close="emit('close')">
     <div class="layout">
       <div class="left">
-        <audio v-if="isAudio" ref="player" class="audio" :src="api.imageUrl(media.id)" controls preload="metadata" />
+        <a v-if="isImage" class="pic" :href="api.imageUrl(media.id)" target="_blank" rel="noopener" :title="$t('offerDetail.media.openFull')">
+          <img :src="api.imageUrl(media.id)" :alt="media.name" />
+        </a>
+        <audio v-else-if="isAudio" ref="player"class="audio" :src="api.imageUrl(media.id)" controls preload="metadata" />
         <video v-else ref="player" class="video" :src="api.imageUrl(media.id)" controls preload="metadata" />
         <div class="bar">
           <a class="open" :href="api.imageUrl(media.id)" target="_blank" rel="noopener">↗ {{ media.name || media.id }}</a>
@@ -133,6 +138,7 @@ async function copyTranscript() {
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
           </label>
+          <button class="btn danger sm del" @click="emit('delete')">{{ $t('common.delete') }}</button>
         </div>
       </div>
 
@@ -153,7 +159,7 @@ async function copyTranscript() {
         <!-- nothing analyzed yet -->
         <div v-else-if="!result && !transcript.length" class="start">
           <p v-if="errorText" class="error">{{ $t('offerDetail.media.failed') }}：{{ errorText }}</p>
-          <p class="muted small">{{ $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}</p>
+          <p class="muted small">{{ isImage ? $t('offerDetail.media.imageIntro') : $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}</p>
           <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
         </div>
 
@@ -165,11 +171,15 @@ async function copyTranscript() {
           <div class="right-head">
             <div class="seg">
               <button type="button" :class="{ on: tab === 'result' }" @click="tab = 'result'">{{ $t('offerDetail.media.tabResult') }}</button>
-              <button type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">
+              <button v-if="isImage" type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">{{ $t('offerDetail.media.tabText') }}</button>
+              <button v-else type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">
                 {{ $t('offerDetail.media.tabTranscript') }} <span class="num muted">{{ transcript.length }}</span>
               </button>
             </div>
-            <div class="actions">
+            <div v-if="isImage" class="actions">
+              <button class="btn sm" :disabled="starting" @click="analyze()">↻ {{ $t('offerDetail.media.reanalyze') }}</button>
+            </div>
+            <div v-else class="actions">
               <button class="btn sm" :disabled="starting || !transcript.length" :title="$t('offerDetail.media.reanalyzeHint')" @click="analyze()">
                 ↻ {{ $t('offerDetail.media.reanalyze') }}
               </button>
@@ -218,9 +228,19 @@ async function copyTranscript() {
                 <ul class="list"><li v-for="(x, i) in result.questions" :key="i">{{ x }}</li></ul>
               </section>
               <p class="meta muted">
-                {{ $t('offerDetail.media.meta', { whisper: analysis.whisper_model, model: analysis.model, time: formatFullTime(analysis.created_at) }) }}
+                {{ isImage
+                  ? $t('offerDetail.media.metaImage', { model: analysis.model, time: formatFullTime(analysis.created_at) })
+                  : $t('offerDetail.media.meta', { whisper: analysis.whisper_model, model: analysis.model, time: formatFullTime(analysis.created_at) }) }}
               </p>
             </template>
+          </div>
+
+          <div v-else-if="isImage" class="transcript">
+            <div class="tr-head muted small">
+              <button class="btn ghost sm" :disabled="!result?.text" @click="copyTranscript">{{ $t('offerDetail.media.copyText') }}</button>
+            </div>
+            <p v-if="result?.text" class="ocr">{{ result.text }}</p>
+            <p v-else class="muted small">{{ $t('offerDetail.media.noText') }}</p>
           </div>
 
           <div v-else class="transcript">
@@ -247,11 +267,14 @@ async function copyTranscript() {
 .left { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; }
 .video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius-sm); }
 .audio { width: 100%; }
+.pic { display: block; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
+.pic img { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
-.open { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.open { flex: 1; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .open:hover { color: var(--text); text-decoration: underline; }
 .move { display: flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; flex-shrink: 0; }
 .move .select { height: 28px; font-size: 13px; }
+.del { flex-shrink: 0; }
 
 .right { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: 72vh; overflow-y: auto; padding-right: 4px; }
 .small { font-size: 12px; }
@@ -295,4 +318,5 @@ section h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-2); font-weight
 .tr-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
 .tr-head .btn { margin-left: auto; }
 .line { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+.ocr { margin: 0; white-space: pre-wrap; word-break: break-word; }
 </style>

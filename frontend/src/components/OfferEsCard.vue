@@ -1,14 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '../api'
 import { toast } from '../toast'
-import DatePicker from './DatePicker.vue'
 import EsAddCard from './EsAddCard.vue'
 import EsField from './EsField.vue'
 import { confirmDialog } from '../confirm'
-import { ES_STATUSES } from '../constants'
 import { canGenerate, loadBaseSheet } from '../esSheet'
 import { jaLabel } from '../jaLabels'
 
@@ -21,7 +19,7 @@ const { t } = useI18n()
 
 const sheet = ref(null)
 const loading = ref(true)
-const creating = ref(false)
+const creating = ref(null) // 'base' | 'blank' while a version is being created
 const pickedId = ref(null)
 const showBase = reactive({}) // card id -> the base version's text is shown under each box
 
@@ -35,6 +33,7 @@ const cards = computed(() => {
   for (const q of sheet.value?.questions ?? []) {
     if (!q.card_id || q.card_kind === 'education') continue
     if (q.card_version != null && q.card_version !== version.value?.id) continue // another company's card
+    if (q.card_version == null && version.value?.blank) continue // started from scratch: no shared cards
     if (out.at(-1)?.id !== q.card_id) out.push({ id: q.card_id, name: q.group, own: q.card_version != null, items: [] })
     out.at(-1).items.push(q)
   }
@@ -53,11 +52,13 @@ async function load() {
 }
 load()
 
-async function create() {
-  creating.value = true
+// from = 'base' copies the base version's answers; 'blank' starts with every box empty
+async function create(from) {
+  creating.value = from
   try {
     const name = props.offer.position ? `${props.offer.company}（${props.offer.position}）` : props.offer.company
-    const v = await api.createEsVersion(sheet.value.id, { name, offer_id: props.offer.id, copy_from: base.value.id })
+    const copy = from === 'base' ? { copy_from: base.value.id } : { blank: true }
+    const v = await api.createEsVersion(sheet.value.id, { name, offer_id: props.offer.id, ...copy })
     sheet.value.versions.push(v)
     pickedId.value = v.id
     const entry = { id: v.id, name: v.name, status: v.status, deadline: v.deadline, sheet_id: sheet.value.id, sheet_title: sheet.value.title }
@@ -65,35 +66,7 @@ async function create() {
   } catch (e) {
     toast(e.message, 'err')
   } finally {
-    creating.value = false
-  }
-}
-
-async function patchVersion(changes) {
-  try {
-    const v = await api.updateEsVersion(sheet.value.id, version.value.id, changes)
-    const i = sheet.value.versions.findIndex((x) => x.id === v.id)
-    sheet.value.versions.splice(i, 1, v)
-    emit('update:offer', {
-      ...props.offer,
-      entry_versions: (props.offer.entry_versions ?? []).map((x) => (x.id === v.id ? { ...x, status: v.status, deadline: v.deadline } : x)),
-    })
-  } catch (e) {
-    toast(e.message, 'err')
-  }
-}
-
-async function removeVersion() {
-  const v = version.value
-  const ok = await confirmDialog(t('offerEs.removeMessage', { name: v.name }), { title: t('offerEs.removeTitle'), okText: t('common.delete'), danger: true })
-  if (!ok) return
-  try {
-    await api.deleteEsVersion(sheet.value.id, v.id)
-    // its own cards go with it
-    sheet.value = await api.getEntrySheet(sheet.value.id)
-    emit('update:offer', { ...props.offer, entry_versions: (props.offer.entry_versions ?? []).filter((x) => x.id !== v.id) })
-  } catch (e) {
-    toast(e.message, 'err')
+    creating.value = null
   }
 }
 
@@ -123,7 +96,49 @@ async function removeCard(c) {
   }
 }
 
+// ---------- the points of a card of this company: 志望動機書 -> 志望理由, 志望職種, ... each with its own box ----------
+
+// a point named 本文 / 内容 is the card's plain body: its name box shows empty
+const pointName = (q) => (BODY_FIELDS.has(q.question) ? '' : q.question)
+
+async function addField(c) {
+  try {
+    const before = new Set(c.items.map((q) => q.id))
+    sheet.value.questions = (await api.createEsField(sheet.value.id, c.id)).questions
+    const added = sheet.value.questions.find((q) => q.card_id === c.id && !before.has(q.id))
+    await nextTick()
+    if (added) document.querySelector(`[data-point="${added.id}"]`)?.focus()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function renameField(c, q, name) {
+  if (name.trim() === pointName(q)) return
+  try {
+    sheet.value.questions = (await api.renameEsField(sheet.value.id, c.id, q.id, name)).questions
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
+async function removeField(c, q) {
+  if (textOf(q.id).trim()) {
+    const name = pointName(q) || jaLabel(q.question)
+    const ok = await confirmDialog(t('offerEs.removePointMessage', { name }), { title: t('offerEs.removePointTitle'), okText: t('common.delete'), danger: true })
+    if (!ok) return
+  }
+  try {
+    sheet.value.questions = (await api.deleteEsField(sheet.value.id, c.id, q.id)).questions
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+
 // ---------- answers: saved automatically a moment after the last keystroke ----------
+
+// the body box of a card needs no 本文 label: the card's name is right above it
+const BODY_FIELDS = new Set(['本文', '内容'])
 
 const SAVE_DELAY = 800
 const drafts = reactive({}) // `${versionId}:${questionId}` -> text not yet confirmed by the server
@@ -234,45 +249,57 @@ function aiFor(q) {
   <div class="card">
     <div v-if="loading" class="empty">{{ $t('common.loading') }}</div>
 
-    <!-- no version for this company yet: start one from the base -->
+    <!-- no version for this company yet: start one from the base, or from nothing -->
     <div v-else-if="!version" class="card-body start">
-      <h2>{{ $t('offerEs.startTitle') }}</h2>
-      <p class="muted">{{ $t('offerEs.startHint', { company: offer.company }) }}</p>
-      <button class="btn primary" :disabled="creating || !base" @click="create">
-        {{ creating ? $t('offerEs.creating') : $t('offerEs.create') }}
+      <button class="btn primary" :disabled="!!creating || !base" @click="create('base')">
+        {{ creating === 'base' ? $t('offerEs.creating') : $t('offerEs.create') }}
+      </button>
+      <button class="btn" :disabled="!!creating || !sheet" @click="create('blank')">
+        {{ creating === 'blank' ? $t('offerEs.creating') : $t('offerEs.createBlank') }}
       </button>
     </div>
 
     <template v-else>
-      <div class="card-head head">
-        <div class="head-left">
-          <select v-if="linked.length > 1" class="select vpick" :value="version.id" @change="pickedId = Number($event.target.value)">
-            <option v-for="v in linked" :key="v.id" :value="v.id">{{ v.name }}</option>
-          </select>
-          <h2 v-else>{{ version.name }}</h2>
-          <select class="select status" :value="version.status" @change="patchVersion({ status: $event.target.value })">
-            <option v-for="s in ES_STATUSES" :key="s.key" :value="s.key">{{ s.label }}</option>
-          </select>
-          <label class="dl">
-            <span class="muted small">{{ $t('entrySheet.deadline') }}</span>
-            <DatePicker :model-value="version.deadline ?? ''" @update:model-value="patchVersion({ deadline: $event || null })" />
-          </label>
-          <button class="btn danger sm vdel" type="button" @click="removeVersion">{{ $t('offerEs.remove') }}</button>
-        </div>
+      <!-- another version tied to this company (linked on the ES page): pick which one to edit -->
+      <div v-if="linked.length > 1" class="card-head">
+        <select class="select vpick" :value="version.id" @change="pickedId = Number($event.target.value)">
+          <option v-for="v in linked" :key="v.id" :value="v.id">{{ v.name }}</option>
+        </select>
       </div>
 
       <div class="card-body cards">
-        <div v-if="!cards.length" class="muted small">{{ $t('offerEs.noCards') }}</div>
+        <div v-if="!cards.length && !version.blank" class="muted small">{{ $t('offerEs.noCards') }}</div>
         <section v-for="c in cards" :key="c.id" class="es-card">
           <div class="es-card-head">
-            <h3>{{ jaLabel(c.name) }}<span v-if="c.own" class="own">{{ $t('offerEs.own') }}</span></h3>
-            <button v-if="c.own" class="btn ghost sm del" type="button" @click="removeCard(c)">{{ $t('common.delete') }}</button>
+            <h3>{{ jaLabel(c.name) }}</h3>
+            <button v-if="c.own" class="trash" type="button" :title="$t('common.delete')" :aria-label="$t('common.delete')" @click="removeCard(c)">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" />
+              </svg>
+            </button>
             <button v-else class="btn ghost sm" type="button" @click="showBase[c.id] = !showBase[c.id]">
               {{ showBase[c.id] ? $t('offerEs.hideBase') : $t('offerEs.showBase') }}
             </button>
           </div>
           <div v-for="q in c.items" :key="q.id" class="es-item">
-            <EsField :q="q" :text="textOf(q.id)" :state="status[key(q.id)]" :generate="aiFor(q)" @input="(x) => setDraft(q, x)" />
+            <!-- a point of this company's card: the user writes what it asks -->
+            <div v-if="c.own" class="point">
+              <input
+                class="input point-name" :data-point="q.id" :value="pointName(q)" maxlength="500"
+                @change="renameField(c, q, $event.target.value)"
+              />
+              <button
+                v-if="c.items.length > 1" class="trash" type="button" :title="$t('offerEs.removePointTitle')"
+                :aria-label="$t('offerEs.removePointTitle')" @click="removeField(c, q)"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6h18" /><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" />
+                </svg>
+              </button>
+            </div>
+            <EsField :q="q" ai-in-box :hide-name="c.own || BODY_FIELDS.has(q.question)" :text="textOf(q.id)" :state="status[key(q.id)]" :generate="aiFor(q)" @input="(x) => setDraft(q, x)" />
             <div v-if="showBase[c.id]" class="base">
               <div class="base-head">
                 <span>{{ $t('offerEs.baseLabel') }}</span>
@@ -284,6 +311,7 @@ function aiFor(q) {
               <div class="base-text">{{ baseOf(q.id) || $t('offerEs.baseEmpty') }}</div>
             </div>
           </div>
+          <button v-if="c.own" class="add-point" type="button" @click="addField(c)">{{ $t('offerEs.addPoint') }}</button>
         </section>
         <!-- a field this company asks for: only this version has it -->
         <EsAddCard kind="custom" :add="addCard" />
@@ -295,22 +323,27 @@ function aiFor(q) {
 <style scoped>
 .small { font-size: 12px; }
 .empty { color: var(--muted); text-align: center; padding: 28px 12px; font-size: 13px; }
-.start { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 24px 20px; }
-.start h2 { margin: 0; }
-.start p { margin: 0; }
-.head-left { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
-.head-left h2, .head-left .vpick { flex: 1 1 100%; margin: 0; }
-.dl :deep(> *:last-child) { width: 160px; }
-.vdel { margin-left: auto; }
-.status { width: auto; height: 30px; }
-.cards { display: flex; flex-direction: column; gap: 14px; }
-.es-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: 10px; }
+.start { display: flex; flex-wrap: wrap; gap: 10px; padding: 24px 20px; }
+.vpick { width: auto; max-width: 100%; }
+.cards { display: flex; flex-direction: column; gap: 24px; }
+.es-card { display: flex; flex-direction: column; gap: 12px; }
+/* no box around each card and field here: the outer card is frame enough, only the input boxes stay */
+.es-item :deep(.cell) { padding: 0; border: 0; background: none; }
 .es-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .es-card-head h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
-.own { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent); }
-.btn.ghost.del, .btn.ghost.del:hover { color: var(--danger); } /* beats the grey of .btn.ghost */
-.dl { display: flex; align-items: center; gap: 6px; }
+/* grey at rest, red only under the pointer */
+.trash { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); cursor: pointer; }
+.trash:hover { background: var(--danger-soft); color: var(--danger); }
 .es-item { display: flex; flex-direction: column; gap: 6px; }
+.point { display: flex; align-items: center; gap: 6px; }
+/* the point's heading: a visible box, so an empty one can still be found and filled in */
+.point-name { flex: 1; height: 34px; background: var(--surface); font-size: 13px; font-weight: 600; color: var(--text); }
+.point .trash { width: 28px; height: 28px; flex-shrink: 0; }
+.add-point {
+  align-self: flex-start; padding: 4px 0; border: 0; background: none;
+  color: var(--accent); font: 500 13px var(--font); cursor: pointer;
+}
+.add-point:hover { text-decoration: underline; }
 .base { padding: 8px 12px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 4px; }
 .base-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
 .base-text { margin-top: 4px; white-space: pre-wrap; font-size: 13px; line-height: 1.6; color: var(--text-2); }
