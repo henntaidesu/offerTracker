@@ -5,6 +5,8 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import MediaViewer from './MediaViewer.vue'
+import DocViewer from './DocViewer.vue'
+import { DOC_ACCEPT, docKind, docLabel, docMime, isDoc } from '../docTypes'
 
 const props = defineProps({ offer: { type: Object, required: true } })
 // every change answers with the whole offer (delete image: nothing); the page keeps the offer
@@ -12,8 +14,10 @@ const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
 
 const DRAG_TYPE = 'application/x-offer-image' // dataTransfer type of a thumbnail dragged to another group
-// videos and audio recordings sit among the images; the server checks the exact type (main.upload_image)
-const uploadable = (f) => /^(image|video|audio)\//.test(f.type)
+// videos, audio recordings and documents (PDF, Word, ...) sit among the images; the server checks the exact type (main.upload_image)
+const uploadable = (f) => /^(image|video|audio)\//.test(f.type) || !!docMime(f)
+// a document goes up with the type of its extension: browsers name some of them differently or not at all
+const typed = (f) => (docMime(f) ? new File([f], f.name, { type: docMime(f) }) : f)
 const isMedia = (img) => /^(video|audio)\//.test(img.mime)
 
 // 未分组 first (only when it has images, or there is no group yet), then the groups in creation order
@@ -62,7 +66,7 @@ async function upload(files, groupId) {
   try {
     for (const f of images) {
       progress.value = { group: groupId, index: done + 1, count: images.length, name: f.name, loaded: 0, size: f.size, doneBytes, totalBytes }
-      const offer = await api.uploadImage(props.offer.id, f, groupId, (loaded) => {
+      const offer = await api.uploadImage(props.offer.id, typed(f), groupId, (loaded) => {
         if (progress.value) progress.value.loaded = loaded
       })
       emit('update:offer', offer)
@@ -207,8 +211,39 @@ function watchAnalysis(id) {
       if (a.result) markAnalyzed(id)
     } catch {}
     watching.delete(id)
+    setRunning(id, false)
   }
   watching.set(id, setTimeout(check, 0))
+}
+
+// 一键分析: every file without an analysis is started at once (the server transcribes one video at a time, the rest
+// wait their turn); each thumbnail shows 分析中 until its run ends
+const running = ref(new Set()) // image ids started from here and not ended yet
+function setRunning(id, on) {
+  const next = new Set(running.value)
+  on ? next.add(id) : next.delete(id)
+  running.value = next
+}
+const pending = computed(() => props.offer.images.filter((i) => !i.analyzed && !isDoc(i.mime) && !running.value.has(i.id)))
+const startingAll = ref(false)
+async function analyzeAll() {
+  startingAll.value = true
+  try {
+    for (const img of [...pending.value]) {
+      try {
+        await api.analyzeMedia(img.id)
+      } catch (e) {
+        if (e.status !== 409) { // 409 = already running (e.g. started in the viewer): just wait for it, too
+          toast(`${img.name || ''} ${e.message}`.trim(), 'err')
+          continue
+        }
+      }
+      setRunning(img.id, true)
+      watchAnalysis(img.id)
+    }
+  } finally {
+    startingAll.value = false
+  }
 }
 onBeforeUnmount(() => {
   unmounted = true
@@ -234,10 +269,16 @@ function closeViewer() {
           <button class="btn sm" type="button" @click="newName = null">{{ $t('common.cancel') }}</button>
         </form>
         <button v-else class="btn ghost sm" @click="openNew">+ {{ $t('offerDetail.images.newGroup') }}</button>
+        <button
+          v-if="pending.length || running.size" class="btn sm" :disabled="startingAll || !pending.length"
+          :title="$t('offerDetail.images.analyzeAllTitle')" @click="analyzeAll"
+        >
+          ✦ {{ pending.length ? $t('offerDetail.images.analyzeAll', { n: pending.length }) : $t('offerDetail.images.analyzingAll', { n: running.size }) }}
+        </button>
         <button class="btn sm" :disabled="uploading" @click="pick(target)">
           {{ uploading ? `${$t('offerDetail.images.uploading')} ${pct}%` : '+ ' + $t('offerDetail.images.add') }}
         </button>
-        <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,video/*,audio/*,.mkv,.m4a" multiple hidden @change="onPick" />
+        <input ref="fileInput" type="file" :accept="`image/png,image/jpeg,image/gif,image/webp,image/bmp,video/*,audio/*,.mkv,.m4a,${DOC_ACCEPT}`" multiple hidden @change="onPick" />
       </div>
     </div>
     <div class="card-body sections">
@@ -277,7 +318,10 @@ function closeViewer() {
             v-for="img in s.images" :key="img.id" class="thumb" :title="img.name" draggable="true"
             @dragstart="$event.dataTransfer.setData(DRAG_TYPE, img.id); $event.dataTransfer.effectAllowed = 'move'"
           >
-            <button v-if="img.mime.startsWith('audio/')" class="audio" draggable="false" @click="viewing = img">
+            <button v-if="isDoc(img.mime)" class="audio doc" draggable="false" @click="viewing = img">
+              <span class="ext" :class="docKind(img.mime)">{{ docLabel(img) }}</span><span class="name">{{ img.name }}</span>
+            </button>
+            <button v-else-if="img.mime.startsWith('audio/')" class="audio" draggable="false" @click="viewing = img">
               <span class="note">♪</span><span class="name">{{ img.name || $t('offerDetail.images.audio') }}</span>
             </button>
             <template v-else-if="isMedia(img)">
@@ -285,7 +329,9 @@ function closeViewer() {
               <span class="play" aria-hidden="true">▶</span>
             </template>
             <img v-else :src="api.imageUrl(img.id)" :alt="img.name" loading="lazy" draggable="false" @click="viewing = img" />
-            <span v-if="img.analyzed" class="done">✦ {{ $t('offerDetail.images.analyzed') }}</span>
+            <template v-if="isDoc(img.mime)" />
+            <span v-else-if="img.analyzed" class="done">✦ {{ $t('offerDetail.images.analyzed') }}</span>
+            <span v-else-if="running.has(img.id)" class="done">{{ $t('offerDetail.images.analyzing') }}</span>
             <button v-else class="ai" draggable="false" @click.stop="analyzing = true; viewing = img">
               ✦ {{ $t('offerDetail.media.analyze') }}
             </button>
@@ -295,8 +341,12 @@ function closeViewer() {
       </section>
     </div>
 
+    <DocViewer
+      v-if="viewing && isDoc(viewing.mime)" :doc="viewing" :groups="offer.image_groups"
+      @close="viewing = null" @move="move(viewing.id, $event)" @delete="remove(viewing)"
+    />
     <MediaViewer
-      v-if="viewing" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
+      v-else-if="viewing" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
       @close="closeViewer" @move="move(viewing.id, $event)" @analyzed="markAnalyzed" @delete="remove(viewing)"
     />
   </div>
@@ -331,6 +381,11 @@ function closeViewer() {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 10px; font: 12px var(--font);
 }
 .audio .note { font-size: 34px; color: var(--accent); }
+.doc .ext { padding: 6px 12px; border-radius: 6px; font: 700 14px var(--font); color: #fff; background: var(--muted); }
+.doc .ext.pdf { background: #d93025; }
+.doc .ext.word { background: #2b579a; }
+.doc .ext.excel { background: #217346; }
+.doc .ext.ppt { background: #c43e1c; }
 .audio .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai {
   position: absolute; left: 6px; bottom: 6px; padding: 3px 10px; border: 0; border-radius: 4px; font: 600 12px var(--font);

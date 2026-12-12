@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -55,6 +58,16 @@ FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
                "mypage_url", "mypage_account", "mypage_password"}
 IMAGE_MAX_BYTES = 20 * 1024 * 1024
+# documents kept next to the images and videos (PDF, Word, ...): stored and opened, not analyzed. The page sends the type
+# by the file's extension, since browsers name some of them differently (a .csv can come as application/vnd.ms-excel)
+DOC_TYPES = {
+    "application/pdf": ".pdf", "application/msword": ".doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.ms-excel": ".xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-powerpoint": ".ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "text/plain": ".txt", "text/csv": ".csv", "text/markdown": ".md",
+}
+DOC_MAX_BYTES = 200 * 1024 * 1024
 SORTS = {
     "updated": "o.updated_at DESC",
     "received": "o.received_at IS NULL, o.received_at DESC, o.id DESC",
@@ -440,7 +453,7 @@ def delete_image_group(group_id: int, db: sqlite3.Connection = Depends(get_db)):
 @app.post("/api/offers/{offer_id}/images", status_code=201)
 async def upload_image(offer_id: int, request: Request, name: str = "", group_id: int | None = None,
                        db: sqlite3.Connection = Depends(get_db)):
-    """The body is the raw image, video or audio file (Content-Type = its type), so no multipart parser is needed.
+    """The body is the raw image, video, audio or document file (Content-Type = its type), so no multipart parser is needed.
     It is written to disk as it comes in: a video can be a few GB."""
     fetch_offer(db, offer_id)
     check_image_group(db, offer_id, group_id)
@@ -449,6 +462,8 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
         ext, limit, too_large = IMAGE_TYPES[mime], IMAGE_MAX_BYTES, {"code": "errors.image_too_large", "params": {"mb": IMAGE_MAX_BYTES // 1024 // 1024}}
     elif mime in MEDIA_TYPES:
         ext, limit, too_large = MEDIA_TYPES[mime], MEDIA_MAX_BYTES, {"code": "errors.media_too_large", "params": {"gb": MEDIA_MAX_BYTES // 1024 ** 3}}
+    elif mime in DOC_TYPES:
+        ext, limit, too_large = DOC_TYPES[mime], DOC_MAX_BYTES, {"code": "errors.doc_too_large", "params": {"mb": DOC_MAX_BYTES // 1024 // 1024}}
     else:
         raise HTTPException(415, detail={"code": "errors.image_type"})
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
@@ -474,13 +489,37 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
     return offer_detail(db, offer_id)
 
 
-@app.get("/api/images/{image_id}")
-def get_image(image_id: int, db: sqlite3.Connection = Depends(get_db)):
-    image = fetch_image(db, image_id)
+def stored_file(image: dict) -> Path:
     file = IMAGES_DIR / image["filename"]
     if not file.is_file():
         raise HTTPException(404, detail={"code": "errors.image_not_found"})
-    return FileResponse(file, media_type=image["mime"], headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return file
+
+
+@app.get("/api/images/{image_id}")
+def get_image(image_id: int, download: bool = False, db: sqlite3.Connection = Depends(get_db)):
+    """The file itself, shown in the browser (a PDF in its viewer, a text as text) under its own name; download=true saves it."""
+    image = fetch_image(db, image_id)
+    file = stored_file(image)
+    mime = image["mime"]
+    if mime.startswith("text/"):  # shown as plain text; a .csv / .md would otherwise be downloaded
+        mime = "text/plain; charset=utf-8"
+    return FileResponse(file, media_type=mime, filename=image["name"] or None, content_disposition_type="attachment" if download else "inline",
+                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@app.post("/api/images/{image_id}/open", status_code=204)
+def open_image(image_id: int, request: Request, db: sqlite3.Connection = Depends(get_db)):
+    """Opens the file with this computer's own program (Word, Excel, ...). Only from this computer: on another device of
+    the network it would open on this one, where nobody is looking."""
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(403, detail={"code": "errors.open_local_only"})
+    file = stored_file(fetch_image(db, image_id))
+    if sys.platform == "win32":
+        os.startfile(file)  # noqa: S606
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(file)])  # noqa: S603
+    return Response(status_code=204)
 
 
 @app.patch("/api/images/{image_id}")

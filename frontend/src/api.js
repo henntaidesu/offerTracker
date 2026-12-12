@@ -130,6 +130,7 @@ export const api = {
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),
   deleteImage: (id) => request('DELETE', `/images/${id}`),
   imageUrl: (id) => `/api/images/${id}`,
+  openImage: (id) => request('POST', `/images/${id}/open`), // a document opens with this computer's program (only from this computer)
   // 视频分析 of a video / audio file: {transcript, result, error, ..., job: the run under way or null}
   getMediaAnalysis: (id) => request('GET', `/images/${id}/analysis`),
   analyzeMedia: (id, full = false) => request('POST', `/images/${id}/analyze${full ? '?full=1' : ''}`), // runs in the background: poll getMediaAnalysis
