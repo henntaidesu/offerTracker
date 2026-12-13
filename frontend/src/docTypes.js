@@ -32,5 +32,12 @@ export function docKind(mime) {
   return 'ppt'
 }
 
+// the documents the page edits itself (components/OfficeEditor.vue): Word and Excel in their current formats; '' = not editable
+export function editKind(mime) {
+  if (mime === DOCS.docx) return 'word'
+  if (mime === DOCS.xlsx) return 'excel'
+  return ''
+}
+
 // the short label on the tile: PDF, DOCX, ...
 export const docLabel = (img) => (extOf(img.name || '') || docKind(img.mime)).toUpperCase()

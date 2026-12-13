@@ -343,7 +343,7 @@ function closeViewer() {
 
     <DocViewer
       v-if="viewing && isDoc(viewing.mime)" :doc="viewing" :groups="offer.image_groups"
-      @close="viewing = null" @move="move(viewing.id, $event)" @delete="remove(viewing)"
+      @close="viewing = null" @move="move(viewing.id, $event)" @delete="remove(viewing)" @saved="emit('update:offer', $event)"
     />
     <MediaViewer
       v-else-if="viewing" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"

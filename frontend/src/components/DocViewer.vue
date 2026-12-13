@@ -3,21 +3,25 @@ import { computed, ref } from 'vue'
 import { api } from '../api'
 import { toast } from '../toast'
 import { useI18n } from 'vue-i18n'
-import { docKind } from '../docTypes'
+import { docKind, editKind } from '../docTypes'
 import Modal from './Modal.vue'
+import OfficeEditor from './OfficeEditor.vue'
 
 // a document of the 图片 / 视频 / 文件 tab: a PDF or a text is shown here; Word / Excel / PowerPoint, which a browser
-// cannot show, open with this computer's own program (or are downloaded)
+// cannot show, open with this computer's own program (or are downloaded); a .docx / .xlsx can also be edited on the page
 const props = defineProps({
   doc: { type: Object, required: true },
   groups: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['close', 'move', 'delete'])
+const emit = defineEmits(['close', 'move', 'delete', 'saved']) // saved: the offer after an edit was saved
 const { t } = useI18n()
 
 const kind = computed(() => docKind(props.doc.mime))
 const inline = computed(() => kind.value === 'pdf' || kind.value === 'text')
 const url = computed(() => api.imageUrl(props.doc.id))
+const editable = computed(() => !!editKind(props.doc.mime))
+const editing = ref(false)
+const saveEdit = (blob) => api.saveImageContent(props.doc.id, blob)
 
 const opening = ref(false)
 async function openLocal() {
@@ -41,7 +45,8 @@ async function openLocal() {
         <span class="ext" :class="kind">{{ kind.toUpperCase() }}</span>
         <p class="muted">{{ $t('offerDetail.docs.noPreview') }}</p>
         <div class="none-actions">
-          <button class="btn primary" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
+          <button v-if="editable" class="btn primary" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
+          <button class="btn" :class="{ primary: !editable }" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
           <a class="btn" :href="`${url}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
         </div>
       </div>
@@ -60,6 +65,7 @@ async function openLocal() {
         <button class="btn danger sm" @click="emit('delete')">{{ $t('common.delete') }}</button>
       </div>
     </div>
+    <OfficeEditor v-if="editing" :file="doc" :url="url" :save="saveEdit" @close="editing = false" @saved="emit('saved', $event)" />
   </Modal>
 </template>
 

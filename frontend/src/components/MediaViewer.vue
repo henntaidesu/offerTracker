@@ -7,7 +7,8 @@ import { formatFullTime } from '../constants'
 import Modal from './Modal.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import { analyses, loadAnalysis } from '../analysis'
-import { docKind, isDoc } from '../docTypes'
+import { docKind, editKind, isDoc } from '../docTypes'
+import OfficeEditor from './OfficeEditor.vue'
 
 // a file of the 图片 tab: the picture or the player, its AI 分析 (a video: local transcript + what the AI makes of it;
 // a picture: what the AI reads in it), and the 删除 of the file. es: a 其他资料 file of the entry sheet page instead,
@@ -19,13 +20,13 @@ const props = defineProps({
   autostart: Boolean, // start the analysis right away when the file has none yet
   es: Boolean,
 })
-const emit = defineEmits(['close', 'move', 'analyzed', 'delete'])
+const emit = defineEmits(['close', 'move', 'analyzed', 'delete', 'saved']) // saved: what the server answered to an edited .docx / .xlsx
 const { t } = useI18n()
 
 const POLL_MS = 1500
 const calls = props.es
-  ? { url: api.esFileUrl, open: api.openEsFile, get: api.getEsFileAnalysis, analyze: api.analyzeEsFile, stop: api.stopEsFileAnalysis }
-  : { url: api.imageUrl, open: api.openImage, get: api.getMediaAnalysis, analyze: api.analyzeMedia, stop: api.stopMediaAnalysis }
+  ? { url: api.esFileUrl, open: api.openEsFile, save: api.saveEsFileContent, get: api.getEsFileAnalysis, analyze: api.analyzeEsFile, stop: api.stopEsFileAnalysis }
+  : { url: api.imageUrl, open: api.openImage, save: api.saveImageContent, get: api.getMediaAnalysis, analyze: api.analyzeMedia, stop: api.stopMediaAnalysis }
 
 const player = ref(null)
 const analysis = ref(null) // GET /images/{id}/analysis
@@ -48,6 +49,10 @@ const inline = computed(() => kind.value === 'pdf' || kind.value === 'text') // 
 // a picture or a document: one AI call, its result carries the text read (no transcript, no timestamps)
 const textual = computed(() => isImage.value || isDocument.value)
 const textLabel = computed(() => (isDocument.value ? 'entrySheet.files.tabText' : 'offerDetail.media.tabText'))
+
+const editable = computed(() => !!editKind(props.media.mime))
+const editing = ref(false)
+const saveEdit = (blob) => calls.save(props.media.id, blob)
 
 const opening = ref(false)
 async function openLocal() {
@@ -155,6 +160,7 @@ async function copyTranscript() {
           <div v-else class="none">
             <span class="ext" :class="kind">{{ kind.toUpperCase() }}</span>
             <p class="muted">{{ $t('offerDetail.docs.noPreview') }}</p>
+            <button v-if="editable" class="btn primary" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
           </div>
         </template>
         <a v-else-if="isImage" class="pic" :href="calls.url(media.id)" target="_blank" rel="noopener" :title="$t('offerDetail.media.openFull')">
@@ -198,7 +204,7 @@ async function copyTranscript() {
           <p class="muted small">
             {{ isDocument ? $t('entrySheet.files.docIntro')
               : isImage ? $t(es ? 'entrySheet.files.imageIntro' : 'offerDetail.media.imageIntro')
-              : $t(es ? 'entrySheet.files.intro' : 'offerDetail.media.intro', { model: whisperModel || '…' }) }}
+              : $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}
             <template v-if="es">{{ $t('entrySheet.files.aiNote') }}</template>
           </p>
           <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
@@ -302,6 +308,9 @@ async function copyTranscript() {
         </template>
       </div>
     </div>
+    <OfficeEditor
+      v-if="editing" :file="media" :url="calls.url(media.id)" :save="saveEdit" @close="editing = false" @saved="emit('saved', $event)"
+    />
     <ReplyDialog v-if="mailing && offer" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="mailing = null" />
   </Modal>
 </template>

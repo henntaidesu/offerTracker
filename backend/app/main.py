@@ -49,7 +49,7 @@ from .sync_tasks import router as sync_tasks_router
 from .sync_tasks import start_scheduler, stop_scheduler
 from .system import exit_if_restarting, start_update_checker, stop_update_checker
 from .system import router as system_router
-from .uploads import open_local, receive, serve, upload_mime, upload_rule
+from .uploads import open_local, receive, replace, serve, upload_mime, upload_rule
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
@@ -460,6 +460,14 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
 @app.get("/api/images/{image_id}")
 def get_image(image_id: int, download: bool = False, db: sqlite3.Connection = Depends(get_db)):
     return serve(fetch_image(db, image_id), download)
+
+
+@app.put("/api/images/{image_id}/content")
+async def save_image_content(image_id: int, request: Request, db: sqlite3.Connection = Depends(get_db)):
+    """A .docx / .xlsx edited on the page: the raw file replaces the stored one; answers with the whole offer."""
+    image = fetch_image(db, image_id)
+    await replace(request, db, "offer_images", image)
+    return offer_detail(db, image["offer_id"])
 
 
 @app.post("/api/images/{image_id}/open", status_code=204)

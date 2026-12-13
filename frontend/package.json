@@ -9,6 +9,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@univerjs/preset-sheets-core": "1.6.2",
+    "@univerjs/presets": "1.6.2",
+    "exceljs": "4.4.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "rxjs": "7.8.1",
+    "superdoc": "2.36.0",
     "vue": "^3.5.45",
     "vue-i18n": "11.4.16",
     "vue-router": "^5.4.0"

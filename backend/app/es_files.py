@@ -9,7 +9,7 @@ from .database import IMAGES_DIR, get_db, get_settings, now_iso
 from .i18n import get_lang
 from .media import cancel as cancel_media
 from .media import fetch_media, read, start
-from .uploads import open_local, receive, serve, upload_mime, upload_rule
+from .uploads import open_local, receive, replace, serve, upload_mime, upload_rule
 
 router = APIRouter(prefix="/api/es-files")
 
@@ -51,6 +51,13 @@ async def upload_file(request: Request, name: str = "", db: sqlite3.Connection =
 @router.get("/{file_id}")
 def get_file(file_id: int, download: bool = False, db: sqlite3.Connection = Depends(get_db)):
     return serve(fetch_file(db, file_id), download)
+
+
+@router.put("/{file_id}/content")
+async def save_content(file_id: int, request: Request, db: sqlite3.Connection = Depends(get_db)):
+    """A .docx / .xlsx edited on the page: the raw file replaces the stored one; answers with the whole list."""
+    await replace(request, db, "es_files", fetch_file(db, file_id))
+    return file_list(db)
 
 
 @router.post("/{file_id}/open", status_code=204)

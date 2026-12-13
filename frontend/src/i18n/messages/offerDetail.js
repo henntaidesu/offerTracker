@@ -93,6 +93,9 @@ export default {
     docs: {
       noPreview: '浏览器无法直接预览这类文件，可以用电脑上的程序打开，或下载下来。',
       openLocal: '用本机程序打开', download: '下载', newTab: '在新标签页打开', opened: '已用本机程序打开',
+      edit: '在网页中编辑', save: '保存', saving: '保存中…', saved: '已保存', saveFailed: '保存失败：{message}', saveHint: 'Ctrl + S 保存',
+      loadingEditor: '正在打开编辑器…', loadFailed: '无法打开这个文件：{message}',
+      closeTitle: '关闭编辑器？', closeConfirm: '有还没保存的修改，关闭后会丢失。', discard: '不保存，关闭',
     },
     media: {
       analyze: 'AI 分析',
@@ -209,6 +212,9 @@ export default {
     docs: {
       noPreview: 'The browser cannot show this kind of file. Open it with a program on this computer, or download it.',
       openLocal: 'Open with this computer', download: 'Download', newTab: 'Open in a new tab', opened: 'Opened on this computer',
+      edit: 'Edit in the browser', save: 'Save', saving: 'Saving…', saved: 'Saved', saveFailed: 'Could not save: {message}', saveHint: 'Ctrl + S to save',
+      loadingEditor: 'Opening the editor…', loadFailed: 'Could not open this file: {message}',
+      closeTitle: 'Close the editor?', closeConfirm: 'There are unsaved changes. They will be lost if you close.', discard: 'Close without saving',
     },
     media: {
       analyze: 'AI analysis',
@@ -326,6 +332,9 @@ export default {
     docs: {
       noPreview: 'このファイルはブラウザでプレビューできません。パソコンのアプリで開くか、ダウンロードしてください。',
       openLocal: 'パソコンのアプリで開く', download: 'ダウンロード', newTab: '新しいタブで開く', opened: 'パソコンのアプリで開きました',
+      edit: 'ブラウザで編集', save: '保存', saving: '保存中…', saved: '保存しました', saveFailed: '保存できませんでした：{message}', saveHint: 'Ctrl + S で保存',
+      loadingEditor: 'エディタを開いています…', loadFailed: 'このファイルを開けません：{message}',
+      closeTitle: 'エディタを閉じますか？', closeConfirm: '保存していない変更があります。閉じると失われます。', discard: '保存せずに閉じる',
     },
     media: {
       analyze: 'AI 分析',

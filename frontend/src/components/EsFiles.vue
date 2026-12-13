@@ -191,7 +191,7 @@ async function remove(f) {
 
     <MediaViewer
       v-if="viewing" :media="viewing" es :autostart="analyzing"
-      @close="closeViewer" @analyzed="markAnalyzed" @delete="remove(viewing)"
+      @close="closeViewer" @analyzed="markAnalyzed" @delete="remove(viewing)" @saved="files = $event"
     />
   </section>
 </template>

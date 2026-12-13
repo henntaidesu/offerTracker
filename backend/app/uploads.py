@@ -1,6 +1,7 @@
 """Uploaded files kept in IMAGES_DIR: the images / videos / documents of an offer (main.upload_image) and the 其他资料 of
 the entry sheet page (es_files.py). The DB only keeps their file names."""
 import os
+import sqlite3
 import subprocess
 import sys
 import uuid
@@ -53,6 +54,25 @@ async def receive(request: Request, rule: tuple[str, int, dict]) -> tuple[str, i
     return filename, size
 
 
+# the documents the page edits itself (superdoc / univer, frontend/src/components/OfficeEditor.vue)
+EDITABLE = {"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+async def replace(request: Request, db: sqlite3.Connection, table: str, row: dict) -> None:
+    """Saves an edited .docx / .xlsx (the raw body, of the file's own type) over the stored one: written to a new file
+    first, so a broken upload leaves the old one as it was; the old file is then removed."""
+    if row["mime"] not in EDITABLE or upload_mime(request) != row["mime"]:
+        raise HTTPException(415, detail={"code": "errors.not_editable"})
+    filename, size = await receive(request, upload_rule(row["mime"]))
+    db.execute(f"UPDATE {table} SET filename = ?, size = ? WHERE id = ?", (filename, size, row["id"]))
+    db.commit()
+    try:
+        (IMAGES_DIR / row["filename"]).unlink(missing_ok=True)
+    except PermissionError:
+        pass  # Windows: the old file is still open in Word / Excel; the row points at the new one, the old one stays behind
+
+
 def stored_file(row: dict) -> Path:
     file = IMAGES_DIR / row["filename"]
     if not file.is_file():
@@ -66,8 +86,10 @@ def serve(row: dict, download: bool) -> FileResponse:
     mime = row["mime"]
     if mime.startswith("text/"):  # shown as plain text; a .csv / .md would otherwise be downloaded
         mime = "text/plain; charset=utf-8"
+    # a document can be edited on the page (replace), so the browser asks again each time (a 304 while it is the same)
+    cache = "private, no-cache" if row["mime"] in DOC_TYPES else "private, max-age=31536000, immutable"
     return FileResponse(file, media_type=mime, filename=row["name"] or None, content_disposition_type="attachment" if download else "inline",
-                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+                        headers={"Cache-Control": cache})
 
 
 def open_local(request: Request, row: dict) -> Response:

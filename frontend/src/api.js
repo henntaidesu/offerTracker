@@ -131,6 +131,7 @@ export const api = {
   deleteImage: (id) => request('DELETE', `/images/${id}`),
   imageUrl: (id) => `/api/images/${id}`,
   openImage: (id) => request('POST', `/images/${id}/open`), // a document opens with this computer's program (only from this computer)
+  saveImageContent: (id, blob) => request('PUT', `/images/${id}/content`, blob), // a .docx / .xlsx edited on the page -> the offer
   // 视频分析 of a video / audio file: {transcript, result, error, ..., job: the run under way or null}
   getMediaAnalysis: (id) => request('GET', `/images/${id}/analysis`),
   analyzeMedia: (id, full = false) => request('POST', `/images/${id}/analyze${full ? '?full=1' : ''}`), // runs in the background: poll getMediaAnalysis
@@ -150,6 +151,7 @@ export const api = {
   deleteEsFile: (id) => request('DELETE', `/es-files/${id}`),
   esFileUrl: (id) => `/api/es-files/${id}`,
   openEsFile: (id) => request('POST', `/es-files/${id}/open`),
+  saveEsFileContent: (id, blob) => request('PUT', `/es-files/${id}/content`, blob), // a .docx / .xlsx edited on the page -> the list
   getEsFileAnalysis: (id) => request('GET', `/es-files/${id}/analysis`), // the same AI 分析 as getMediaAnalysis
   analyzeEsFile: (id, full = false) => request('POST', `/es-files/${id}/analyze${full ? '?full=1' : ''}`),
   stopEsFileAnalysis: (id) => request('DELETE', `/es-files/${id}/analyze`),
