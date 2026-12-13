@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AddressInput from './AddressInput.vue'
+import AttachButton from './AttachButton.vue'
 import MailFiles from './MailFiles.vue'
 import MailQuote from './MailQuote.vue'
 import Modal from './Modal.vue'
@@ -59,7 +60,6 @@ const showCc = ref(!!form.cc)
 const showBcc = ref(!!form.bcc)
 const contacts = ref([])
 const sending = ref(false)
-const fileEl = ref(null)
 const picking = ref(false) // the files of the company's 图片 / 视频 / 文件 tab (关联公司) are being picked from
 const toEl = ref(null)
 const editor = ref(null)
@@ -197,6 +197,7 @@ async function close() {
 }
 
 async function discard() {
+  if (!(await confirmDialog(t('mail.compose.discardConfirm'), { title: t('mail.compose.discardTitle'), okText: t('mail.compose.discard'), danger: true }))) return
   clearTimeout(timer)
   if (draftId.value) {
     try {
@@ -211,11 +212,6 @@ async function discard() {
 }
 
 // ---- sending ----
-
-const onPick = (e) => {
-  add(e.target.files)
-  e.target.value = '' // the same file can be picked again after it was removed
-}
 
 async function send(at = null) {
   if (!ready.value) return
@@ -309,14 +305,10 @@ const title = computed(() => t(`mail.compose.title.${saved && mode.value === 'ne
     </div>
 
     <template #footer>
-      <input ref="fileEl" type="file" multiple hidden @change="onPick" />
-      <button type="button" class="btn ghost" :disabled="sending" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
-      <button
-        type="button" class="btn ghost" :disabled="sending || form.offerId === ''"
-        :title="form.offerId === '' ? $t('mail.compose.fromCompanyNone') : $t('mail.compose.fromCompanyHint')" @click="picking = true"
-      >
-        🗂 {{ $t('mail.compose.fromCompany') }}
-      </button>
+      <AttachButton
+        :disabled="sending" :no-company="form.offerId === '' ? $t('mail.compose.fromCompanyNone') : ''"
+        @files="add" @company="picking = true"
+      />
       <button type="button" class="btn ghost" :disabled="sending" :title="$t('mail.compose.discardHint')" @click="discard">🗑 {{ $t('mail.compose.discard') }}</button>
       <span class="spacer" />
       <span class="muted small state">

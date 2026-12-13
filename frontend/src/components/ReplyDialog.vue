@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AddressInput from './AddressInput.vue'
+import AttachButton from './AttachButton.vue'
 import DatePicker from './DatePicker.vue'
 import MailFiles from './MailFiles.vue'
 import MailQuote from './MailQuote.vue'
@@ -63,7 +64,6 @@ const showCc = ref(!!form.cc)
 const showBcc = ref(!!form.bcc)
 const contacts = ref([])
 const { files, total, tooBig, add, remove, payload, dragging, drop } = useMailFiles(props.saved?.attachments ?? [])
-const fileEl = ref(null)
 const picking = ref(false) // the files of the company's 图片 / 视频 / 文件 tab are being picked from
 const saving = ref(false)
 const regenerating = ref(false)
@@ -126,11 +126,6 @@ async function setReplyMode(next) {
   } finally {
     switching.value = false
   }
-}
-
-const onPick = (e) => {
-  add(e.target.files)
-  e.target.value = '' // the same file can be picked again after it was removed
 }
 
 // the first call opens the draft; later ones write the body again from the points as they stand now
@@ -253,6 +248,7 @@ watch([form, instruction, linked, answering, tunes, () => files.value.length], (
 onBeforeUnmount(() => clearTimeout(timer))
 
 async function discard() {
+  if (!(await confirmDialog(t('mail.compose.discardConfirm'), { title: t('mail.compose.discardTitle'), okText: t('mail.compose.discard'), danger: true }))) return
   clearTimeout(timer)
   await pending
   if (draftId.value) {
@@ -319,7 +315,7 @@ async function close() {
 </script>
 
 <template>
-  <Modal :title="tx('title', { company })" width="700px" @close="close">
+  <Modal :title="tx('title', { company })" :width="draft ? '1180px' : '700px'" @close="close">
     <!-- step 1: what the user wants to reply -->
     <div v-if="!draft" class="form">
       <!-- 写邮件 can be about one of the company's mails: it then goes out in that mail's thread, the mail quoted under it -->
@@ -340,120 +336,117 @@ async function close() {
       <label class="field">
         <span>{{ tx('ask') }}</span>
         <textarea
-          ref="asking" v-model="instruction" class="textarea" rows="6" :placeholder="tx('instructionHint')"
+          ref="asking" v-model="instruction" class="textarea" rows="6"
           @keydown.ctrl.enter.prevent="generate" @keydown.meta.enter.prevent="generate"
         />
       </label>
     </div>
 
-    <!-- step 2: the draft -->
-    <div v-else class="form" v-on="kind === 'mail' ? drop : {}">
-      <template v-if="kind === 'mail'">
-        <!-- Gmail's arrow menu in an answer: 回复 ⇄ 全部回复, when the mail went to more people than its sender -->
-        <div v-if="answering != null && info?.reply_all" class="seg modes">
-          <button type="button" :class="{ on: replyMode === 'reply' }" :disabled="switching" @click="setReplyMode('reply')">↩ {{ $t('mail.row.reply') }}</button>
-          <button type="button" :class="{ on: replyMode === 'replyAll' }" :disabled="switching" @click="setReplyMode('replyAll')">↩↩ {{ $t('mail.row.replyAll') }}</button>
-        </div>
-        <div class="field">
-          <span class="head-row">
-            {{ $t('reply.to') }}
-            <span class="toggles">
-              <button v-if="!showCc" type="button" class="link" @click="showCc = true">{{ $t('mail.compose.cc') }}</button>
-              <button v-if="!showBcc" type="button" class="link" @click="showBcc = true">{{ $t('mail.compose.bcc') }}</button>
+    <!-- step 2: the draft — the mail on the left, what the AI does with it and when it goes out on the right -->
+    <div v-else class="split" v-on="kind === 'mail' ? drop : {}">
+      <div class="form">
+        <template v-if="kind === 'mail'">
+          <!-- Gmail's arrow menu in an answer: 回复 ⇄ 全部回复, when the mail went to more people than its sender -->
+          <div v-if="answering != null && info?.reply_all" class="seg modes">
+            <button type="button" :class="{ on: replyMode === 'reply' }" :disabled="switching" @click="setReplyMode('reply')">↩ {{ $t('mail.row.reply') }}</button>
+            <button type="button" :class="{ on: replyMode === 'replyAll' }" :disabled="switching" @click="setReplyMode('replyAll')">↩↩ {{ $t('mail.row.replyAll') }}</button>
+          </div>
+          <div class="field">
+            <span class="head-row">
+              {{ $t('reply.to') }}
+              <span class="toggles">
+                <button v-if="!showCc" type="button" class="link" @click="showCc = true">{{ $t('mail.compose.cc') }}</button>
+                <button v-if="!showBcc" type="button" class="link" @click="showBcc = true">{{ $t('mail.compose.bcc') }}</button>
+              </span>
             </span>
+            <AddressInput v-model="form.to" :contacts="contacts" />
+          </div>
+          <div v-if="showCc" class="field"><span>{{ $t('mail.compose.cc') }}</span><AddressInput v-model="form.cc" :contacts="contacts" /></div>
+          <div v-if="showBcc" class="field"><span>{{ $t('mail.compose.bcc') }}</span><AddressInput v-model="form.bcc" :contacts="contacts" /></div>
+          <label class="field"><span>{{ $t('reply.subject') }}</span><input v-model="form.subject" class="input" /></label>
+        </template>
+
+        <div class="field">
+          <span class="body-head">
+            {{ tx('body') }}
+            <button v-if="history.length" type="button" class="btn ghost sm" :disabled="busy" @click="undo">↶ {{ $t('reply.undo') }}</button>
           </span>
-          <AddressInput v-model="form.to" :contacts="contacts" placeholder="name@example.co.jp" />
-        </div>
-        <div v-if="showCc" class="field"><span>{{ $t('mail.compose.cc') }}</span><AddressInput v-model="form.cc" :contacts="contacts" /></div>
-        <div v-if="showBcc" class="field"><span>{{ $t('mail.compose.bcc') }}</span><AddressInput v-model="form.bcc" :contacts="contacts" /></div>
-        <label class="field"><span>{{ $t('reply.subject') }}</span><input v-model="form.subject" class="input" /></label>
-      </template>
-
-      <div class="field">
-        <span class="body-head">
-          {{ tx('body') }}
-          <button v-if="history.length" type="button" class="btn ghost sm" :disabled="busy" @click="undo">↶ {{ $t('reply.undo') }}</button>
-        </span>
-        <textarea
-          ref="bodyEl" v-model="form.body" class="textarea" rows="12" :readonly="busy"
-          @select="trackSelection" @mouseup="trackSelection" @keyup="trackSelection"
-        />
-      </div>
-      <template v-if="kind === 'mail'">
-        <MailQuote v-if="answering != null && info?.quote" :quote="info.quote" />
-        <MailFiles :files="files" :total="total" :too-big="tooBig" :dragging="dragging" @remove="remove" />
-      </template>
-      <p v-if="leftover" class="warn">{{ $t('reply.placeholderLeft') }}</p>
-      <p v-if="profileMissing" class="warn">
-        {{ $t('reply.profileMissing', { items: profileMissing }) }}
-        <RouterLink to="/entry-sheets" target="_blank" class="goto">{{ $t('reply.openSheet') }}</RouterLink>
-      </p>
-
-      <div class="field tune">
-        <span>✦ {{ $t('reply.tune') }}</span>
-        <p v-if="selection" class="sel">
-          {{ $t('reply.onlySelection') }}「{{ shownSelection }}」
-          <button type="button" class="link" @click="selection = ''">{{ $t('reply.wholeDraft') }}</button>
-        </p>
-        <div class="presets">
-          <button v-for="p in PRESETS" :key="p" type="button" class="chip" :disabled="busy || submitting" @click="fineTune(p)">
-            {{ $t(`reply.presetLabel.${p}`) }}
-          </button>
-        </div>
-        <div class="regen">
           <textarea
-            v-model="tweak" class="textarea" rows="2" :placeholder="$t('reply.tuneHint')"
+            ref="bodyEl" v-model="form.body" class="textarea" rows="18" :readonly="busy"
+            @select="trackSelection" @mouseup="trackSelection" @keyup="trackSelection"
+          />
+        </div>
+        <template v-if="kind === 'mail'">
+          <MailQuote v-if="answering != null && info?.quote" :quote="info.quote" />
+          <MailFiles :files="files" :total="total" :too-big="tooBig" :dragging="dragging" @remove="remove" />
+        </template>
+        <p v-if="leftover" class="warn">{{ $t('reply.placeholderLeft') }}</p>
+        <p v-if="profileMissing" class="warn">
+          {{ $t('reply.profileMissing', { items: profileMissing }) }}
+          <RouterLink to="/entry-sheets" target="_blank" class="goto">{{ $t('reply.openSheet') }}</RouterLink>
+        </p>
+      </div>
+
+      <aside class="side">
+        <section class="panel">
+          <div class="panel-head">✦ {{ $t('reply.tune') }}</div>
+          <p v-if="selection" class="sel">
+            {{ $t('reply.onlySelection') }}「{{ shownSelection }}」
+            <button type="button" class="link" @click="selection = ''">{{ $t('reply.wholeDraft') }}</button>
+          </p>
+          <div class="presets">
+            <button v-for="p in PRESETS" :key="p" type="button" class="chip" :disabled="busy || submitting" @click="fineTune(p)">
+              {{ $t(`reply.presetLabel.${p}`) }}
+            </button>
+          </div>
+          <textarea
+            v-model="tweak" class="textarea" rows="3"
             @keydown.ctrl.enter.prevent="fineTune()" @keydown.meta.enter.prevent="fineTune()"
           />
-          <button type="button" class="btn" :disabled="!tweak.trim() || busy || submitting" @click="fineTune()">
-            {{ tweaking ? $t('reply.tuning') : $t('reply.tuneDo') }}
-          </button>
-        </div>
-      </div>
+          <div class="actions">
+            <button type="button" class="btn sm" :disabled="!tweak.trim() || busy || submitting" @click="fineTune()">
+              {{ tweaking ? $t('reply.tuning') : $t('reply.tuneDo') }}
+            </button>
+          </div>
+        </section>
 
-      <div class="field">
-        <span>{{ tx('instruction') }}</span>
-        <div class="regen">
+        <section class="panel">
+          <div class="panel-head">{{ tx('instruction') }}</div>
           <textarea
-            v-model="instruction" class="textarea" rows="2" :placeholder="tx('instructionHint')"
+            v-model="instruction" class="textarea" rows="3"
             @keydown.ctrl.enter.prevent="generate" @keydown.meta.enter.prevent="generate"
           />
-          <button type="button" class="btn" :disabled="busy || submitting" @click="generate">
-            {{ regenerating ? $t('reply.regenerating') : $t('reply.regenerate') }}
-          </button>
-        </div>
-      </div>
-
-      <div class="field">
-        <span>{{ $t('reply.when') }}</span>
-        <div class="when">
-          <div class="seg">
-            <button type="button" :class="{ on: mode === 'now' }" @click="mode = 'now'">{{ $t('reply.now') }}</button>
-            <button type="button" :class="{ on: mode === 'later' }" @click="mode = 'later'">{{ $t('reply.later') }}</button>
+          <div class="actions">
+            <button type="button" class="btn sm" :disabled="busy || submitting" @click="generate">
+              {{ regenerating ? $t('reply.regenerating') : $t('reply.regenerate') }}
+            </button>
           </div>
-          <template v-if="mode === 'later'">
-            <DatePicker v-model="when.date" class="date" :clearable="false" :min="isoDate(new Date())" />
-            <input v-model="when.time" type="time" class="input time" />
-          </template>
-        </div>
-        <p v-if="past" class="warn">{{ $t('reply.pastTime') }}</p>
-      </div>
+        </section>
 
-      <p class="muted route">
-        <template v-if="kind === 'mail'">{{ info?.from || draft.from ? $t('reply.fromMail', { from: info?.from || draft.from }) : '' }}</template>
-        <template v-else-if="draft.site">{{ $t('reply.viaSite', { site: draft.site, company }) }}</template>
-      </p>
+        <section class="panel">
+          <div class="panel-head">{{ $t('reply.when') }}</div>
+          <div class="when">
+            <div class="seg">
+              <button type="button" :class="{ on: mode === 'now' }" @click="mode = 'now'">{{ $t('reply.now') }}</button>
+              <button type="button" :class="{ on: mode === 'later' }" @click="mode = 'later'">{{ $t('reply.later') }}</button>
+            </div>
+            <template v-if="mode === 'later'">
+              <DatePicker v-model="when.date" class="date" :clearable="false" :min="isoDate(new Date())" />
+              <input v-model="when.time" type="time" class="input time" />
+            </template>
+          </div>
+          <p v-if="past" class="warn">{{ $t('reply.pastTime') }}</p>
+          <p class="muted route">
+            <template v-if="kind === 'mail'">{{ info?.from || draft.from ? $t('reply.fromMail', { from: info?.from || draft.from }) : '' }}</template>
+            <template v-else-if="draft.site">{{ $t('reply.viaSite', { site: draft.site, company }) }}</template>
+          </p>
+        </section>
+      </aside>
     </div>
 
     <template #footer>
       <template v-if="draft">
-        <template v-if="kind === 'mail'">
-          <input ref="fileEl" type="file" multiple hidden @change="onPick" />
-          <button type="button" class="btn ghost" :disabled="submitting" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
-          <button type="button" class="btn ghost" :disabled="submitting" :title="$t('mail.compose.fromCompanyHint')" @click="picking = true">
-            🗂 {{ $t('mail.compose.fromCompany') }}
-          </button>
-        </template>
+        <AttachButton v-if="kind === 'mail'" :disabled="submitting" @files="add" @company="picking = true" />
         <button type="button" class="btn ghost" :disabled="submitting" :title="$t('reply.discardHint')" @click="discard">🗑 {{ $t('mail.compose.discard') }}</button>
         <span class="spacer" />
         <span v-if="saving || (savedAt && draftId)" class="muted state">
@@ -473,7 +466,16 @@ async function close() {
 </template>
 
 <style scoped>
-.form { position: relative; display: flex; flex-direction: column; gap: 14px; }
+.form { position: relative; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.split { position: relative; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+/* the AI and sending controls stay in view while the mail is scrolled */
+.side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.panel-head { font-size: 13px; font-weight: 600; color: var(--text); }
+.actions { display: flex; justify-content: flex-end; }
 .modes { align-self: flex-start; }
 .head-row { display: flex; align-items: center; justify-content: space-between; }
 .toggles { display: flex; gap: 10px; }
@@ -483,11 +485,9 @@ async function close() {
 .warn { margin: -6px 0 0; font-size: 12px; color: var(--warn); }
 .warn .goto { margin-left: 6px; color: var(--accent); }
 .warn .goto:hover { text-decoration: underline; }
-.route { margin: 0; font-size: 12px; }
-.regen { display: flex; align-items: flex-end; gap: 8px; }
-.regen .textarea { flex: 1; min-width: 0; }
+.route { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.route:empty { display: none; }
 .body-head { display: flex; align-items: center; justify-content: space-between; }
-.tune { padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip {
   height: 26px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 13px; background: transparent;
@@ -507,4 +507,9 @@ async function close() {
 .seg button + button { border-left: 1px solid var(--border-strong); }
 .seg button:hover { color: var(--text); }
 .seg button.on { background: var(--accent-soft); color: var(--accent); }
+
+@media (max-width: 900px) {
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .side { position: static; }
+}
 </style>

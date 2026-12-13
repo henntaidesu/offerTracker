@@ -4476,8 +4476,9 @@ When you reply, forward, or link a mail while composing, there is a small **··
 
 #### Attachments
 
-- Adding: click **📎 Attach files** in the lower left of the window and choose files (you can choose several), or drag files straight into the window; while dragging over the window, it shows "Drop files to attach them".
-- Adding from company files: click **🗂 From company files** to list the "Images / Videos / Files" tab of the company chosen under "Company" (grouped as on the tab). Tick the files you want and click **Attach**. A file already attached shows "Attached"; one that would take the total over 25 MB shows "Too large" and cannot be ticked. The button is greyed out while no company is chosen.
+- Adding: click **📎 Attach files ▾** in the lower left of the window and choose where the files come from in the menu, or drag files straight into the window; while dragging over the window, it shows "Drop files to attach them".
+  - **💻 From this computer**: choose files on your computer (you can choose several).
+  - **🗂 From company files**: lists the "Images / Videos / Files" tab of the company chosen under "Company" (grouped as on the tab). Tick the files you want and click **Attach**. A file already attached shows "Attached"; one that would take the total over 25 MB shows "Too large" and cannot be ticked. This item is greyed out while no company is chosen.
 - Added attachments are listed below the body (📎 file name size); click **✕** to remove one. Below them it shows "… attachment(s), … in total".
 - A file with the same name and the same size is not added twice.
 - All attachments together must not exceed **25 MB**. When they do, red text shows "The attachments add up to …, more than Gmail’s 25 MB limit. Remove some", and neither the "Send" button nor the "▾" next to it can be clicked.
@@ -4494,7 +4495,7 @@ When you reply, forward, or link a mail while composing, there is a small **··
 - While you write, the content is saved as a draft automatically each time you pause for about 2 seconds. The bottom of the window shows "Saving draft…", then "Draft saved hh:mm". Before anything has been saved, it shows "Ctrl + Enter to send" there.
 - When you close the window by clicking **✕** in the upper right, pressing Esc or clicking outside the window, what you wrote is saved as a draft, with the message "Saved as a draft". A window in which nothing was changed leaves no draft when closed.
 - Drafts are in the "Drafts" tab, and you can continue writing them at any time.
-- Clicking **🗑 Discard** in the lower left (hovering shows "Throw this mail away (its saved draft too)") throws the mail away immediately and closes the window, with the message "Draft discarded". There is no confirmation dialog for this.
+- Clicking **🗑 Discard** in the lower left (hovering shows "Throw this mail away (its saved draft too)") first opens a confirmation dialog "Discard draft": "Discard it? The saved draft and its attachments are deleted too, and cannot be brought back.". Click **Discard** to throw the mail away and close the window, with the message "Draft discarded", or "Cancel" to go back to the window.
 
 ![Drafts are saved automatically, and the bottom shows when](images/guide/ch11-draft-saved.png)
 
@@ -4557,7 +4558,7 @@ Click an entry point to open a window titled "AI reply · company name" ("New ma
 |---|---|---|
 | "Linked mail (optional)" | For a new mail, when this company already has mail | Pick a mail (the latest 100 of this company's mails are listed), and the new mail is sent as a "reply to it", joining its conversation, with its original text attached below the body. The default is "None, write a new mail" |
 | "Linked to-do" | When this company's AI analysis has to-dos not yet confirmed | Pick a to-do and AI writes about that matter; once the mail is confirmed and sent, this to-do is marked as confirmed automatically. The default is "None" |
-| "What do you want to reply?" ("What should the mail say?" for a new mail) | Always | Write down your points; the input box has a gray example (such as "e.g. Accept; I would like to move it to the afternoon of December 8"). You can write in Chinese, or leave it empty |
+| "What do you want to reply?" ("What should the mail say?" for a new mail) | Always | Write down your points (for example "Accept; I would like to move it to the afternoon of December 8"). You can write in Chinese, or leave it empty |
 
 ![Step 1 of AI reply: writing down the points of your reply](images/guide/ch11-ai-step1.png)
 
@@ -4588,7 +4589,7 @@ How AI writes:
 
 #### Step 2: Check and edit the draft
 
-Once the draft is ready, the window shows the following, from top to bottom:
+Once the draft is ready, the window widens into two columns: **the mail itself on the left** (the reply / reply-all switch, recipients, subject, body, the quoted mail, attachments and yellow warnings) and **three cards on the right**: AI fine-tuning, the points (which can regenerate the draft), and the send time (with the sending address under it). The right column stays in view while you scroll through a long mail. When the window is narrow (below about 900 pixels), the two columns stack. The items are:
 
 | Field | Description |
 |---|---|
@@ -4597,13 +4598,13 @@ Once the draft is ready, the window shows the following, from top to bottom:
 | "Subject" | When replying (or when a mail is linked), it is "Re: original subject"; for a new unlinked mail, AI drafts it |
 | "Reply" ("Mail text" for a new mail) | The draft written by AI. It is a plain text box (no formatting buttons), and you can edit it directly |
 | **···** quoted original mail | Appears when replying or when a mail is linked; it is sent together with the mail |
-| Attachment list | Add files with **📎 Attach files** in the lower left, by dragging, or with **🗂 From company files** (ticked from this company's "Images / Videos / Files"); the total size again must not exceed 25 MB |
+| Attachment list | Click **📎 Attach files ▾** in the lower left and choose "💻 From this computer" or "🗂 From company files" (ticked from this company's "Images / Videos / Files"), or drag files in; the total size again must not exceed 25 MB |
 | "✦ Let AI fine-tune the draft" | See "Letting AI fine-tune" below |
 | "Points of the reply (change them and regenerate)" ("Points of the mail (change them and regenerate)" for a new mail) | See "Regenerating" below |
 | "Send" | "Now" or "At a set time"; see "Confirming and sending" below |
 | "Will be sent from …" | Shows which address the mail will be sent from |
 
-When the content of step 2 is taller than the window, the whole window scrolls with the page, and you need to scroll down to see the buttons at the bottom ("📎 Attach files", "🗂 From company files", "🗑 Discard", "Confirm and send").
+When the content of step 2 is taller than the window, the whole window scrolls with the page, and the buttons ("📎 Attach files ▾", "🗑 Discard", "Confirm and send") stay at the bottom of the window.
 
 ![The draft written by AI, which you can edit directly](images/guide/ch11-ai-step2.png)
 
@@ -4670,7 +4671,7 @@ Once the AI has written a draft (step 2), the reply is saved as a draft by itsel
 
 #### Closing the window
 
-- **Step 2 (there is a draft)**: clicking "✕" in the upper right, pressing Esc, or clicking outside the window saves the latest content first and then closes, with the message "Saved as a draft". If you do not want the reply, click **🗑 Discard** in the lower left; the saved draft is deleted too, and "Draft discarded" appears.
+- **Step 2 (there is a draft)**: clicking "✕" in the upper right, pressing Esc, or clicking outside the window saves the latest content first and then closes, with the message "Saved as a draft". If you do not want the reply, click **🗑 Discard** in the lower left and then **Discard** in the confirmation dialog; the saved draft is deleted too, and "Draft discarded" appears.
 - **Step 1 (no draft yet)**: if you have written points, closing brings up a confirmation dialog "Discard draft": "This reply has not been sent, and closing will lose your edits. Discard it?". Click **Discard** to close and throw it away, or "Cancel" to go back to the window.
 
 ![The confirmation dialog when closing step 1 with points written](images/guide/ch11-ai-discard.png)
@@ -4890,7 +4891,7 @@ It is in the "AI writing habits" text box in the "Gmail" card on the Settings pa
 - **Failed sends are not retried automatically.** When mail you sent or scheduled since you opened the page this time fails, a red message pops up in the lower right; if the page has been closed or reloaded you may not see it, so watch the number on the "Drafts" tab and the red "Failed" in it, as well as the "Drafts & sending" panel on the details page. When the message says it may or may not have gone out, check Gmail or the site first before deciding whether to send again, to avoid sending twice.
 - **"Queued" does not mean it has gone out.** This message appears the moment you click "Send"; the actual sending happens after the undo time.
 - **"Delete" touches Gmail.** When "Sync with Gmail" is on (the default), mails deleted here go into the Gmail trash, and read and archived states are synced to Gmail too. When you only want to take a mail away from a company, use "take out of a company" or "Ignore", not "Delete".
-- **"Discard" in the lower left of the editor has no confirmation dialog**: clicking it immediately deletes this mail and its saved draft. "Discard" in the "Drafts" tab and "Delete" and "Clear" in the "Drafts & sending" panel first open a confirmation dialog; what they delete after you confirm likewise cannot be restored.
+- "Discard" in the lower left of the editor, "Discard" in the "Drafts" tab, and "Delete" and "Clear" in the "Drafts & sending" panel all open a confirmation dialog first; **what they delete after you confirm cannot be restored**.
 - **Only the inbox and "Sent" are read.** Old archived mails, spam, and mails under other labels that are not in the inbox are not read in.
 - **Attachments are not stored on your computer.** Downloading an attachment needs an internet connection to Gmail; once the original mail is permanently deleted from Gmail, the attachment can no longer be downloaded. Attachments of drafts and scheduled mails not yet sent are stored in `backend/data/outbox_files/` (in `outbox_files/` in the database's folder if you set the database location with the environment variable `OFFER_DB`), and are cleared once sent or deleted.
 - **Long mails are cut off.** Only the first 20000 characters of each mail's body are stored; mails over 8 MB have no body. To see the full content, go to Gmail.
