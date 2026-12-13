@@ -1,10 +1,6 @@
 import asyncio
 import json
-import os
 import sqlite3
-import subprocess
-import sys
-import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -31,6 +27,7 @@ from .analyze import router as analyze_router
 from .auto_ai import settings_saved
 from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
+from .es_files import router as es_files_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
 from .mail_match import auto_assign
@@ -38,7 +35,6 @@ from .mail_style import router as mail_style_router
 from .gmail_sync import kick as gmail_kick
 from .gmail_sync import last_error as gmail_sync_error
 from .gmail_sync import start_gmail_sync, stop_gmail_sync
-from .media import IMAGE_TYPES, MEDIA_MAX_BYTES, MEDIA_TYPES
 from .media import cancel as cancel_media
 from .media import router as media_router
 from .outbox import router as outbox_router
@@ -53,21 +49,11 @@ from .sync_tasks import router as sync_tasks_router
 from .sync_tasks import start_scheduler, stop_scheduler
 from .system import exit_if_restarting, start_update_checker, stop_update_checker
 from .system import router as system_router
+from .uploads import open_local, receive, serve, upload_mime, upload_rule
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 TEXT_FIELDS = {"position", "source", "source_url", "location", "work_style", "contact", "next_action", "next_action_note", "next_action_type", "tags", "notes",
                "mypage_url", "mypage_account", "mypage_password"}
-IMAGE_MAX_BYTES = 20 * 1024 * 1024
-# documents kept next to the images and videos (PDF, Word, ...): stored and opened, not analyzed. The page sends the type
-# by the file's extension, since browsers name some of them differently (a .csv can come as application/vnd.ms-excel)
-DOC_TYPES = {
-    "application/pdf": ".pdf", "application/msword": ".doc",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-    "application/vnd.ms-excel": ".xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-    "application/vnd.ms-powerpoint": ".ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-    "text/plain": ".txt", "text/csv": ".csv", "text/markdown": ".md",
-}
-DOC_MAX_BYTES = 200 * 1024 * 1024
 SORTS = {
     "updated": "o.updated_at DESC",
     "received": "o.received_at IS NULL, o.received_at DESC, o.id DESC",
@@ -98,6 +84,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
+app.include_router(es_files_router)
 app.include_router(schedules_router)
 app.include_router(sync_tasks_router)
 app.include_router(system_router)
@@ -457,30 +444,11 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
     It is written to disk as it comes in: a video can be a few GB."""
     fetch_offer(db, offer_id)
     check_image_group(db, offer_id, group_id)
-    mime = request.headers.get("content-type", "").split(";")[0].strip().lower()
-    if mime in IMAGE_TYPES:
-        ext, limit, too_large = IMAGE_TYPES[mime], IMAGE_MAX_BYTES, {"code": "errors.image_too_large", "params": {"mb": IMAGE_MAX_BYTES // 1024 // 1024}}
-    elif mime in MEDIA_TYPES:
-        ext, limit, too_large = MEDIA_TYPES[mime], MEDIA_MAX_BYTES, {"code": "errors.media_too_large", "params": {"gb": MEDIA_MAX_BYTES // 1024 ** 3}}
-    elif mime in DOC_TYPES:
-        ext, limit, too_large = DOC_TYPES[mime], DOC_MAX_BYTES, {"code": "errors.doc_too_large", "params": {"mb": DOC_MAX_BYTES // 1024 // 1024}}
-    else:
+    mime = upload_mime(request)
+    rule = upload_rule(mime)
+    if rule is None:
         raise HTTPException(415, detail={"code": "errors.image_type"})
-    IMAGES_DIR.mkdir(parents=True, exist_ok=True)
-    filename = uuid.uuid4().hex + ext
-    file, size = IMAGES_DIR / filename, 0
-    try:
-        with file.open("wb") as f:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > limit:
-                    raise HTTPException(413, detail=too_large)
-                f.write(chunk)
-        if not size:
-            raise HTTPException(422, detail={"code": "errors.image_empty"})
-    except BaseException:  # too large, empty, or the upload broke off: nothing half-written is kept
-        file.unlink(missing_ok=True)
-        raise
+    filename, size = await receive(request, rule)
     db.execute(
         "INSERT INTO offer_images (offer_id, group_id, filename, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (offer_id, group_id, filename, name[:255], mime, size, now_iso()),
@@ -489,37 +457,14 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
     return offer_detail(db, offer_id)
 
 
-def stored_file(image: dict) -> Path:
-    file = IMAGES_DIR / image["filename"]
-    if not file.is_file():
-        raise HTTPException(404, detail={"code": "errors.image_not_found"})
-    return file
-
-
 @app.get("/api/images/{image_id}")
 def get_image(image_id: int, download: bool = False, db: sqlite3.Connection = Depends(get_db)):
-    """The file itself, shown in the browser (a PDF in its viewer, a text as text) under its own name; download=true saves it."""
-    image = fetch_image(db, image_id)
-    file = stored_file(image)
-    mime = image["mime"]
-    if mime.startswith("text/"):  # shown as plain text; a .csv / .md would otherwise be downloaded
-        mime = "text/plain; charset=utf-8"
-    return FileResponse(file, media_type=mime, filename=image["name"] or None, content_disposition_type="attachment" if download else "inline",
-                        headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    return serve(fetch_image(db, image_id), download)
 
 
 @app.post("/api/images/{image_id}/open", status_code=204)
 def open_image(image_id: int, request: Request, db: sqlite3.Connection = Depends(get_db)):
-    """Opens the file with this computer's own program (Word, Excel, ...). Only from this computer: on another device of
-    the network it would open on this one, where nobody is looking."""
-    if request.client is None or request.client.host not in ("127.0.0.1", "::1", "localhost"):
-        raise HTTPException(403, detail={"code": "errors.open_local_only"})
-    file = stored_file(fetch_image(db, image_id))
-    if sys.platform == "win32":
-        os.startfile(file)  # noqa: S606
-    else:
-        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(file)])  # noqa: S603
-    return Response(status_code=204)
+    return open_local(request, fetch_image(db, image_id))
 
 
 @app.patch("/api/images/{image_id}")

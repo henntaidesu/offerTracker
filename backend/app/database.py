@@ -199,6 +199,30 @@ CREATE TABLE IF NOT EXISTS es_snapshots (
     created_at TEXT    NOT NULL
 );
 
+-- 其他资料 of the entry sheet page (成绩证明、证件照、简历 PDF, …): images, videos and documents not tied to any offer;
+-- the file itself is IMAGES_DIR / filename, like the offer images
+CREATE TABLE IF NOT EXISTS es_files (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename   TEXT    NOT NULL,
+    name       TEXT    NOT NULL DEFAULT '',  -- original file name, as uploaded
+    mime       TEXT    NOT NULL,
+    size       INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT    NOT NULL
+);
+
+-- AI 分析 of a 其他资料 file (media.py, source "es"): the same columns as media_analyses
+CREATE TABLE IF NOT EXISTS es_file_analyses (
+    file_id       INTEGER PRIMARY KEY REFERENCES es_files(id) ON DELETE CASCADE,
+    transcript    TEXT,
+    language      TEXT    NOT NULL DEFAULT '',
+    duration      REAL,
+    whisper_model TEXT    NOT NULL DEFAULT '',
+    result        TEXT,
+    model         TEXT    NOT NULL DEFAULT '',
+    error         TEXT,
+    created_at    TEXT    NOT NULL
+);
+
 -- 日程: planned appointments of an offer (面试, 说明会, …); shown on the calendar page and reminded remind_minutes before
 CREATE TABLE IF NOT EXISTS schedules (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -6,6 +6,7 @@ import { api } from '../api'
 import { toast } from '../toast'
 import EsAddCard from '../components/EsAddCard.vue'
 import EsField from '../components/EsField.vue'
+import EsFiles from '../components/EsFiles.vue'
 import { confirmDialog } from '../confirm'
 import { loadBaseSheet } from '../esSheet'
 import { jaLabel } from '../jaLabels'
@@ -13,6 +14,7 @@ import { jaLabel } from '../jaLabels'
 const { t } = useI18n()
 
 const sheet = ref(null) // saved state from the server
+const files = ref([]) // 其他资料: images / documents uploaded on the last tab
 const loading = ref(true)
 const drafts = reactive({}) // `${versionId}:${questionId}` -> text typed and not yet confirmed by the server
 
@@ -25,7 +27,7 @@ const versionId = computed(() => version.value?.id ?? null)
 async function load() {
   loading.value = true
   try {
-    sheet.value = await loadBaseSheet()
+    [sheet.value, files.value] = await Promise.all([loadBaseSheet(), api.listEsFiles()])
   } catch (e) {
     toast(t('entrySheet.loadFailed', { message: e.message }), 'err')
   } finally {
@@ -242,9 +244,12 @@ async function onDrop(b) {
   await applyCards(api.orderEsCards(sheet.value.id, ids))
 }
 
-// the tab bar picks one section (index into layout)
+// the tab bar picks one section (index into layout), or FILES: the 其他资料 uploads after the last section
+const FILES = 'files'
 const active = ref(0)
-const currentSection = computed(() => layout.value[Math.min(active.value, layout.value.length - 1)] ?? null)
+const currentSection = computed(() =>
+  active.value === FILES ? null : (layout.value[Math.min(active.value, layout.value.length - 1)] ?? null),
+)
 
 function sectionStats(section) {
   const items = section.blocks.flatMap((b) => b.items)
@@ -276,11 +281,16 @@ function sectionStats(section) {
                   <span v-if="sectionStats(s).saving" class="navdot" :title="$t('entrySheet.savingDot')">●</span>
                   <span class="navcount num">{{ sectionStats(s).filled }}/{{ sectionStats(s).total }}</span>
                 </button>
+                <button class="tab" :class="{ on: active === FILES }" type="button" @click="active = FILES">
+                  {{ $t('entrySheet.files.tab') }}
+                  <span class="navcount num">{{ files.length }}</span>
+                </button>
               </nav>
             </div>
 
           <div class="content">
-            <section v-if="version && currentSection" class="card part">
+            <EsFiles v-if="active === FILES" v-model:files="files" />
+            <section v-else-if="version && currentSection" class="card part">
               <div class="blocks">
                 <template v-for="(b, bi) in currentSection.blocks" :key="bi">
                   <div

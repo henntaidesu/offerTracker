@@ -144,6 +144,15 @@ export const api = {
   createSchedule: (offerId, data) => request('POST', `/offers/${offerId}/schedules`, data),
   updateSchedule: (id, data) => request('PATCH', `/schedules/${id}`, data),
   deleteSchedule: (id) => request('DELETE', `/schedules/${id}`),
+  // 其他资料 of the entry sheet page (images / videos / documents for every company): upload answers with the list, delete with nothing
+  listEsFiles: () => request('GET', '/es-files'),
+  uploadEsFile: (file, onProgress) => uploadFile('/es-files' + query({ name: file.name }), file, onProgress),
+  deleteEsFile: (id) => request('DELETE', `/es-files/${id}`),
+  esFileUrl: (id) => `/api/es-files/${id}`,
+  openEsFile: (id) => request('POST', `/es-files/${id}/open`),
+  getEsFileAnalysis: (id) => request('GET', `/es-files/${id}/analysis`), // the same AI 分析 as getMediaAnalysis
+  analyzeEsFile: (id, full = false) => request('POST', `/es-files/${id}/analyze${full ? '?full=1' : ''}`),
+  stopEsFileAnalysis: (id) => request('DELETE', `/es-files/${id}/analyze`),
   listEntrySheets: () => request('GET', '/entry-sheets'),
   getEntrySheet: (id) => request('GET', `/entry-sheets/${id}`),
   createEntrySheet: (data) => request('POST', '/entry-sheets', data),

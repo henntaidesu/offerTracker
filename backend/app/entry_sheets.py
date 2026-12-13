@@ -515,6 +515,7 @@ def generate_answer(
 ):
     """A text for one box of a その他の内容 card, written for the company (and position) the version is linked to,
     from the base version's answers, the offer's 募集要項 and its 公司背调. Nothing is saved: the page shows it to adopt."""
+    from .media import es_notes
     from .research import ResearchError, _chat, model_name
 
     version = get_version(db, sheet_id, version_id)
@@ -565,6 +566,7 @@ def generate_answer(
         f"公司：{offer['company']}" + (f"\n职位：{offer['position']}" if offer["position"] else ""),
         _company_material(db, offer),
         "【求职者资料（ES 基础版）】\n" + (_profile(db, sheet_id, base_id, question_id) or "（没有）"),
+        "【求职者资料（其他资料：上传的成绩证明、证书、自我介绍视频等，AI 分析的摘要）】\n" + notes if (notes := es_notes(db)) else "",
         f"【这一栏的基础版（改写的底稿）】\n{base_text}" if base_text else "",
         f"【这一栏在这家公司版本里当前写的内容（求职者改过的地方，合理的要保留）】\n{current}" if current and current != base_text else "",
         "【同一张卡片的其他栏】\n" + "\n".join(siblings) if siblings else "",

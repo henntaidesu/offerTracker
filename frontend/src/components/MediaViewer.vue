@@ -7,19 +7,25 @@ import { formatFullTime } from '../constants'
 import Modal from './Modal.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import { analyses, loadAnalysis } from '../analysis'
+import { docKind, isDoc } from '../docTypes'
 
 // a file of the 图片 tab: the picture or the player, its AI 分析 (a video: local transcript + what the AI makes of it;
-// a picture: what the AI reads in it), and the 删除 of the file
+// a picture: what the AI reads in it), and the 删除 of the file. es: a 其他资料 file of the entry sheet page instead,
+// which can also be a document (PDF, Word, ...): shown like the DocViewer, its text read for the AI
 const props = defineProps({
   media: { type: Object, required: true },
   offer: { type: Object, default: null }, // the company: what the video asks the user to do goes among its to-dos
   groups: { type: Array, default: () => [] },
   autostart: Boolean, // start the analysis right away when the file has none yet
+  es: Boolean,
 })
 const emit = defineEmits(['close', 'move', 'analyzed', 'delete'])
 const { t } = useI18n()
 
 const POLL_MS = 1500
+const calls = props.es
+  ? { url: api.esFileUrl, open: api.openEsFile, get: api.getEsFileAnalysis, analyze: api.analyzeEsFile, stop: api.stopEsFileAnalysis }
+  : { url: api.imageUrl, open: api.openImage, get: api.getMediaAnalysis, analyze: api.analyzeMedia, stop: api.stopMediaAnalysis }
 
 const player = ref(null)
 const analysis = ref(null) // GET /images/{id}/analysis
@@ -36,13 +42,32 @@ const mailing = ref(null) // the to-do the AI mail dialog is open for
 const todoOf = (x) => props.offer && analyses[props.offer.id]?.actions.find((a) => a.source === 'media' && a.ref_id === props.media.id && a.title === x.title)
 const isAudio = computed(() => props.media.mime.startsWith('audio/'))
 const isImage = computed(() => props.media.mime.startsWith('image/'))
+const isDocument = computed(() => isDoc(props.media.mime))
+const kind = computed(() => (isDocument.value ? docKind(props.media.mime) : ''))
+const inline = computed(() => kind.value === 'pdf' || kind.value === 'text') // the browser shows these itself
+// a picture or a document: one AI call, its result carries the text read (no transcript, no timestamps)
+const textual = computed(() => isImage.value || isDocument.value)
+const textLabel = computed(() => (isDocument.value ? 'entrySheet.files.tabText' : 'offerDetail.media.tabText'))
+
+const opening = ref(false)
+async function openLocal() {
+  opening.value = true
+  try {
+    await calls.open(props.media.id)
+    toast(t('offerDetail.docs.opened'))
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    opening.value = false
+  }
+}
 
 let timer = null
 async function load() {
   clearTimeout(timer)
   try {
     const was = analysis.value
-    analysis.value = await api.getMediaAnalysis(props.media.id)
+    analysis.value = await calls.get(props.media.id)
     if (was?.job && !analysis.value.job && analysis.value.result) {
       emit('analyzed', props.media.id)
       if (props.offer) loadAnalysis(props.offer.id) // its to-dos were just added
@@ -73,7 +98,7 @@ watch(() => props.media.id, () => {
 async function analyze(full = false) {
   starting.value = true
   try {
-    analysis.value = await api.analyzeMedia(props.media.id, full)
+    analysis.value = await calls.analyze(props.media.id, full)
     toast(t('offerDetail.media.started'))
     load()
   } catch (e) {
@@ -85,7 +110,7 @@ async function analyze(full = false) {
 
 async function stop() {
   try {
-    analysis.value = await api.stopMediaAnalysis(props.media.id)
+    analysis.value = await calls.stop(props.media.id)
     // the AI call cannot be cut off: the run ends when it answers, and that answer is not saved
     toast(t(analysis.value.job?.stage === 'analyze' ? 'offerDetail.media.stopping' : 'offerDetail.media.stopped'))
     load()
@@ -111,10 +136,10 @@ function seek(sec) {
 }
 
 async function copyTranscript() {
-  const text = isImage.value ? result.value?.text ?? '' : transcript.value.map((s) => `[${clock(s.start)}] ${s.text}`).join('\n')
+  const text = textual.value ? result.value?.text ?? '' : transcript.value.map((s) => `[${clock(s.start)}] ${s.text}`).join('\n')
   try {
     await navigator.clipboard.writeText(text)
-    toast(t(isImage.value ? 'offerDetail.media.copiedText' : 'offerDetail.media.copied'))
+    toast(t(textual.value ? 'offerDetail.media.copiedText' : 'offerDetail.media.copied'))
   } catch (e) {
     toast(e.message, 'err')
   }
@@ -125,13 +150,24 @@ async function copyTranscript() {
   <Modal :title="media.name || '—'" width="1180px" @close="emit('close')">
     <div class="layout">
       <div class="left">
-        <a v-if="isImage" class="pic" :href="api.imageUrl(media.id)" target="_blank" rel="noopener" :title="$t('offerDetail.media.openFull')">
-          <img :src="api.imageUrl(media.id)" :alt="media.name" />
+        <template v-if="isDocument">
+          <iframe v-if="inline" class="frame" :src="calls.url(media.id)" :title="media.name" />
+          <div v-else class="none">
+            <span class="ext" :class="kind">{{ kind.toUpperCase() }}</span>
+            <p class="muted">{{ $t('offerDetail.docs.noPreview') }}</p>
+          </div>
+        </template>
+        <a v-else-if="isImage" class="pic" :href="calls.url(media.id)" target="_blank" rel="noopener" :title="$t('offerDetail.media.openFull')">
+          <img :src="calls.url(media.id)" :alt="media.name" />
         </a>
-        <audio v-else-if="isAudio" ref="player"class="audio" :src="api.imageUrl(media.id)" controls preload="metadata" />
-        <video v-else ref="player" class="video" :src="api.imageUrl(media.id)" controls preload="metadata" />
+        <audio v-else-if="isAudio" ref="player" class="audio" :src="calls.url(media.id)" controls preload="metadata" />
+        <video v-else ref="player" class="video" :src="calls.url(media.id)" controls preload="metadata" />
         <div class="bar">
-          <a class="open" :href="api.imageUrl(media.id)" target="_blank" rel="noopener">↗ {{ media.name || media.id }}</a>
+          <a class="open" :href="calls.url(media.id)" target="_blank" rel="noopener">↗ {{ media.name || media.id }}</a>
+          <template v-if="isDocument">
+            <button class="btn ghost sm" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
+            <a class="btn ghost sm" :href="`${calls.url(media.id)}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
+          </template>
           <label v-if="groups.length" class="move">{{ $t('offerDetail.images.moveTo') }}
             <select class="select" :value="media.group_id ?? ''" @change="emit('move', $event.target.value ? Number($event.target.value) : null)">
               <option value="">{{ $t('offerDetail.images.ungrouped') }}</option>
@@ -159,7 +195,12 @@ async function copyTranscript() {
         <!-- nothing analyzed yet -->
         <div v-else-if="!result && !transcript.length" class="start">
           <p v-if="errorText" class="error">{{ $t('offerDetail.media.failed') }}：{{ errorText }}</p>
-          <p class="muted small">{{ isImage ? $t('offerDetail.media.imageIntro') : $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}</p>
+          <p class="muted small">
+            {{ isDocument ? $t('entrySheet.files.docIntro')
+              : isImage ? $t(es ? 'entrySheet.files.imageIntro' : 'offerDetail.media.imageIntro')
+              : $t(es ? 'entrySheet.files.intro' : 'offerDetail.media.intro', { model: whisperModel || '…' }) }}
+            <template v-if="es">{{ $t('entrySheet.files.aiNote') }}</template>
+          </p>
           <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
         </div>
 
@@ -171,12 +212,12 @@ async function copyTranscript() {
           <div class="right-head">
             <div class="seg">
               <button type="button" :class="{ on: tab === 'result' }" @click="tab = 'result'">{{ $t('offerDetail.media.tabResult') }}</button>
-              <button v-if="isImage" type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">{{ $t('offerDetail.media.tabText') }}</button>
+              <button v-if="textual" type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">{{ $t(textLabel) }}</button>
               <button v-else type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">
                 {{ $t('offerDetail.media.tabTranscript') }} <span class="num muted">{{ transcript.length }}</span>
               </button>
             </div>
-            <div v-if="isImage" class="actions">
+            <div v-if="textual" class="actions">
               <button class="btn sm" :disabled="starting" @click="analyze()">↻ {{ $t('offerDetail.media.reanalyze') }}</button>
             </div>
             <div v-else class="actions">
@@ -219,6 +260,10 @@ async function copyTranscript() {
                   </li>
                 </ul>
               </section>
+              <section v-if="result.uses?.length">
+                <h4>{{ $t('offerDetail.media.uses') }}</h4>
+                <ul class="list"><li v-for="(x, i) in result.uses" :key="i">{{ x }}</li></ul>
+              </section>
               <section v-if="result.tips.length">
                 <h4>{{ $t('offerDetail.media.tips') }}</h4>
                 <ul class="list"><li v-for="(x, i) in result.tips" :key="i">{{ x }}</li></ul>
@@ -228,14 +273,14 @@ async function copyTranscript() {
                 <ul class="list"><li v-for="(x, i) in result.questions" :key="i">{{ x }}</li></ul>
               </section>
               <p class="meta muted">
-                {{ isImage
+                {{ textual
                   ? $t('offerDetail.media.metaImage', { model: analysis.model, time: formatFullTime(analysis.created_at) })
                   : $t('offerDetail.media.meta', { whisper: analysis.whisper_model, model: analysis.model, time: formatFullTime(analysis.created_at) }) }}
               </p>
             </template>
           </div>
 
-          <div v-else-if="isImage" class="transcript">
+          <div v-else-if="textual" class="transcript">
             <div class="tr-head muted small">
               <button class="btn ghost sm" :disabled="!result?.text" @click="copyTranscript">{{ $t('offerDetail.media.copyText') }}</button>
             </div>
@@ -269,6 +314,16 @@ async function copyTranscript() {
 .audio { width: 100%; }
 .pic { display: block; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
 .pic img { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
+.frame { width: 100%; height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+.none {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+  min-height: 280px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); text-align: center;
+}
+.none p { margin: 0; font-size: 13px; }
+.ext { padding: 6px 12px; border-radius: 6px; font: 700 14px var(--font); color: #fff; background: var(--muted); }
+.ext.word { background: #2b579a; }
+.ext.excel { background: #217346; }
+.ext.ppt { background: #c43e1c; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 .open { flex: 1; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .open:hover { color: var(--text); text-decoration: underline; }
