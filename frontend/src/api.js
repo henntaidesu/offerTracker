@@ -130,6 +130,8 @@ export const api = {
   moveImage: (id, groupId) => request('PATCH', `/images/${id}`, { group_id: groupId }),
   deleteImage: (id) => request('DELETE', `/images/${id}`),
   imageUrl: (id) => `/api/images/${id}`,
+  listImages: (offerId) => request('GET', `/offers/${offerId}/images`), // only the 图片 / 视频 / 文件 of a company: {image_groups, images}
+  imageBlob: (id) => download(`/images/${id}`), // the file itself, to attach it to a mail
   openImage: (id) => request('POST', `/images/${id}/open`), // a document opens with this computer's program (only from this computer)
   saveImageContent: (id, blob) => request('PUT', `/images/${id}/content`, blob), // a .docx / .xlsx edited on the page -> the offer
   // 视频分析 of a video / audio file: {transcript, result, error, ..., job: the run under way or null}

@@ -4477,6 +4477,7 @@ When you reply, forward, or link a mail while composing, there is a small **··
 #### Attachments
 
 - Adding: click **📎 Attach files** in the lower left of the window and choose files (you can choose several), or drag files straight into the window; while dragging over the window, it shows "Drop files to attach them".
+- Adding from company files: click **🗂 From company files** to list the "Images / Videos / Files" tab of the company chosen under "Company" (grouped as on the tab). Tick the files you want and click **Attach**. A file already attached shows "Attached"; one that would take the total over 25 MB shows "Too large" and cannot be ticked. The button is greyed out while no company is chosen.
 - Added attachments are listed below the body (📎 file name size); click **✕** to remove one. Below them it shows "… attachment(s), … in total".
 - A file with the same name and the same size is not added twice.
 - All attachments together must not exceed **25 MB**. When they do, red text shows "The attachments add up to …, more than Gmail’s 25 MB limit. Remove some", and neither the "Send" button nor the "▾" next to it can be clicked.
@@ -4596,13 +4597,13 @@ Once the draft is ready, the window shows the following, from top to bottom:
 | "Subject" | When replying (or when a mail is linked), it is "Re: original subject"; for a new unlinked mail, AI drafts it |
 | "Reply" ("Mail text" for a new mail) | The draft written by AI. It is a plain text box (no formatting buttons), and you can edit it directly |
 | **···** quoted original mail | Appears when replying or when a mail is linked; it is sent together with the mail |
-| Attachment list | Add files with **📎 Attach files** in the lower left or by dragging; the total size again must not exceed 25 MB |
+| Attachment list | Add files with **📎 Attach files** in the lower left, by dragging, or with **🗂 From company files** (ticked from this company's "Images / Videos / Files"); the total size again must not exceed 25 MB |
 | "✦ Let AI fine-tune the draft" | See "Letting AI fine-tune" below |
 | "Points of the reply (change them and regenerate)" ("Points of the mail (change them and regenerate)" for a new mail) | See "Regenerating" below |
 | "Send" | "Now" or "At a set time"; see "Confirming and sending" below |
 | "Will be sent from …" | Shows which address the mail will be sent from |
 
-When the content of step 2 is taller than the window, the whole window scrolls with the page, and you need to scroll down to see the buttons at the bottom ("📎 Attach files", "🗑 Discard", "Confirm and send").
+When the content of step 2 is taller than the window, the whole window scrolls with the page, and you need to scroll down to see the buttons at the bottom ("📎 Attach files", "🗂 From company files", "🗑 Discard", "Confirm and send").
 
 ![The draft written by AI, which you can edit directly](images/guide/ch11-ai-step2.png)
 

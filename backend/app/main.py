@@ -149,18 +149,25 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
     ]
     # 逆質問 written for this company only (the 准备提问 button shows the count)
     offer["question_count"] = db.execute("SELECT COUNT(*) FROM interview_questions WHERE offer_id = ?", (offer_id,)).fetchone()[0]
-    offer["image_groups"] = [
-        dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
-    ]
-    # images, videos and audio recordings (mime tells them apart); analyzed = its AI 分析 (media.py) is done
-    offer["images"] = [
-        {**dict(r), "analyzed": bool(r["analyzed"])}
-        for r in db.execute(
-            "SELECT i.id, i.group_id, i.name, i.mime, i.size, i.created_at, a.result IS NOT NULL AS analyzed FROM offer_images i"
-            " LEFT JOIN media_analyses a ON a.image_id = i.id WHERE i.offer_id = ? ORDER BY i.id", (offer_id,)
-        )
-    ]
+    offer.update(offer_files(db, offer_id))
     return offer
+
+
+def offer_files(db: sqlite3.Connection, offer_id: int) -> dict:
+    """The 图片 / 视频 / 文件 tab of an offer: its groups, and its images, videos, audio recordings and documents (mime tells
+    them apart); analyzed = its AI 分析 (media.py) is done."""
+    return {
+        "image_groups": [
+            dict(r) for r in db.execute("SELECT id, name FROM offer_image_groups WHERE offer_id = ? ORDER BY id", (offer_id,))
+        ],
+        "images": [
+            {**dict(r), "analyzed": bool(r["analyzed"])}
+            for r in db.execute(
+                "SELECT i.id, i.group_id, i.name, i.mime, i.size, i.created_at, a.result IS NOT NULL AS analyzed FROM offer_images i"
+                " LEFT JOIN media_analyses a ON a.image_id = i.id WHERE i.offer_id = ? ORDER BY i.id", (offer_id,)
+            )
+        ],
+    }
 
 
 # ---------- offers ----------
@@ -457,6 +464,14 @@ async def upload_image(offer_id: int, request: Request, name: str = "", group_id
     )
     db.commit()
     return offer_detail(db, offer_id)
+
+
+@app.get("/api/offers/{offer_id}/images")
+def list_images(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
+    """Only the 图片 / 视频 / 文件 of an offer ({image_groups, images}), without the rest of offer_detail: what a mail being
+    written picks its attachments from."""
+    fetch_offer(db, offer_id)
+    return offer_files(db, offer_id)
 
 
 @app.get("/api/images/{image_id}")

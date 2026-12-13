@@ -6,6 +6,7 @@ import DatePicker from './DatePicker.vue'
 import MailFiles from './MailFiles.vue'
 import MailQuote from './MailQuote.vue'
 import Modal from './Modal.vue'
+import OfferFilePicker from './OfferFilePicker.vue'
 import { api } from '../api'
 import { analyses, loadAnalysis } from '../analysis'
 import { confirmDialog } from '../confirm'
@@ -63,6 +64,7 @@ const showBcc = ref(!!form.bcc)
 const contacts = ref([])
 const { files, total, tooBig, add, remove, payload, dragging, drop } = useMailFiles(props.saved?.attachments ?? [])
 const fileEl = ref(null)
+const picking = ref(false) // the files of the company's 图片 / 视频 / 文件 tab are being picked from
 const saving = ref(false)
 const regenerating = ref(false)
 const submitting = ref(false)
@@ -448,6 +450,9 @@ async function close() {
         <template v-if="kind === 'mail'">
           <input ref="fileEl" type="file" multiple hidden @change="onPick" />
           <button type="button" class="btn ghost" :disabled="submitting" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
+          <button type="button" class="btn ghost" :disabled="submitting" :title="$t('mail.compose.fromCompanyHint')" @click="picking = true">
+            🗂 {{ $t('mail.compose.fromCompany') }}
+          </button>
         </template>
         <button type="button" class="btn ghost" :disabled="submitting" :title="$t('reply.discardHint')" @click="discard">🗑 {{ $t('mail.compose.discard') }}</button>
         <span class="spacer" />
@@ -463,6 +468,7 @@ async function close() {
         {{ submitting ? $t('reply.submitting') : mode === 'later' ? $t('reply.confirmLater') : $t('reply.confirmNow') }}
       </button>
     </template>
+    <OfferFilePicker v-if="picking" :offer-id="offerId" :files="files" @pick="add" @close="picking = false" />
   </Modal>
 </template>
 

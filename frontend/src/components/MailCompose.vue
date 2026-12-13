@@ -5,6 +5,7 @@ import AddressInput from './AddressInput.vue'
 import MailFiles from './MailFiles.vue'
 import MailQuote from './MailQuote.vue'
 import Modal from './Modal.vue'
+import OfferFilePicker from './OfferFilePicker.vue'
 import RichEditor from './RichEditor.vue'
 import SendLater from './SendLater.vue'
 import { api } from '../api'
@@ -59,6 +60,7 @@ const showBcc = ref(!!form.bcc)
 const contacts = ref([])
 const sending = ref(false)
 const fileEl = ref(null)
+const picking = ref(false) // the files of the company's 图片 / 视频 / 文件 tab (关联公司) are being picked from
 const toEl = ref(null)
 const editor = ref(null)
 const { files, total, tooBig, add, remove, payload, dragging, drop } = useMailFiles(saved?.attachments ?? [])
@@ -309,6 +311,12 @@ const title = computed(() => t(`mail.compose.title.${saved && mode.value === 'ne
     <template #footer>
       <input ref="fileEl" type="file" multiple hidden @change="onPick" />
       <button type="button" class="btn ghost" :disabled="sending" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
+      <button
+        type="button" class="btn ghost" :disabled="sending || form.offerId === ''"
+        :title="form.offerId === '' ? $t('mail.compose.fromCompanyNone') : $t('mail.compose.fromCompanyHint')" @click="picking = true"
+      >
+        🗂 {{ $t('mail.compose.fromCompany') }}
+      </button>
       <button type="button" class="btn ghost" :disabled="sending" :title="$t('mail.compose.discardHint')" @click="discard">🗑 {{ $t('mail.compose.discard') }}</button>
       <span class="spacer" />
       <span class="muted small state">
@@ -321,6 +329,7 @@ const title = computed(() => t(`mail.compose.title.${saved && mode.value === 'ne
         <SendLater :disabled="!ready" @pick="send" />
       </div>
     </template>
+    <OfferFilePicker v-if="picking" :offer-id="Number(form.offerId)" :files="files" @pick="add" @close="picking = false" />
   </Modal>
 </template>
 

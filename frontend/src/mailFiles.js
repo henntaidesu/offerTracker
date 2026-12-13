@@ -17,6 +17,11 @@ export async function saveAttachment(mailId, index, name) {
   setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
+// a file of the company's 图片 / 视频 / 文件 tab ({id, name, mime}) as a File, attached as if it had been picked from disk
+export async function offerFile(img) {
+  return new File([await api.imageBlob(img.id)], img.name || `file-${img.id}`, { type: img.mime })
+}
+
 const base64 = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader()
   reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
