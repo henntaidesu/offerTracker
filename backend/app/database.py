@@ -223,6 +223,27 @@ CREATE TABLE IF NOT EXISTS es_file_analyses (
     created_at    TEXT    NOT NULL
 );
 
+-- 问问 AI of the offer detail page (offer_chat.py): the conversations of an offer (the list on the left), titled by their
+-- first question; updated_at = the last question, which orders the list
+CREATE TABLE IF NOT EXISTS offer_chat_threads (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    title      TEXT    NOT NULL,
+    created_at TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL
+);
+
+-- the questions (role 'user') and the AI's answers ('assistant', Markdown) of a conversation
+CREATE TABLE IF NOT EXISTS offer_chats (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    thread_id  INTEGER REFERENCES offer_chat_threads(id) ON DELETE CASCADE,
+    role       TEXT    NOT NULL,
+    content    TEXT    NOT NULL,
+    model      TEXT    NOT NULL DEFAULT '',  -- the model that answered
+    created_at TEXT    NOT NULL
+);
+
 -- 日程: planned appointments of an offer (面试, 说明会, …); shown on the calendar page and reminded remind_minutes before
 CREATE TABLE IF NOT EXISTS schedules (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -386,6 +407,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_calendar_links_remote ON calendar_links(pr
 CREATE INDEX IF NOT EXISTS idx_emails_offer ON emails(offer_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at);
 CREATE INDEX IF NOT EXISTS idx_offer_images ON offer_images(offer_id, id);
+CREATE INDEX IF NOT EXISTS idx_offer_chat_threads ON offer_chat_threads(offer_id, updated_at);
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_schedules_start ON schedules(start_at);
 CREATE INDEX IF NOT EXISTS idx_schedules_offer ON schedules(offer_id, start_at);
@@ -576,6 +598,21 @@ def rebuild_outbox(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, send_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_outbox_offer ON outbox(offer_id, id)")
 
+def migrate_chats(conn: sqlite3.Connection) -> None:
+    """问问 AI kept one chat per offer before it had conversations: each offer's messages become one conversation."""
+    if "thread_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_chats)")}:
+        conn.execute("ALTER TABLE offer_chats ADD COLUMN thread_id INTEGER REFERENCES offer_chat_threads(id) ON DELETE CASCADE")
+    for r in conn.execute("SELECT DISTINCT offer_id FROM offer_chats WHERE thread_id IS NULL").fetchall():
+        first = conn.execute("SELECT content, created_at FROM offer_chats WHERE offer_id = ? AND thread_id IS NULL AND role = 'user'"
+                             " ORDER BY id LIMIT 1", (r["offer_id"],)).fetchone()
+        last = conn.execute("SELECT MAX(created_at) FROM offer_chats WHERE offer_id = ? AND thread_id IS NULL", (r["offer_id"],)).fetchone()[0]
+        title = (first["content"] if first else "")[:80] or "…"
+        thread = conn.execute("INSERT INTO offer_chat_threads (offer_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                              (r["offer_id"], title, first["created_at"] if first else last, last)).lastrowid
+        conn.execute("UPDATE offer_chats SET thread_id = ? WHERE offer_id = ? AND thread_id IS NULL", (thread, r["offer_id"]))
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_offer_chats_thread ON offer_chats(thread_id, id)")
+
+
 def init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as conn:
@@ -651,6 +688,7 @@ def init_db() -> None:
                 conn.execute("UPDATE emails SET sent = 1 WHERE sender_addr = ?", (mine,))
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}:
             conn.execute("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the messages stored so far count as read
+        migrate_chats(conn)
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
             conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中

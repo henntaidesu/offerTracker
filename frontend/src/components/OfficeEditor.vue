@@ -1,15 +1,14 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { currentLocale } from '../i18n'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import { editKind } from '../docTypes'
+import { mountExcel, mountWord } from '../officeMount'
 
 // A .docx or .xlsx edited on the page, full screen: Word with SuperDoc (edits the OOXML itself, no HTML in between),
-// Excel with Univer (officeSheet.js reads the file into it and writes only what changed back). Both are loaded when
-// first opened, so the rest of the app does not carry them. save(blob) stores the edited file; what it answers is
-// passed on as 'saved'.
+// Excel with Univer (officeSheet.js reads the file into it and writes only what changed back), see officeMount.js.
+// save(blob) stores the edited file; what it answers is passed on as 'saved'.
 const props = defineProps({
   file: { type: Object, required: true }, // {id, name, mime}
   url: { type: String, required: true },
@@ -31,44 +30,19 @@ let univer = null
 let univerAPI = null
 const sheet = shallowRef(null) // {module: officeSheet.js, state: what readXlsx gave}
 
-const UNIVER_LOCALES = {
-  zh: ['zhCN', () => import('@univerjs/preset-sheets-core/locales/zh-CN')],
-  ja: ['jaJP', () => import('@univerjs/preset-sheets-core/locales/ja-JP')],
-  en: ['enUS', () => import('@univerjs/preset-sheets-core/locales/en-US')],
-}
-
 async function openWord(blob) {
-  const [{ SuperDoc }] = await Promise.all([import('superdoc'), import('superdoc/style.css')])
-  superdoc = new SuperDoc({
-    selector: host.value,
-    document: new File([blob], props.file.name || 'document.docx', { type: props.file.mime }),
-    documentMode: 'editing',
-    ui: { toolbar: { container: toolbar.value } },
-    telemetry: { enabled: false }, // it would report each opened document to superdoc.dev
+  superdoc = await mountWord(host.value, blob, props.file, {
+    toolbar: toolbar.value,
     onReady: () => (loading.value = false),
-    onEditorUpdate: () => (dirty.value = true),
-    onContentError: ({ error }) => fail(error),
+    onUpdate: () => (dirty.value = true),
+    onError: fail,
   })
 }
 
 async function openExcel(blob) {
-  const [code, loadMessages] = UNIVER_LOCALES[currentLocale()] ?? UNIVER_LOCALES.en
-  const [presets, { UniverSheetsCorePreset }, messages, module] = await Promise.all([
-    import('@univerjs/presets'),
-    import('@univerjs/preset-sheets-core'),
-    loadMessages(),
-    import('../officeSheet'),
-    import('@univerjs/preset-sheets-core/lib/index.css'),
-  ])
-  const state = await module.readXlsx(await blob.arrayBuffer(), props.file.name, code)
-  ;({ univer, univerAPI } = presets.createUniver({
-    locale: code,
-    locales: { [code]: messages.default },
-    darkMode: true,
-    presets: [UniverSheetsCorePreset({ container: host.value })],
-  }))
-  univerAPI.createWorkbook(state.data)
-  sheet.value = { module, state }
+  const mounted = await mountExcel(host.value, blob, props.file)
+  ;({ univer, univerAPI } = mounted)
+  sheet.value = { module: mounted.module, state: mounted.state }
   loading.value = false
 }
 

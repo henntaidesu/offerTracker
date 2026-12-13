@@ -139,6 +139,13 @@ export const api = {
   createImageGroup: (offerId, name) => request('POST', `/offers/${offerId}/image-groups`, { name }),
   renameImageGroup: (id, name) => request('PATCH', `/image-groups/${id}`, { name }),
   deleteImageGroup: (id) => request('DELETE', `/image-groups/${id}`),
+  // 问问 AI of an offer: its conversations [{id, title, updated_at, count, running}], latest first; one conversation is
+  // {thread_id, messages: [{id, role, content, model, created_at}], running, threads}. Asking waits for the answer;
+  // threadId null starts a new conversation
+  listOfferChats: (offerId) => request('GET', `/offers/${offerId}/chats`),
+  getOfferChat: (offerId, threadId) => request('GET', `/offers/${offerId}/chats/${threadId}`),
+  askOfferChat: (offerId, text, threadId = null) => request('POST', `/offers/${offerId}/chats`, { text, thread_id: threadId }),
+  deleteOfferChat: (offerId, threadId) => request('DELETE', `/offers/${offerId}/chats/${threadId}`), // -> the conversations left
   stats: () => request('GET', '/stats'),
   listSchedules: (start, end) => request('GET', '/schedules' + query({ start, end })),
   upcomingSchedules: (days) => request('GET', '/schedules/upcoming' + query({ days })),

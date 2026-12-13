@@ -6,9 +6,11 @@ import { useI18n } from 'vue-i18n'
 import { docKind, editKind } from '../docTypes'
 import Modal from './Modal.vue'
 import OfficeEditor from './OfficeEditor.vue'
+import DocPreview from './DocPreview.vue'
 
-// a document of the 图片 / 视频 / 文件 tab: a PDF or a text is shown here; Word / Excel / PowerPoint, which a browser
-// cannot show, open with this computer's own program (or are downloaded); a .docx / .xlsx can also be edited on the page
+// a document of the 图片 / 视频 / 文件 tab: a PDF or a text is shown by the browser, a .docx / .xlsx by DocPreview (and
+// edited on the page with OfficeEditor); the rest (PowerPoint, the old .doc / .xls) opens with this computer's own
+// program or is downloaded
 const props = defineProps({
   doc: { type: Object, required: true },
   groups: { type: Array, default: () => [] },
@@ -21,7 +23,12 @@ const inline = computed(() => kind.value === 'pdf' || kind.value === 'text')
 const url = computed(() => api.imageUrl(props.doc.id))
 const editable = computed(() => !!editKind(props.doc.mime))
 const editing = ref(false)
+const version = ref(0) // raised by a save: the preview reads the file again
 const saveEdit = (blob) => api.saveImageContent(props.doc.id, blob)
+function onSaved(offer) {
+  version.value++
+  emit('saved', offer)
+}
 
 const opening = ref(false)
 async function openLocal() {
@@ -41,12 +48,15 @@ async function openLocal() {
   <Modal :title="doc.name || '—'" width="1180px" @close="emit('close')">
     <div class="viewer">
       <iframe v-if="inline" class="frame" :class="kind" :src="url" :title="doc.name" />
+      <div v-else-if="editable" class="frame doc">
+        <!-- the editor takes the screen while it is open; the preview comes back with what was saved -->
+        <DocPreview v-if="!editing" :file="doc" :url="url" :version="version" class="fill" />
+      </div>
       <div v-else class="none">
         <span class="ext" :class="kind">{{ kind.toUpperCase() }}</span>
         <p class="muted">{{ $t('offerDetail.docs.noPreview') }}</p>
         <div class="none-actions">
-          <button v-if="editable" class="btn primary" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
-          <button class="btn" :class="{ primary: !editable }" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
+          <button class="btn primary" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
           <a class="btn" :href="`${url}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
         </div>
       </div>
@@ -54,8 +64,9 @@ async function openLocal() {
       <div class="bar">
         <a v-if="inline" class="open" :href="url" target="_blank" rel="noopener">↗ {{ $t('offerDetail.docs.newTab') }}</a>
         <span v-else class="open" />
-        <button v-if="inline" class="btn ghost sm" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
-        <a v-if="inline" class="btn ghost sm" :href="`${url}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
+        <button v-if="editable" class="btn primary sm" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
+        <button v-if="inline || editable" class="btn ghost sm" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
+        <a v-if="inline || editable" class="btn ghost sm" :href="`${url}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
         <label v-if="groups.length" class="move">{{ $t('offerDetail.images.moveTo') }}
           <select class="select" :value="doc.group_id ?? ''" @change="emit('move', $event.target.value ? Number($event.target.value) : null)">
             <option value="">{{ $t('offerDetail.images.ungrouped') }}</option>
@@ -65,13 +76,15 @@ async function openLocal() {
         <button class="btn danger sm" @click="emit('delete')">{{ $t('common.delete') }}</button>
       </div>
     </div>
-    <OfficeEditor v-if="editing" :file="doc" :url="url" :save="saveEdit" @close="editing = false" @saved="emit('saved', $event)" />
+    <OfficeEditor v-if="editing" :file="doc" :url="url" :save="saveEdit" @close="editing = false" @saved="onSaved" />
   </Modal>
 </template>
 
 <style scoped>
 .viewer { display: flex; flex-direction: column; gap: 10px; }
 .frame { width: 100%; height: 72vh; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+.frame.doc { border: 0; background: none; }
+.fill { width: 100%; height: 100%; }
 .none {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   min-height: 320px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); text-align: center;

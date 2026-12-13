@@ -220,6 +220,13 @@ class EsAnswerIn(BaseModel):
     text: str = Field("", max_length=20000)
 
 
+class ChatIn(BaseModel):
+    """A question to 问问 AI (offer_chat.py)."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=4000)
+    thread_id: int | None = None  # null = start a new conversation with this question
+
+
 class EsGenerateIn(BaseModel):
     current: str = Field("", max_length=20000)  # the box's text as shown, which may not be saved yet
     instruction: str = Field("", max_length=1000)  # the user's extra wish, e.g. 更简短 / 强调团队经历

@@ -9,6 +9,7 @@ import ReplyDialog from './ReplyDialog.vue'
 import { analyses, loadAnalysis } from '../analysis'
 import { docKind, editKind, isDoc } from '../docTypes'
 import OfficeEditor from './OfficeEditor.vue'
+import DocPreview from './DocPreview.vue'
 
 // a file of the 图片 tab: the picture or the player, its AI 分析 (a video: local transcript + what the AI makes of it;
 // a picture: what the AI reads in it), and the 删除 of the file. es: a 其他资料 file of the entry sheet page instead,
@@ -52,7 +53,12 @@ const textLabel = computed(() => (isDocument.value ? 'entrySheet.files.tabText' 
 
 const editable = computed(() => !!editKind(props.media.mime))
 const editing = ref(false)
+const version = ref(0) // raised by a save: the preview reads the file again
 const saveEdit = (blob) => calls.save(props.media.id, blob)
+function onSaved(answer) {
+  version.value++
+  emit('saved', answer)
+}
 
 const opening = ref(false)
 async function openLocal() {
@@ -157,10 +163,12 @@ async function copyTranscript() {
       <div class="left">
         <template v-if="isDocument">
           <iframe v-if="inline" class="frame" :src="calls.url(media.id)" :title="media.name" />
+          <div v-else-if="editable" class="frame doc">
+            <DocPreview v-if="!editing" :file="media" :url="calls.url(media.id)" :version="version" class="fill" />
+          </div>
           <div v-else class="none">
             <span class="ext" :class="kind">{{ kind.toUpperCase() }}</span>
             <p class="muted">{{ $t('offerDetail.docs.noPreview') }}</p>
-            <button v-if="editable" class="btn primary" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
           </div>
         </template>
         <a v-else-if="isImage" class="pic" :href="calls.url(media.id)" target="_blank" rel="noopener" :title="$t('offerDetail.media.openFull')">
@@ -171,6 +179,7 @@ async function copyTranscript() {
         <div class="bar">
           <a class="open" :href="calls.url(media.id)" target="_blank" rel="noopener">↗ {{ media.name || media.id }}</a>
           <template v-if="isDocument">
+            <button v-if="editable" class="btn primary sm" @click="editing = true">✎ {{ $t('offerDetail.docs.edit') }}</button>
             <button class="btn ghost sm" :disabled="opening" @click="openLocal">{{ $t('offerDetail.docs.openLocal') }}</button>
             <a class="btn ghost sm" :href="`${calls.url(media.id)}?download=1`">{{ $t('offerDetail.docs.download') }}</a>
           </template>
@@ -309,7 +318,7 @@ async function copyTranscript() {
       </div>
     </div>
     <OfficeEditor
-      v-if="editing" :file="media" :url="calls.url(media.id)" :save="saveEdit" @close="editing = false" @saved="emit('saved', $event)"
+      v-if="editing" :file="media" :url="calls.url(media.id)" :save="saveEdit" @close="editing = false" @saved="onSaved"
     />
     <ReplyDialog v-if="mailing && offer" :offer-id="offer.id" :company="offer.company" kind="mail" :action-id="mailing" @close="mailing = null" />
   </Modal>
@@ -324,6 +333,8 @@ async function copyTranscript() {
 .pic { display: block; border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
 .pic img { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
 .frame { width: 100%; height: 70vh; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
+.frame.doc { border: 0; background: none; }
+.fill { width: 100%; height: 100%; }
 .none {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
   min-height: 280px; padding: 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); text-align: center;

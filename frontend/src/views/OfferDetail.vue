@@ -15,6 +15,7 @@ import MessageAnalysis from '../components/MessageAnalysis.vue'
 import OfferEsCard from '../components/OfferEsCard.vue'
 import PasswordInput from '../components/PasswordInput.vue'
 import { analyses, loadAnalysis } from '../analysis'
+import AskAiCard from '../components/AskAiCard.vue'
 import PostingsCard from '../components/PostingsCard.vue'
 import ResearchCard from '../components/ResearchCard.vue'
 import SchedulesCard from '../components/SchedulesCard.vue'
@@ -73,6 +74,7 @@ const tabs = computed(() => [
   { key: 'research', label: t('offerDetail.tabs.research') },
   { key: 'es', label: t('offerDetail.tabs.es'), count: offer.value.entry_versions?.length ?? 0 },
   { key: 'analysis', label: t('offerDetail.tabs.analysis'), unread: analysisPending.value, unreadTip: t('offerDetail.analysisPendingTip') },
+  { key: 'ask', label: t('offerDetail.tabs.ask') },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0,
     unread: offer.value.messages?.filter((m) => m.unread).length ?? 0, unreadTip: t('offerCards.messages.unreadTip') },
   { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0,
@@ -354,6 +356,8 @@ async function removeEvent(e) {
     <MailCard v-else-if="tab === 'mail'" v-model:offer="offer" />
 
     <MessageAnalysis v-else-if="tab === 'analysis'" tab="analysis" :offer="offer" @update:offer="(o) => (offer = o)" />
+
+    <AskAiCard v-else-if="tab === 'ask'" :offer="offer" />
 
     <template v-else-if="tab === 'messages'">
       <MessagesCard v-if="offer.messages?.length" v-model:offer="offer" />

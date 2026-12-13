@@ -28,6 +28,7 @@ from .auto_ai import settings_saved
 from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .es_files import router as es_files_router
+from .offer_chat import router as offer_chat_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
 from .mail_match import auto_assign
@@ -85,6 +86,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Offer Manager API", lifespan=lifespan)
 app.include_router(entry_sheets_router)
 app.include_router(es_files_router)
+app.include_router(offer_chat_router)
 app.include_router(schedules_router)
 app.include_router(sync_tasks_router)
 app.include_router(system_router)
