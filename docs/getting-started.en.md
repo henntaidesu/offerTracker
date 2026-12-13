@@ -4602,7 +4602,7 @@ Once the draft is ready, the window shows the following, from top to bottom:
 | "Send" | "Now" or "At a set time"; see "Confirming and sending" below |
 | "Will be sent from …" | Shows which address the mail will be sent from |
 
-When the content of step 2 is taller than the window, the whole window scrolls with the page, and you need to scroll down to see the buttons at the bottom ("📎 Attach files", "Cancel", "Save draft", "Confirm and send").
+When the content of step 2 is taller than the window, the whole window scrolls with the page, and you need to scroll down to see the buttons at the bottom ("📎 Attach files", "🗑 Discard", "Confirm and send").
 
 ![The draft written by AI, which you can edit directly](images/guide/ch11-ai-step2.png)
 
@@ -4645,9 +4645,9 @@ In the "✦ Let AI fine-tune the draft" box:
 
 To rewrite in a different direction, change the points in "Points of the reply (change them and regenerate)" and click **Regenerate from the points** (the button changes to "Generating…"). AI rewrites the whole body according to the new points, keeping the recipient and subject unchanged. The version before the rewrite can also be brought back with "↶ Undo AI change".
 
-#### Saving a draft
+#### Drafts are saved automatically
 
-Click **Save draft** (the button changes to "Saving…"), and the message "Draft saved; open it again from "Drafts & sending"" appears. The window does not close, and you can keep editing. What is saved includes the body, recipients, subject, attachments, points and linked to-do. Later, click **Continue editing** in the "Drafts & sending" panel of this company's "Mail" tab to continue writing (it starts directly from step 2).
+Once the AI has written a draft (step 2), the reply is saved as a draft by itself: about 2 seconds after you stop typing, the bottom of the window shows "Saving draft…" and then "Draft saved HH:MM". There is no separate save button. What is saved includes the body, recipients, subject, attachments, points and linked to-do. Later, click **Continue editing** in the "Drafts & sending" panel of this company's "Mail" tab to continue writing (it starts directly from step 2).
 
 #### Confirming and sending
 
@@ -4669,12 +4669,10 @@ Click **Save draft** (the button changes to "Saving…"), and the message "Draft
 
 #### Closing the window
 
-If you have changed the draft or written points without saving, clicking "Cancel" or "✕" in the upper right, pressing Esc, or clicking outside the window brings up a confirmation dialog "Discard draft": "This reply has not been sent, and closing will lose your edits. Discard it?". Click **Discard** to close and throw it away, or "Cancel" to go back to the window.
+- **Step 2 (there is a draft)**: clicking "✕" in the upper right, pressing Esc, or clicking outside the window saves the latest content first and then closes, with the message "Saved as a draft". If you do not want the reply, click **🗑 Discard** in the lower left; the saved draft is deleted too, and "Draft discarded" appears.
+- **Step 1 (no draft yet)**: if you have written points, closing brings up a confirmation dialog "Discard draft": "This reply has not been sent, and closing will lose your edits. Discard it?". Click **Discard** to close and throw it away, or "Cancel" to go back to the window.
 
-![The confirmation dialog when closing an unsaved AI draft](images/guide/ch11-ai-discard.png)
-
-> [!NOTE]
-> This window **does not save drafts automatically** (unlike the editor on the "Mail" page); to keep your work, click "Save draft" first.
+![The confirmation dialog when closing step 1 with points written](images/guide/ch11-ai-discard.png)
 
 ### 11-9. Scheduled sending and the outbox
 
@@ -6657,7 +6655,7 @@ Grouped by feature. In each row, the left side is what you see, and the right si
 | The "Send" button cannot be clicked | There must be at least one recipient, and attachments must total no more than 25 MB (beyond that it shows "The attachments add up to …, more than Gmail’s 25 MB limit. Remove some"). The AI reply window also requires both subject and text to be non-empty, and a scheduled send time must be later than now. |
 | Sending shows "“…” is not a valid mail address" or "The mail has no subject, text or attachment, so it cannot be sent" | Correct the wrong address in To, Cc or Bcc; there must be at least one of subject, text or attachment. |
 | The signature in an AI draft is "〇〇", or it shows "The draft still has “〇〇”; fill it in before sending" | "〇〇" in the signature: fill in your full name, school and faculty / department under "Entry sheets" → "Basic information", or fill in a signature in the settings, then regenerate. "〇〇" elsewhere in the text is something you need to decide yourself (for example which date to pick); replace it with the actual content directly. |
-| The draft was gone after I closed the AI reply window | This window does not save automatically; you need to click "Save draft". It is the compose window on the Mail page that saves drafts automatically. |
+| The draft was gone after I closed the AI reply window | A step-2 draft is saved automatically, and again when the window closes: click "Continue editing" in the company's "Drafts & sending" panel. Points written in step 1, before a draft was generated, are not saved. |
 | The "Messages" tab has no "New message" button | Only offers that came from OfferBox / TechOffer sync can send site messages. |
 | A site message failed to send, with the reason "The message box or send button was not found on the … chat page, so nothing was sent. A screenshot of the page is saved in the data folder" or "… rejected the message (…)" | The message was not sent. A screenshot of the page at that moment is in `backend/data/<site name>_reply_failed.png`, and the log is in `backend/data/<site name>_reply.log`. Reply on the site directly. |
 | A site message failed to send, with the reason "Could not confirm that … took the message; it may have gone out. Check the site before deciding to send it again" | **Do not resend right away.** First check on the site's chat page whether the message is there. |

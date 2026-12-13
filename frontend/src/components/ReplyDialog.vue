@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AddressInput from './AddressInput.vue'
 import DatePicker from './DatePicker.vue'
@@ -19,8 +19,9 @@ import { toast } from '../toast'
 // An AI reply in two steps. First the user says what they want to answer (optional: without points the AI works out the
 // answer from the conversation, both channels and the company's AI 分析). Then the draft can be edited by hand, fine-tuned by
 // the AI as the user asks (the whole of it, or only the part selected in it; each change can be undone), or written again from
-// changed points. Nothing goes out until the user confirms, at once or at a time they pick. 保存草稿 keeps it (the 回复发送 list
-// opens it again with saved), and queuing it removes that draft. A mail is answered as Gmail's 回复 does it (mail_reply.py):
+// changed points. Nothing goes out until the user confirms, at once or at a time they pick. Once there is a draft it is kept by
+// itself while it is written, as the mail page does (the 回复发送 list opens it again with saved); closing keeps it, 舍弃 throws
+// it away, and queuing it removes that draft. A mail is answered as Gmail's 回复 does it (mail_reply.py):
 // to the Reply-To of the mail, 全部回复 when it went to more people, Cc / Bcc, files, the mail answered quoted under the text
 const props = defineProps({
   offerId: { type: Number, required: true },
@@ -39,7 +40,6 @@ const todos = computed(() => (analyses[props.offerId]?.actions ?? []).filter((a)
 // what POST /reply/draft returned; null while the first step is showing (a saved draft opens on the second)
 const draft = ref(props.saved ? { from: '', site: '', profile_missing: [] } : null)
 const instruction = ref(props.saved?.draft?.instruction ?? '') // what the user wants to reply
-const used = ref(instruction.value) // the points the current draft was written from
 // what the AI wrote and the 微调 asked of it since: sent along with the reply, so that what the user changed teaches the AI
 // their way of writing (写信习惯, mail_style.py)
 const aiDraft = ref(props.saved?.draft?.ai_draft ?? '')
@@ -48,7 +48,8 @@ const form = reactive({
   to: props.saved?.to_addr ?? '', cc: props.saved?.cc_addr ?? '', bcc: props.saved?.bcc_addr ?? '',
   subject: props.saved?.subject ?? '', body: props.saved?.body ?? '',
 })
-const draftId = ref(props.saved?.id ?? null) // the saved draft this is (保存草稿 updates it)
+const draftId = ref(props.saved?.id ?? null) // the saved draft this is (each save updates it)
+const savedAt = ref(props.saved?.send_at ?? null) // when the draft was last kept
 // what Gmail's 回复 starts with for the mail answered (GET /mail/{id}/compose, or the draft's own answer): the quote, whether
 // 全部回复 reaches more people, From with the name
 const info = ref(null)
@@ -62,11 +63,9 @@ const showBcc = ref(!!form.bcc)
 const contacts = ref([])
 const { files, total, tooBig, add, remove, payload, dragging, drop } = useMailFiles(props.saved?.attachments ?? [])
 const fileEl = ref(null)
-const sentAs = ref({ cc: form.cc, bcc: form.bcc, files: files.value.length }) // as last saved, to tell whether there is work to lose
 const saving = ref(false)
 const regenerating = ref(false)
 const submitting = ref(false)
-const written = ref(form.body) // the draft as the AI wrote it (or as last saved), to tell whether there is work to lose
 const asking = ref(null)
 const bodyEl = ref(null)
 const tweak = ref('') // what the user wants changed in the draft
@@ -143,14 +142,12 @@ async function generate() {
     if (!draft.value) {
       Object.assign(form, { to: next.to, cc: next.cc ?? '', subject: next.subject })
       showCc.value = !!form.cc
-      sentAs.value.cc = form.cc
     } else if (form.body !== next.body) history.value.push(form.body)
     if (props.kind === 'mail' && (next.quote || next.from)) info.value = next
     draft.value = next
     aiDraft.value = next.body
     tunes.value = []
-    form.body = written.value = next.body
-    used.value = instruction.value
+    form.body = next.body
     selection.value = ''
   } catch (e) {
     toast(e.message, 'err')
@@ -178,7 +175,7 @@ async function fineTune(preset) {
     })
     if (next.body !== form.body) {
       history.value.push(form.body)
-      form.body = written.value = next.body
+      form.body = next.body
     }
     if (!preset) tweak.value = ''
     selection.value = ''
@@ -193,13 +190,33 @@ async function fineTune(preset) {
 
 function undo() {
   if (!history.value.length) return
-  form.body = written.value = history.value.pop()
+  form.body = history.value.pop()
   selection.value = ''
 }
 
-// 保存草稿: kept as it stands (the points and the linked to-do too); the dialog stays open
-async function saveDraft() {
+// ---- the draft, kept by itself once there is one (the points and the linked to-do too) ----
+
+const AUTOSAVE = 2000 // ms after the last change
+const snapshot = () => JSON.stringify([form, instruction.value, linked.value, answering.value, aiDraft.value, tunes.value,
+  files.value.map((f) => `${f.name}/${f.size}`)])
+let lastSaved = snapshot() // what is kept (or, before the first save, what the dialog opened with)
+const changed = () => snapshot() !== lastSaved
+
+let again = false
+let pending = null // the save under way: sending waits for it, so that it does not leave a second draft behind
+function saveDraft() {
+  if (saving.value) {
+    again = true
+    return pending
+  }
+  if (!draft.value || !changed() || submitting.value) return Promise.resolve()
   saving.value = true
+  pending = keep()
+  return pending
+}
+
+async function keep() {
+  const state = snapshot()
   try {
     const data = {
       kind: props.kind, ref_id: answering.value, to_addr: form.to, cc_addr: form.cc, bcc_addr: form.bcc, subject: form.subject,
@@ -208,22 +225,51 @@ async function saveDraft() {
     }
     const row = draftId.value ? await api.updateDraft(draftId.value, data) : await api.saveDraft(props.offerId, data)
     draftId.value = row.id
-    files.value = row.attachments.map((f) => ({ ...f, saved: true })) // kept by the server now: not sent again
-    sentAs.value = { cc: form.cc, bcc: form.bcc, files: files.value.length }
-    written.value = form.body
-    used.value = instruction.value
-    toast(t('reply.draftSaved'))
-    await refreshOutbox(props.offerId)
+    savedAt.value = row.send_at
+    // the files are kept by the server now: not sent again (the ones added meanwhile stay new)
+    const fresh = files.value.filter((f) => !f.saved && !row.attachments.some((a) => a.name === f.name && a.size === f.size))
+    files.value = [...row.attachments.map((f) => ({ ...f, saved: true })), ...fresh]
+    lastSaved = state // a change made while it was being kept is kept by the next save
+    refreshOutbox(props.offerId)
   } catch (e) {
     toast(e.message, 'err')
   } finally {
     saving.value = false
+    pending = null
+    if (again) {
+      again = false
+      await saveDraft()
+    }
   }
 }
 
+let timer
+watch([form, instruction, linked, answering, tunes, () => files.value.length], () => {
+  clearTimeout(timer)
+  if (draft.value) timer = setTimeout(saveDraft, AUTOSAVE)
+}, { deep: true })
+onBeforeUnmount(() => clearTimeout(timer))
+
+async function discard() {
+  clearTimeout(timer)
+  await pending
+  if (draftId.value) {
+    try {
+      await api.deleteOutbox(draftId.value)
+    } catch (e) {
+      return toast(e.message, 'err')
+    }
+    refreshOutbox(props.offerId)
+  }
+  toast(t('mail.compose.discarded'))
+  emit('close')
+}
+
 async function submit() {
+  clearTimeout(timer)
   submitting.value = true
   try {
+    await pending // a draft being created now is the one this reply becomes
     const row = await api.createOutbox(props.offerId, {
       kind: props.kind,
       ref_id: answering.value,
@@ -253,15 +299,19 @@ async function submit() {
   }
 }
 
-// a click beside the dialog or Esc must not throw away typed points or an edited draft
+// closing keeps the draft as it stands; before there is one, a click beside the dialog or Esc must not throw away typed points
 async function close() {
-  const work = draft.value
-    ? form.body !== written.value || instruction.value !== used.value || form.cc !== sentAs.value.cc || form.bcc !== sentAs.value.bcc
-      || files.value.some((f) => !f.saved) || files.value.length !== sentAs.value.files
-    : hasPoints.value
-  if (work) {
-    if (!(await confirmDialog(t('reply.discardConfirm'), { title: t('reply.discardTitle'), okText: t('reply.discardOk'), danger: true }))) return
-  }
+  if (submitting.value) return
+  clearTimeout(timer)
+  if (draft.value) {
+    if (changed()) {
+      await saveDraft()
+      await pending // a save that was under way, and the one after it
+      if (changed()) return // could not be kept: the dialog stays open with the error shown
+      toast(t('mail.compose.keptDraft'))
+    }
+  } else if (hasPoints.value
+    && !(await confirmDialog(t('reply.discardConfirm'), { title: t('reply.discardTitle'), okText: t('reply.discardOk'), danger: true }))) return
   emit('close')
 }
 </script>
@@ -394,17 +444,20 @@ async function close() {
     </div>
 
     <template #footer>
-      <template v-if="draft && kind === 'mail'">
-        <input ref="fileEl" type="file" multiple hidden @change="onPick" />
-        <button type="button" class="btn ghost" :disabled="submitting" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
+      <template v-if="draft">
+        <template v-if="kind === 'mail'">
+          <input ref="fileEl" type="file" multiple hidden @change="onPick" />
+          <button type="button" class="btn ghost" :disabled="submitting" @click="fileEl.click()">📎 {{ $t('mail.compose.attach') }}</button>
+        </template>
+        <button type="button" class="btn ghost" :disabled="submitting" :title="$t('reply.discardHint')" @click="discard">🗑 {{ $t('mail.compose.discard') }}</button>
         <span class="spacer" />
+        <span v-if="saving || (savedAt && draftId)" class="muted state">
+          {{ saving ? $t('mail.compose.saving') : $t('mail.compose.savedAt', { time: formatDateTime(savedAt).slice(-5) }) }}
+        </span>
       </template>
-      <button type="button" class="btn ghost" @click="close">{{ $t('common.cancel') }}</button>
+      <button v-else type="button" class="btn ghost" @click="close">{{ $t('common.cancel') }}</button>
       <button v-if="!draft" type="button" class="btn primary" :disabled="regenerating" @click="generate">
         {{ regenerating ? $t('reply.drafting') : hasPoints || linked ? tx('generate') : tx('generateAuto') }}
-      </button>
-      <button v-if="draft" type="button" class="btn" :disabled="saving || submitting || busy" @click="saveDraft">
-        {{ saving ? $t('reply.savingDraft') : $t('reply.saveDraft') }}
       </button>
       <button v-if="draft" type="button" class="btn primary" :disabled="!ready || submitting || busy" @click="submit">
         {{ submitting ? $t('reply.submitting') : mode === 'later' ? $t('reply.confirmLater') : $t('reply.confirmNow') }}
@@ -420,6 +473,7 @@ async function close() {
 .toggles { display: flex; gap: 10px; }
 .toggles .link { padding: 0; }
 .spacer { flex: 1; }
+.state { align-self: center; font-size: 12px; }
 .warn { margin: -6px 0 0; font-size: 12px; color: var(--warn); }
 .warn .goto { margin-left: 6px; color: var(--accent); }
 .warn .goto:hover { text-decoration: underline; }
