@@ -337,6 +337,23 @@ async function turnOnNotifications() {
 async function onSaved() {
   await Promise.all([load(), refreshReminders()])
 }
+
+// a card's ✓: mark it done (or not done) without opening the form
+const toggling = ref(new Set()) // ids being saved
+async function toggleDone(s) {
+  if (toggling.value.has(s.id)) return
+  toggling.value = new Set(toggling.value).add(s.id)
+  try {
+    await api.updateSchedule(s.id, { done: !s.done })
+    await onSaved()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    const next = new Set(toggling.value)
+    next.delete(s.id)
+    toggling.value = next
+  }
+}
 </script>
 
 <template>
@@ -455,7 +472,10 @@ async function onSaved() {
             <div v-if="!byDay[selected]?.length" class="muted small">{{ $t('schedule.dayEmpty') }}</div>
             <ul v-else class="day-list">
               <li v-for="e in byDay[selected]" :key="e.key">
-                <ScheduleEntryCard v-if="e.schedule" :schedule="e.schedule" :past="isPast(e.schedule)" @edit="editing = $event" />
+                <ScheduleEntryCard
+                  v-if="e.schedule" :schedule="e.schedule" :past="isPast(e.schedule)" :busy="toggling.has(e.schedule.id)"
+                  @edit="editing = $event" @toggle-done="toggleDone"
+                />
                 <RouterLink v-else :to="deadlineTo(e.deadline)" class="entry dl" :class="{ past: deadlinePast(e.deadline) }" style="--c: var(--danger)">
                   <div class="row1"><span class="badge">⚑ {{ deadlineLabel(e.deadline) }}</span></div>
                   <div class="ttl">{{ e.deadline.company ?? e.deadline.name }}</div>
@@ -479,7 +499,7 @@ async function onSaved() {
                   </button>
                 </li>
                 <li v-for="s in g.items" :key="s.id" class="tl-item" :class="{ past: isPast(s) }" :style="{ '--c': SCHEDULE_MAP[s.type].color }">
-                  <ScheduleEntryCard :schedule="s" :past="isPast(s)" @edit="editing = $event" />
+                  <ScheduleEntryCard :schedule="s" :past="isPast(s)" :busy="toggling.has(s.id)" @edit="editing = $event" @toggle-done="toggleDone" />
                 </li>
               </template>
             </ol>

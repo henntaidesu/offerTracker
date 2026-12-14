@@ -2,8 +2,9 @@
 import { SCHEDULE_MAP, remindLabel, scheduleTime } from '../constants'
 
 // one 日程 as a card (the calendar's day list and its 接下来 7 天 timeline); past = it is over, shown greyed
-defineProps({ schedule: { type: Object, required: true }, past: Boolean })
-defineEmits(['edit'])
+// toggle-done = the ✓ button: tick it as done, or take that back
+defineProps({ schedule: { type: Object, required: true }, past: Boolean, busy: Boolean })
+defineEmits(['edit', 'toggle-done'])
 </script>
 
 <template>
@@ -12,7 +13,11 @@ defineEmits(['edit'])
       <span class="num tm">{{ scheduleTime(schedule) }}</span>
       <span class="badge">{{ SCHEDULE_MAP[schedule.type].label }}</span>
       <span v-if="past && !schedule.done" class="over">{{ $t('schedule.over') }}</span>
-      <button class="btn ghost sm edit" :title="$t('common.edit')" @click="$emit('edit', schedule)">✎</button>
+      <button
+        class="btn ghost sm act done-btn" :class="{ on: schedule.done }" :disabled="busy"
+        :title="schedule.done ? $t('schedule.markUndone') : $t('schedule.markDone')" @click="$emit('toggle-done', schedule)"
+      >✓</button>
+      <button class="btn ghost sm act" :title="$t('common.edit')" @click="$emit('edit', schedule)">✎</button>
     </div>
     <div class="ttl">{{ schedule.title }}</div>
     <RouterLink :to="`/offers/${schedule.offer_id}/schedule`" class="co">{{ schedule.company }}{{ schedule.position ? ` · ${schedule.position}` : '' }}</RouterLink>
@@ -37,7 +42,9 @@ defineEmits(['edit'])
 .row1 { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .row1 .tm { color: var(--text-2); }
 .over { font-size: 11px; color: var(--muted); border: 1px solid var(--border-strong); border-radius: 999px; padding: 0 6px; }
-.edit { margin-left: auto; height: 22px; padding: 0 6px; }
+.act { height: 22px; padding: 0 6px; }
+.done-btn { margin-left: auto; }
+.done-btn.on { color: var(--ok); }
 .ttl { margin-top: 3px; font-weight: 500; }
 .co { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--accent); }
 .co:hover { text-decoration: underline; }
