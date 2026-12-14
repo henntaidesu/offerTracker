@@ -16,8 +16,9 @@ import { toast } from '../toast'
 // mails together and lists what is still to do, most urgent first, and what only waits for the company. An item points back to the
 // message or mail it comes from (the other tab is opened for one that is not here) and, when it is a reply, carries the AI 回复 button.
 // The analysis is saved and grows: a run hands the AI only the messages and mails it has not read yet (从头分析 hands it all again).
-// Each to-do is confirmed (已确认) on its own, which folds its card (it can be opened again or taken back). The 日程 the AI found
-// (interviews, 说明会, deadlines ... that are still ahead) are cards of their own: 加入日程 puts one into the company's 日程, 忽略 sets it aside
+// Each to-do is marked done (已完成) on its own, which folds its card (it can be opened again or taken back). The 日程 the AI found
+// (interviews, 说明会, deadlines ... that are still ahead) are cards of their own: 加入日程 puts one into the company's 日程, 忽略 sets it aside,
+// 已完成 folds it and stops its countdown (one on the 日程 tab is ticked done there too)
 const props = defineProps({
   offer: { type: Object, required: true },
   tab: { type: String, required: true }, // the tab it is shown in: 'analysis' (its own page of the company) | 'messages' | 'mail'
@@ -38,7 +39,7 @@ const byAll = computed(() => globalJob.value?.state === 'running' && globalJob.v
 const busy = computed(() => own.value || byAll.value)
 const schedules = computed(() => result.value?.schedules ?? [])
 // to confirm: the to-dos not confirmed yet and the 日程 not decided on (one that is in the 日程 already needs nothing)
-const pending = computed(() => (result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0) + schedules.value.filter((s) => !s.state && !s.duplicate).length)
+const pending = computed(() => (result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0) + schedules.value.filter((s) => !s.state && !s.duplicate && !s.done).length)
 const open = reactive({}) // confirmed cards that were opened again to read (action id -> true)
 const confirming = reactive({}) // action ids whose confirmation is being saved
 const deciding = reactive({}) // ids of the 日程 whose adding / ignoring is being saved
@@ -85,7 +86,7 @@ const openActions = computed(() =>
 )
 const doneActions = computed(() => (result.value?.actions ?? []).filter((a) => a.confirmed_at))
 const listed = computed(() => [...openActions.value, ...doneActions.value])
-// 等对方: the open lines first, the confirmed ones after them, quieter
+// 等对方: the open lines first, the done ones after them, quieter
 const waitingConfirmed = (w) => result.value?.waiting_confirmed?.[w]
 const waitingList = computed(() => {
   const all = result.value?.waiting ?? []
@@ -284,7 +285,7 @@ watch(
       <div v-if="schedules.length" class="schedules">
         <h4 class="sec">{{ $t('analyze.schedules') }}<span class="n">{{ schedules.length }}</span></h4>
         <ol class="actions sched-list">
-          <li v-for="sc in schedules" :key="sc.id" :class="{ folded: sc.state }" :style="{ '--c': SCHEDULE_MAP[sc.type]?.color ?? 'var(--muted)' }">
+          <li v-for="sc in schedules" :key="sc.id" :class="{ folded: sc.state || sc.done }" :style="{ '--c': SCHEDULE_MAP[sc.type]?.color ?? 'var(--muted)' }">
             <div class="top">
               <span class="stype">{{ SCHEDULE_MAP[sc.type]?.label ?? sc.type }}</span>
               <strong class="title">{{ sc.title }}</strong>
@@ -299,15 +300,24 @@ watch(
                 <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'restore')">{{ $t('analyze.restoreSchedule') }}</button>
               </template>
               <span v-else-if="sc.duplicate" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
-              <span v-if="sc.state !== 'ignored' && countdown(target(sc))" class="dl num" :class="countdown(target(sc)).level">⏱ {{ countdown(target(sc)).text }}</span>
+              <span v-if="sc.state !== 'ignored' && !sc.done && countdown(target(sc))" class="dl num" :class="countdown(target(sc)).level">⏱ {{ countdown(target(sc)).text }}</span>
+              <template v-if="sc.done">
+                <span class="done-tag end">✓ {{ $t('analyze.confirmed') }}</span>
+                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'undone')">{{ $t('analyze.unconfirm') }}</button>
+              </template>
+              <button
+                v-else-if="sc.state === 'added'" type="button" class="btn sm" :disabled="deciding[sc.id]" :title="$t('analyze.doneScheduleTip')"
+                @click="decide(sc, 'done')"
+              >{{ $t('analyze.doneSchedule') }}</button>
             </div>
-            <template v-if="!sc.state">
+            <template v-if="!sc.state && !sc.done">
               <p v-if="sc.quote" class="quote" :title="sc.quote">{{ $t('analyze.quote', { quote: sc.quote }) }}</p>
               <div class="ops">
                 <button v-if="itemOf(sc)" type="button" class="link" @click="view(sc)">{{ $t(sc.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
                 <a v-if="sc.url" :href="sc.url" target="_blank" rel="noopener noreferrer" class="link">{{ $t('analyze.openLink') }}</a>
                 <span class="spacer" />
                 <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'ignore')">{{ $t('analyze.ignoreSchedule') }}</button>
+                <button type="button" class="btn sm" :disabled="deciding[sc.id]" :title="$t('analyze.doneScheduleTip')" @click="decide(sc, 'done')">{{ $t('analyze.doneSchedule') }}</button>
                 <button v-if="!sc.duplicate" type="button" class="btn primary sm" :disabled="deciding[sc.id]" :title="$t('analyze.addScheduleTip')" @click="decide(sc, 'add')">
                   {{ $t('analyze.addSchedule') }}
                 </button>
@@ -431,6 +441,8 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .dup-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .ignored { flex: none; font-size: 12px; }
 .sched-list > li.folded .stype, .sched-list > li.folded .title, .sched-list > li.folded .when, .sched-list > li.folded .where { opacity: .6; }
+/* a done one shows no countdown: its tag takes the countdown's place at the right */
+.done-tag.end { margin-left: auto; }
 .quote {
   margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;

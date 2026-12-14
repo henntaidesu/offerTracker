@@ -164,19 +164,22 @@ def capture_lists(page) -> dict[str, list]:
             body = resp.json()
         except Exception:
             return
-        # some categories answer {"result": [...]}, others (inProgress, ended) a bare list
-        result = body if isinstance(body, list) else body.get("result") if isinstance(body, dict) else None
-        if isinstance(result, list):
-            captured[name] = result
+        # some categories answer {"result": [...]}, others (inProgress, ended) a bare list; an empty category may answer
+        # {"result": null} (unanswered once every offer has been answered)
+        if isinstance(body, list):
+            captured[name] = body
+        elif isinstance(body, dict) and "result" in body and isinstance(body["result"], (list, type(None))):
+            captured[name] = body["result"] or []
 
     page.context.on("response", on_response)
     # The SPA may redirect to /login only after the first paint, so keep (re)opening the list page
-    # until its fetches succeed; while a login page is showing, just wait for the user.
+    # until its fetches succeed; while a login page is showing, just wait for the user. The list page does not fetch
+    # every category (hold is not among them), so once the first list has come in the others get EXTRA_WAIT seconds.
     deadline = time.time() + LOGIN_TIMEOUT
     last_goto = 0.0
     first_at = None
     while True:
-        if "unanswered" in captured and first_at is None:
+        if captured and first_at is None:
             first_at = time.time()
         if len(captured) == len(paths) or (first_at and time.time() - first_at > EXTRA_WAIT):
             break

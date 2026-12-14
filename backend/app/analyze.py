@@ -12,9 +12,10 @@ new to-dos, the old ones the news made obsolete (resolved) and the updated waiti
 again. analyze_all does the incremental analysis for every company that has something new.
 
 Saved result: {summary, actions: [{id, title, detail, kind, priority, due, advised, source, ref_id, url, confirmed_at}], schedules: [{id,
-type, title, start_at, end_at, all_day, due_time, location, url, note, source, ref_id, quote, state, schedule_id}], waiting,
+type, title, start_at, end_at, all_day, due_time, location, url, note, source, ref_id, quote, state, schedule_id, done_at}], waiting,
 mypage: {url, account, password, source, ref_id} | null, analyzed: {message: [ids], mail: [ids]}}. A 日程 is only a candidate (state None) until the user adds it to the 日程 tab ("added") or
-ignores it; advised = the earlier day the company recommends a to-do to be done by (None without one); due_time = the clock
+ignores it. 已完成: confirmed_at of a to-do, done_at of a 日程 (one on the 日程 tab follows that 日程's own done, which
+marking it 已完成 here sets too, as it does for the 日程 a to-do was put on the calendar as). advised = the earlier day the company recommends a to-do to be done by (None without one); due_time = the clock
 time ("10:00") of a 截止 that has one (a 截止日程 itself keeps the day only); one that is over is not listed (the same rule as reading a single message), and get_analysis tells which are on the calendar already. source is "message" or "mail", ref_id the id in that table (what the to-do comes from).
 mypage = the login of the company's own 採用マイページ as the messages and mails give it; saving an analysis puts it into the
 company's 会社マイページ card only when the user confirms it on the AI 分析 page (apply_mypage); get_analysis tells which
@@ -38,7 +39,7 @@ from .database import connect, get_db, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
 from .schedules import (NOTE_LANG, SCHEDULE_FIELDS, WEEKDAYS, answer_url, clip, insert_schedule, is_past, local_iso, mask_urls, normalize,
-                        read_when, same_schedule, schedule_from_answer, unmask)
+                        read_when, same_schedule, schedule_from_answer, schedules_changed, unmask)
 from .schemas import STATUS_LABELS, ScheduleIn
 from .sync.base import get_login
 
@@ -391,6 +392,9 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
             before = next((o for o in (old["schedules"] if old else []) if o["state"] and same_schedule(o, c)), None)
             if before:
                 c["state"], c["schedule_id"] = before["state"], before["schedule_id"]
+            done = next((o for o in (old["schedules"] if old else []) if o.get("done_at") and same_schedule(o, c)), None)
+            if done:
+                c["done_at"] = done["done_at"]
             seen = next((o for o in (old["schedules"] if old else []) if same_schedule(o, c)), None)
             if seen:  # and its date bar goes on from when it was first found
                 c["created_at"] = seen["created_at"]
@@ -418,6 +422,7 @@ def analysis_dict(row: sqlite3.Row) -> dict:
             a["source"], a["ref_id"] = ("message", message_id) if message_id else (None, None)
     for c in out.get("schedules", []):
         c.setdefault("created_at", row["created_at"])  # saved before a 日程 kept when it was first found
+        c.setdefault("done_at", None)  # saved before a 日程 could be marked 已完成
     return out
 
 
@@ -444,12 +449,16 @@ def get_analysis(db: sqlite3.Connection, offer_id: int) -> dict | None:
     if "analyzed" not in out:  # saved before what was read was kept: it is what the ids up to the newest then were
         out["analyzed"] = {s: [r[0] for r in db.execute(f"{ITEM_IDS[s]} AND id <= ?", (offer_id, latest[s]))] for s in SOURCES}
     # a 日程 that is over is not shown; duplicate = the calendar has it already (worked out now: the user may have added it by hand)
-    have = [dict(r) for r in db.execute("SELECT id, start_at, type, title, url FROM schedules WHERE offer_id = ?", (offer_id,))]
+    have = [dict(r) for r in db.execute("SELECT id, start_at, type, title, url, done FROM schedules WHERE offer_id = ?", (offer_id,))]
+    done_on_tab = {h["id"]: bool(h["done"]) for h in have}
     now = datetime.now()
     out.setdefault("digests", {})  # saved before each message / mail got a line of its own
-    # 已确认 of the 等对方 lines, by their text (they have no ids): a line the next analysis words the same stays confirmed
+    # 已完成 of the 等对方 lines, by their text (they have no ids): a line the next analysis words the same stays done
     out["waiting_confirmed"] = {w: at for w, at in (out.get("waiting_confirmed") or {}).items() if w in out["waiting"]}
-    out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have)}
+    # done = 已完成: one on the 日程 tab as that 日程 says (it may have been ticked there), otherwise as marked here
+    out["schedules"] = [{**c, "duplicate": c["state"] is None and any(same_schedule(h, c) for h in have),
+                         "done": done_on_tab[c["schedule_id"]] if c["state"] == "added" and c["schedule_id"] in done_on_tab
+                         else bool(c.get("done_at"))}
                         for c in out.get("schedules", []) if not is_past(c, now)]
     # differs = the fields found that the 会社マイページ card does not hold (empty there or something else): 填入 writes them
     if m := out.get("mypage"):
@@ -495,7 +504,7 @@ def stored_action(a: dict) -> dict:
 
 def stored_schedule(c: dict) -> dict:
     """created_at = when the 日程 was first found: the page's date bar runs from it to the 日程."""
-    return {**{k: v for k, v in c.items() if k != "duplicate"}, "created_at": c.get("created_at") or now_iso()}
+    return {**{k: v for k, v in c.items() if k not in ("duplicate", "done")}, "created_at": c.get("created_at") or now_iso()}
 
 
 def stored(analysis: dict) -> dict:
@@ -551,13 +560,13 @@ def save_analysis(db: sqlite3.Connection, offer_id: int, content: dict) -> None:
     is taken over by id, so it is not undone by the analysis that started before it."""
     if current := get_analysis(db, offer_id):
         confirmed = {a["id"]: (a["confirmed_at"], a.get("schedule_id")) for a in current["actions"]}
-        decided = {c["id"]: (c["state"], c["schedule_id"]) for c in current["schedules"]}
+        decided = {c["id"]: (c["state"], c["schedule_id"], c.get("done_at")) for c in current["schedules"]}
         for a in content["actions"]:
             if a["id"] in confirmed:
                 a["confirmed_at"], a["schedule_id"] = confirmed[a["id"]]
         for c in content["schedules"]:
             if c["id"] in decided:
-                c["state"], c["schedule_id"] = decided[c["id"]]
+                c["state"], c["schedule_id"], c["done_at"] = decided[c["id"]]
         content["waiting_confirmed"] = {w: at for w, at in current["waiting_confirmed"].items() if w in content["waiting"]}
     content["actions"] = [stored_action(a) for a in content["actions"]]
     content["schedules"] = [stored_schedule(c) for c in content["schedules"]]
@@ -594,19 +603,29 @@ def set_confirmed(db: sqlite3.Connection, offer_id: int, action_id: str, at: str
     if action is None:
         raise HTTPException(404, detail={"code": "analyze.action_not_found"})
     action["confirmed_at"] = at
+    if action.get("on_calendar") == "added":  # the 日程 its button put on the calendar is done with it
+        set_schedule_done(db, action["schedule_id"], at is not None)
     write_analysis(db, offer_id, analysis)
-    return analysis
+    return get_analysis(db, offer_id)
+
+
+def set_schedule_done(db: sqlite3.Connection, schedule_id: int, done: bool) -> None:
+    """Ticks (or unticks) a 日程 of the 日程 tab as done; the caller commits."""
+    if db.execute("UPDATE schedules SET done = ?, updated_at = ? WHERE id = ? AND done != ?",
+                  (int(done), now_iso(), schedule_id, int(done))).rowcount:
+        schedules_changed()
 
 
 @router.post("/offers/{offer_id}/analysis/actions/{action_id}/confirm")
 def confirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
-    """已确认: the user has read this to-do; the page folds its card. Returns the analysis. A new analysis keeps it for a to-do it lists again."""
+    """已完成: the user has done this to-do; the page folds its card (and the 日程 it was put on the calendar as is ticked done).
+    Returns the analysis. A new analysis keeps it for a to-do it lists again."""
     return set_confirmed(db, offer_id, action_id, now_iso())
 
 
 @router.delete("/offers/{offer_id}/analysis/actions/{action_id}/confirm")
 def unconfirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
-    """Takes the 已确认 of a to-do back (its card opens again). Returns the analysis."""
+    """Takes the 已完成 of a to-do back (its card opens again, its 日程 is not done any more). Returns the analysis."""
     return set_confirmed(db, offer_id, action_id, None)
 
 
@@ -656,6 +675,10 @@ def decide_schedule(db: sqlite3.Connection, offer_id: int, schedule_id: str, op:
         c["state"] = "ignored"
     elif op == "restore" and c["state"] == "ignored":
         c["state"] = None
+    elif op in ("done", "undone"):
+        c["done_at"] = now_iso() if op == "done" else None
+        if c["state"] == "added" and c["schedule_id"]:  # the 日程 on the 日程 tab is ticked with it
+            set_schedule_done(db, c["schedule_id"], op == "done")
     write_analysis(db, offer_id, analysis)  # commits, the new 日程 with it
     return get_analysis(db, offer_id)
 
@@ -699,6 +722,18 @@ def ignore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = De
 def restore_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Takes the ignoring of a 日程 back. Returns the analysis."""
     return decide_schedule(db, offer_id, schedule_id, "restore")
+
+
+@router.post("/offers/{offer_id}/analysis/schedules/{schedule_id}/done")
+def done_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """已完成 of a 日程 the analysis found (one on the 日程 tab is ticked done there too). Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "done")
+
+
+@router.delete("/offers/{offer_id}/analysis/schedules/{schedule_id}/done")
+def undone_schedule(offer_id: int, schedule_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """Takes the 已完成 of a 日程 back. Returns the analysis."""
+    return decide_schedule(db, offer_id, schedule_id, "undone")
 
 
 # ---------- to-dos from a 视频分析 ----------

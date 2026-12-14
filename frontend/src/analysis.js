@@ -130,7 +130,7 @@ export async function analyzeAfterSend(offerId) {
   }
 }
 
-/** 已确认 of one to-do (or, with undo, taking it back): true when it was saved. */
+/** 已完成 of one to-do (or, with undo, taking it back): true when it was saved. */
 export async function confirmAction(offerId, actionId, undo = false) {
   try {
     analyses[offerId] = await (undo ? api.unconfirmAction : api.confirmAction)(offerId, actionId)
@@ -141,7 +141,7 @@ export async function confirmAction(offerId, actionId, undo = false) {
   }
 }
 
-/** 已确认 of one 等对方 line (or, with undo, taking it back): true when it was saved. */
+/** 已完成 of one 等对方 line (or, with undo, taking it back): true when it was saved. */
 export async function confirmWaiting(offerId, text, undo = false) {
   try {
     analyses[offerId] = await api.confirmWaiting(offerId, text, !undo)
@@ -164,10 +164,13 @@ export async function scheduleAction(offerId, actionId, body) {
   }
 }
 
-/** What to do with a 日程 the AI found: op 'add' (into the company's 日程, as the user checked it: body), 'ignore', or
- * 'restore' (takes ignoring back): true when it was saved. */
+/** What to do with a 日程 the AI found: op 'add' (into the company's 日程, as the user checked it: body), 'ignore',
+ * 'restore' (takes ignoring back), 'done' (已完成) or 'undone' (takes that back): true when it was saved. */
 export async function decideSchedule(offerId, scheduleId, op, body) {
-  const call = { add: api.addAnalysisSchedule, ignore: api.ignoreAnalysisSchedule, restore: api.restoreAnalysisSchedule }[op]
+  const call = {
+    add: api.addAnalysisSchedule, ignore: api.ignoreAnalysisSchedule, restore: api.restoreAnalysisSchedule,
+    done: api.doneAnalysisSchedule, undone: api.undoneAnalysisSchedule,
+  }[op]
   try {
     analyses[offerId] = await call(offerId, scheduleId, body)
     return true
