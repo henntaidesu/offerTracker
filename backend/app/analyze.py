@@ -22,9 +22,14 @@ company's 会社マイページ card only when the user confirms it on the AI �
 fields the card does not hold yet (differs).
 A 视频分析 (media.py) adds to-dos too: source "media", ref_id the file (offer_images), contact = an address the video gives
 to write to; reading the messages and mails again keeps them, and a later incremental run may mark them done (resolved).
+resolved = what a later run found done, cancelled or replaced: [{id, type: "action" | "schedule", item (as it was), reason, source,
+ref_id (the message or mail that says so, or null), resolved_at}]. It is kept, not deleted: the user can check the reason and take
+it back (restore_resolved). quote_ok = whether the program found the quote in the text of its source (None: no quote was given).
+Every run is recorded in analysis_runs (log_run), for evaluation.
 Older analyses lack some keys (message_id instead of source / ref_id, no ids, latest_message_id / latest_mail_id instead of analyzed,
 one confirmed_at for the whole analysis in its row): see get_analysis.
 """
+import hashlib
 import json
 import secrets
 import sqlite3
@@ -38,7 +43,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from .database import connect, get_db, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
-from .schedules import (NOTE_LANG, SCHEDULE_FIELDS, WEEKDAYS, answer_url, clip, insert_schedule, is_past, local_iso, mask_urls, normalize,
+from .schedules import (NOTE_LANG, SCHEDULE_FIELDS, WEEKDAYS, answer_url, clip, insert_schedule, is_past, local_iso, locate, mask_urls, normalize,
                         read_when, same_schedule, schedule_from_answer, schedules_changed, unmask)
 from .schemas import STATUS_LABELS, ScheduleIn
 from .sync.base import get_login
@@ -62,16 +67,17 @@ ITEM_IDS = {  # the ids of what an analysis can read, per source (? = offer id)
 MAX_KEPT = 2 * MAX_ACTIONS  # to-dos of an incremental analysis: the earlier ones that still stand plus the new ones
 MAX_SCHEDULES = 15  # 日程 the model may list in one run
 MAX_SCHEDULES_KEPT = 2 * MAX_SCHEDULES
+MAX_RESOLVED = 50  # resolved to-dos and 日程 an analysis keeps, the newest (analysis_runs has them all)
 SCHEDULE_KEYS = ("type", "title", "start_at", "end_at", "all_day", "due", "location", "url", "note")
 MYPAGE_FIELDS = ("url", "account", "password")  # the analysis' mypage -> the offer's mypage_url / mypage_account / mypage_password
 
 INCREMENTAL_RULES = """- 这是增量分析：「之前的分析」是读完更早的往来后得出的结论，「新往来」只含这之后新增的消息和邮件，更早的往来不再提供。
 - actions 和 schedules 只列由新往来产生的新条目；之前的待办和日程（带编号）不要重复列，即使还没做。
-- resolved：之前的待办或日程里，已被新往来、「求职者已有的日程」或「已安排 / 已发送的回复」做完、取消、改期、失效或取代的，写出它的编号和一句理由；仍然有效的不要写。
+- resolved：之前的待办或日程里，已被新往来、「求职者已有的日程」或「已安排 / 已发送的回复」做完、取消、改期、失效或取代的，写出它的编号、一句理由（语言同 summary），以及说明这一点的那条新往来的 source、ref_id（规则同 actions；依据是「求职者已有的日程」或「已安排 / 已发送的回复」时两个都填 null）；仍然有效的、拿不准的不要写。
 - waiting：写更新后的完整「等对方」列表（之前在等的事如已有结果就去掉，新出现的加上）。
 - summary：写更新后的整体概况（结合之前的分析和新往来）。
 """
-RESOLVED_EXAMPLE = ', "resolved": [{"id": "ab12cd34", "reason": "对方已取消面谈"}]'
+RESOLVED_EXAMPLE = ', "resolved": [{"id": "ab12cd34", "reason": "对方已取消面谈", "source": "mail", "ref_id": 130}]'
 
 ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司「{company}」的往来（旧→新）：招聘平台上的站内消息（标题写「消息#编号」）和求职者邮箱里的邮件（标题写「邮件#编号」），请分析求职者现在还需要做什么。
 规则：
@@ -100,6 +106,9 @@ ANALYZE_PROMPT = """你是求职者的任务助手。下面是求职者与公司
 - summary、title、detail、waiting、digests 的语言：{note_lang}。
 - actions 按紧急程度排序，最多 {limit} 项。没有需要求职者做的事时 actions 为空数组，summary 里说明现在只需等待。
 只输出一个 JSON 对象：{{"summary": "…", "actions": [{{"title": "回复面谈候选日", "detail": "…", "kind": "reply", "priority": "high", "due": "2026-12-04", "advised": null, "source": "mail", "ref_id": 123, "url": "", "quote": "ご都合のよい日時を12月4日までにご返信ください"}}, {{"title": "適性検査を受検", "detail": "…", "kind": "test", "priority": "medium", "due": "2026-12-08T23:59", "advised": "2026-12-05", "source": "message", "ref_id": 120, "url": "URL1"}}], "schedules": [{{"type": "briefing", "title": "会社説明会", "start_at": "2026-12-16T16:00", "end_at": "2026-12-16T17:15", "all_day": false, "location": "Google Meet", "url": "", "note": "…", "source": "mail", "ref_id": 123, "quote": "12月16日（水）16:00～17:15"}}], "mypage": {{"url": "URL3", "account": "L2027001234", "password": "Ab3dE9xY", "source": "mail", "ref_id": 118}}, "waiting": ["等待一次面談的结果通知"], "digests": [{{"source": "mail", "ref_id": 123, "text": "通知12月16日16:00说明会，需在12月10日前回复是否出席"}}]{resolved}}}"""
+
+
+PROMPT_HASH = hashlib.sha256((ANALYZE_PROMPT + INCREMENTAL_RULES + RESOLVED_EXAMPLE).encode()).hexdigest()[:12]  # which prompt a recorded run used
 
 
 def message_text(r: sqlite3.Row) -> str:
@@ -287,6 +296,64 @@ def candidate_from_answer(item, urls: list[str], ids: dict[str, set[int]], now: 
             "state": None, "schedule_id": None}
 
 
+def check_quote(item: dict, texts: dict[tuple[str, int], str]) -> None:
+    """Looks the quote of a to-do / 日程 up in what was read (texts: (source, id) -> its text) and sets quote_ok. A quote that is
+    not in the source the model named but in exactly one other names that one instead: the text is the better evidence."""
+    quote = item["quote"]
+    if not quote:
+        item["quote_ok"] = None
+        return
+    key = (item["source"], item["ref_id"])
+    if key in texts and locate(texts[key], quote):
+        item["quote_ok"] = True
+        return
+    found = [k for k, text in texts.items() if locate(text, quote)]
+    if len(found) == 1:
+        item["source"], item["ref_id"] = found[0]
+    # in several others: it does stand in what was read, but which one it comes from is not known better than before
+    item["quote_ok"] = bool(found)
+
+
+def resolved_from_answer(answered, ids: dict[str, set[int]], urls: list[str]) -> dict[str, dict]:
+    """The resolved list of the model's answer: id -> {reason, source, ref_id}."""
+    out = {}
+    for r in answered if isinstance(answered, list) else ():
+        entry = r if isinstance(r, dict) else {"id": r}
+        # the model copies the ids as they were shown ([ab12cd34])
+        if item_id := str(entry.get("id") or "").strip().strip("[]【】 "):
+            source, ref_id = source_ref(entry, ids)
+            out[item_id] = {"reason": clip(entry, "reason", 300, urls), "source": source, "ref_id": ref_id}
+    return out
+
+
+def state_of(analysis: dict | None) -> dict:
+    """The part of an analysis a run changes, for analysis_runs."""
+    return {k: (analysis or {}).get(k) or [] for k in ("actions", "schedules", "waiting")}
+
+
+def log_run(db: sqlite3.Connection, run: dict, call: dict, answer: dict | None = None, after: dict | None = None,
+            changes: dict | None = None, error: dict | None = None) -> None:
+    """One row of analysis_runs. Not committed: a run that worked is committed together with the analysis it made."""
+    if answer and isinstance(answer.get("mypage"), dict) and answer["mypage"].get("password"):
+        answer = {**answer, "mypage": {**answer["mypage"], "password": "***"}}  # the record is for evaluation: no need for it
+    values = {**run, "ok": int(error is None), "seconds": call.get("seconds"),
+              **{k: None if v is None else json.dumps(v, ensure_ascii=False)
+                 for k, v in (("error", error), ("usage", call.get("usage")), ("answer", answer), ("after", after), ("changes", changes))}}
+    db.execute(f"INSERT INTO analysis_runs ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})", tuple(values.values()))
+
+
+def log_restored(db: sqlite3.Connection, offer_id: int, entry: dict) -> None:
+    """Marks a resolved item the user took back in the run that resolved it: a later run from scratch drops the item itself.
+    The caller commits."""
+    for r in db.execute("SELECT id, changes FROM analysis_runs WHERE offer_id = ? AND changes IS NOT NULL ORDER BY id DESC", (offer_id,)).fetchall():
+        changes = json.loads(r["changes"])
+        hit = next((x for x in changes["resolved"] if x["id"] == entry["id"] and x["resolved_at"] == entry["resolved_at"]), None)
+        if hit:
+            hit["restored_at"] = now_iso()
+            db.execute("UPDATE analysis_runs SET changes = ? WHERE id = ?", (json.dumps(changes, ensure_ascii=False), r["id"]))
+            return
+
+
 def mypage_from_answer(item, urls: list[str], ids: dict[str, set[int]]) -> dict | None:
     """The マイページ login of the model's answer; None when it gives none."""
     if not isinstance(item, dict):
@@ -335,14 +402,21 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
                                    digest_scope="「新往来」里" if previous else "往来里",
                                    sched_limit=MAX_SCHEDULES, fields=SCHEDULE_FIELDS.format(note_lang=NOTE_LANG[lang])) + output_rule(lang)
     thread, urls = mask_urls("\n\n".join(text for _, _, text in picked))
-    user = "\n\n".join(filter(None, [
-        "\n".join(offer_facts(db, offer)), previous_text(previous) if previous else "",
-        ("新往来（旧→新）：" if previous else "往来（旧→新）：") + "\n\n" + thread]))
-    try:
-        out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model_name(), temperature=0.2)
-    except ResearchError as e:
-        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+    context = "\n\n".join(filter(None, ["\n".join(offer_facts(db, offer)), previous_text(previous) if previous else ""]))
+    user = f"{context}\n\n{'新往来（旧→新）：' if previous else '往来（旧→新）：'}\n\n{thread}"
     ids = {src: {r["id"] for s, r, _ in picked if s == src} for src in SOURCES}
+    model = model_name()
+    run = {"offer_id": offer["id"], "mode": "incremental" if previous else "full" if old else "first", "model": model, "lang": lang,
+           "prompt": PROMPT_HASH, "input": json.dumps({s: sorted(ids[s]) for s in SOURCES}), "context": context,
+           "before": json.dumps(state_of(old), ensure_ascii=False), "started_at": now_iso()}
+    call = {"reasoning": "", "content": ""}
+    try:
+        out = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], model, temperature=0.2, call=call)
+    except ResearchError as e:
+        log_run(db, run, call, error={"code": e.code, "params": e.params})
+        db.commit()
+        raise HTTPException(502, detail={"code": e.code, "params": e.params})
+    texts = {(s, r["id"]): "\n".join(filter(None, [r["subject"] if s == "mail" else "", r["body"]])) for s, r, _ in picked}
     answered = out.get("actions")
     found = [a for a in (action_from_answer(i, urls, ids) for i in answered) if a] if isinstance(answered, list) else []
     waiting = out.get("waiting")
@@ -361,21 +435,26 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
     for c in (candidate_from_answer(i, urls, ids, now) for i in answered[:MAX_SCHEDULES]) if isinstance(answered, list) else ():
         if c and not any(same_schedule(k, c) for k in candidates):
             candidates.append(c)
+    for item in found + candidates:
+        check_quote(item, texts)
     mypage = mypage_from_answer(out.get("mypage"), urls, ids)
-    resolved = out.get("resolved")
-    # the model copies the ids as they were shown ([ab12cd34])
-    resolved = ({str(r.get("id") if isinstance(r, dict) else r).strip().strip("[]【】 ") for r in resolved}
-                if isinstance(resolved, list) else set())
+    resolved = resolved_from_answer(out.get("resolved"), ids, urls) if previous else {}
     # judged on the answer itself, before the fallbacks to the saved analysis: an answer with the wrong keys must not mark
     # the new mails as read while nothing was taken from them
     if not (str(out.get("summary") or "").strip() or found or candidates or resolved or mypage
             or (isinstance(out.get("waiting"), list) and out["waiting"])):
+        log_run(db, run, call, answer=out, error={"code": "analyze.empty", "params": {}})
+        db.commit()
         raise HTTPException(502, detail={"code": "analyze.empty"})
+    listed = [x["title"] for x in found + candidates]
+    gone = []  # what this run resolved: kept with the reason
     if previous:
         kept = [a for a in previous["actions"] if a["id"] not in resolved]
+        gone = [("action", a) for a in previous["actions"] if a["id"] in resolved]
         found = [a for a in found if not any(same_action(k, a) for k in kept)]  # listed again although it was there already
         # a 日程 the user put on the calendar stays listed as such; one that is over is dropped by get_analysis
         kept_schedules = [stored_schedule(c) for c in previous["schedules"] if c["state"] == "added" or c["id"] not in resolved]
+        gone += [("schedule", stored_schedule(c)) for c in previous["schedules"] if c["state"] != "added" and c["id"] in resolved]
         candidates = [c for c in candidates if not any(same_schedule(k, c) for k in kept_schedules)]
         analyzed = {s: sorted(seen[s] | ids[s]) for s in SOURCES}
     else:
@@ -406,8 +485,18 @@ def analyze_offer(db: sqlite3.Connection, offer: sqlite3.Row, lang: str, full: b
     # open before confirmed (a cut drops what the user has read already, never a new one), then what is overdue, then the
     # model's priority, then the date (whether one is overdue is not saved: it changes with time)
     actions.sort(key=lambda a: (bool(a["confirmed_at"]), not is_overdue(a["due"], now), PRIORITIES.index(a["priority"]), a["due"] or "9999"))
+    actions = actions[:MAX_KEPT if previous else MAX_ACTIONS]
+    at = now_iso()
+    gone = [{"id": item["id"], "type": kind, "item": stored_action(item) if kind == "action" else item, **resolved[item["id"]], "resolved_at": at}
+            for kind, item in gone]
+    added = [x["id"] for x in found + candidates]
+    known = {x["id"] for x in previous["actions"] + previous["schedules"]} if previous else set()
+    log_run(db, run, call, answer=out, after=state_of({"actions": actions, "schedules": schedules, "waiting": waiting}), changes={
+        "added": added, "repeated": len(listed) - len(added), "resolved": gone,
+        "unknown": sorted(set(resolved) - known)})  # ids the model resolved that are none
     # what earlier runs found stays (a full run may not reach the oldest mails again)
-    return {"summary": summary, "actions": actions[:MAX_KEPT if previous else MAX_ACTIONS], "schedules": schedules, "waiting": waiting,
+    return {"summary": summary, "actions": actions, "schedules": schedules, "waiting": waiting,
+            "resolved": (gone + ((old or {}).get("resolved") or []))[:MAX_RESOLVED],
             "mypage": merge_mypage((old or {}).get("mypage"), mypage), "analyzed": analyzed, "digests": digests, "lang": lang}
 
 
@@ -420,6 +509,7 @@ def analysis_dict(row: sqlite3.Row) -> dict:
         if "source" not in a:  # saved when only messages were read: the to-do came from a message
             message_id = a.pop("message_id", None)
             a["source"], a["ref_id"] = ("message", message_id) if message_id else (None, None)
+    out.setdefault("resolved", [])  # saved before what a run resolved was kept
     for c in out.get("schedules", []):
         c.setdefault("created_at", row["created_at"])  # saved before a 日程 kept when it was first found
         c.setdefault("done_at", None)  # saved before a 日程 could be marked 已完成
@@ -561,7 +651,7 @@ def save_analysis(db: sqlite3.Connection, offer_id: int, content: dict) -> None:
     if current := get_analysis(db, offer_id):
         confirmed = {a["id"]: (a["confirmed_at"], a.get("schedule_id")) for a in current["actions"]}
         decided = {c["id"]: (c["state"], c["schedule_id"], c.get("done_at")) for c in current["schedules"]}
-        for a in content["actions"]:
+        for a in content["actions"] + [r["item"] for r in content["resolved"] if r["type"] == "action"]:
             if a["id"] in confirmed:
                 a["confirmed_at"], a["schedule_id"] = confirmed[a["id"]]
         for c in content["schedules"]:
@@ -627,6 +717,28 @@ def confirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depen
 def unconfirm_action(offer_id: int, action_id: str, db: sqlite3.Connection = Depends(get_db)):
     """Takes the 已完成 of a to-do back (its card opens again, its 日程 is not done any more). Returns the analysis."""
     return set_confirmed(db, offer_id, action_id, None)
+
+
+@router.post("/offers/{offer_id}/analysis/resolved/{item_id}/restore")
+def restore_resolved(offer_id: int, item_id: str, db: sqlite3.Connection = Depends(get_db)):
+    """恢复: the AI was wrong about a to-do or 日程 it resolved: it goes back to the list it came from (the run that resolved it
+    is marked, for the evaluation). Not while an analysis of the company runs: it would undo it. Returns the analysis."""
+    check_offer(db, offer_id)
+    with claimed(offer_id):
+        analysis = get_analysis(db, offer_id)
+        entry = next((r for r in analysis["resolved"] if r["id"] == item_id), None) if analysis else None
+        if entry is None:
+            raise HTTPException(404, detail={"code": "analyze.resolved_not_found"})
+        analysis["resolved"].remove(entry)
+        item = entry["item"]
+        log_restored(db, offer_id, entry)
+        if entry["type"] == "action":
+            if not any(same_action(a, item) for a in analysis["actions"]):  # a later run may have listed it again
+                analysis["actions"].append(item)
+        elif not any(same_schedule(c, item) for c in analysis["schedules"]):
+            analysis["schedules"] = sorted([*analysis["schedules"], item], key=lambda c: c["start_at"])
+        write_analysis(db, offer_id, analysis)
+    return get_analysis(db, offer_id)
 
 
 @router.post("/offers/{offer_id}/analysis/mypage/apply")

@@ -6,19 +6,19 @@ import ReplyButton from './ReplyButton.vue'
 import ReplyDialog from './ReplyDialog.vue'
 import AnalysisScheduleDialog from './AnalysisScheduleDialog.vue'
 import { api } from '../api'
-import { analyses, analyzeOffer, analyzing, applyMypage, confirmAction, confirmWaiting, countdown, handleBy, shortWhen, withDueTime, decideSchedule, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses } from '../analysis'
+import { analyses, analyzeOffer, analyzing, applyMypage, confirmAction, confirmWaiting, countdown, handleBy, shortWhen, withDueTime, scheduleAction, globalJob, loadAnalysis, loadGlobalJob, myAddresses, restoreResolved } from '../analysis'
 import { confirmDialog } from '../confirm'
 import { outbox, refreshOutbox } from '../outbox'
-import { SCHEDULE_MAP, formatDate, formatDateTime, scheduleTime } from '../constants'
+import { formatDateTime } from '../constants'
 import { toast } from '../toast'
 
 // The AI 分析 of a company, shown in both the 消息 tab and the 邮件 tab (it is one analysis): AI reads the messages and the
 // mails together and lists what is still to do, most urgent first, and what only waits for the company. An item points back to the
 // message or mail it comes from (the other tab is opened for one that is not here) and, when it is a reply, carries the AI 回复 button.
 // The analysis is saved and grows: a run hands the AI only the messages and mails it has not read yet (从头分析 hands it all again).
-// Each to-do is marked done (已完成) on its own, which folds its card (it can be opened again or taken back). The 日程 the AI found
-// (interviews, 说明会, deadlines ... that are still ahead) are cards of their own: 加入日程 puts one into the company's 日程, 忽略 sets it aside,
-// 已完成 folds it and stops its countdown (one on the 日程 tab is ticked done there too)
+// Each to-do is marked done (已完成) on its own, which folds its card (it can be opened again or taken back). A to-do with a date
+// goes into the company's 日程 by its own 加入日程; the 日程 the AI found are not listed here. A to-do a later run found settled is not
+// deleted: it waits folded under the list with the reason, and 恢复 takes it back when the AI was wrong
 const props = defineProps({
   offer: { type: Object, required: true },
   tab: { type: String, required: true }, // the tab it is shown in: 'analysis' (its own page of the company) | 'messages' | 'mail'
@@ -37,12 +37,11 @@ const own = computed(() => !!analyzing[props.offer.id]) // a run of this page is
 // the global 分析 is working on this company
 const byAll = computed(() => globalJob.value?.state === 'running' && globalJob.value.running.some((o) => o.id === props.offer.id))
 const busy = computed(() => own.value || byAll.value)
-const schedules = computed(() => result.value?.schedules ?? [])
-// to confirm: the to-dos not confirmed yet and the 日程 not decided on (one that is in the 日程 already needs nothing)
-const pending = computed(() => (result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0) + schedules.value.filter((s) => !s.state && !s.duplicate && !s.done).length)
+// to confirm: the to-dos not confirmed yet
+const pending = computed(() => result.value?.actions.filter((a) => !a.confirmed_at).length ?? 0)
 const open = reactive({}) // confirmed cards that were opened again to read (action id -> true)
 const confirming = reactive({}) // action ids whose confirmation is being saved
-const deciding = reactive({}) // ids of the 日程 whose adding / ignoring is being saved
+const deciding = reactive({}) // ids of the to-dos whose 加入日程 is being saved
 // messages and mails the AI has not read yet (an analysis lists the ids it has read; a sync or a fetch brings in new ones)
 const newer = computed(() => {
   const read = result.value?.analyzed
@@ -86,6 +85,15 @@ const openActions = computed(() =>
 )
 const doneActions = computed(() => (result.value?.actions ?? []).filter((a) => a.confirmed_at))
 const listed = computed(() => [...openActions.value, ...doneActions.value])
+// the to-dos the AI resolved (the ones the user had marked done need no second look)
+const resolved = computed(() => (result.value?.resolved ?? []).filter((r) => r.type === 'action' && !r.item.confirmed_at))
+const showResolved = ref(false)
+const restoring = reactive({})
+async function restore(r) {
+  restoring[r.id] = true
+  await restoreResolved(props.offer.id, r.id)
+  delete restoring[r.id]
+}
 // 等对方: the open lines first, the done ones after them, quieter
 const waitingConfirmed = (w) => result.value?.waiting_confirmed?.[w]
 const waitingList = computed(() => {
@@ -101,11 +109,6 @@ async function setWaiting(w, undo) {
 }
 // the edge and the deadline chip follow the countdown (an open one), or plain grey (a confirmed one)
 const level = (a) => (a.confirmed_at ? '' : countdown(a)?.level ?? '')
-// a 日程 the AI found counts down like a to-do, to its start (a 截止 with a clock time: to that time, not to the end of the day)
-const target = (sc) => ({
-  created_at: sc.created_at ?? result.value?.created_at,
-  due: sc.due_time ? `${sc.start_at.slice(0, 10)}T${sc.due_time}` : sc.all_day ? sc.start_at.slice(0, 10) : sc.start_at.slice(0, 16),
-})
 
 // a to-do of this tab's kind is scrolled to; one of the other tab opens that tab and scrolls there
 function view(a) {
@@ -119,23 +122,12 @@ async function setConfirmed(a, undo) {
   delete confirming[a.id]
 }
 
-// 加入日程 (a to-do with a date, or a 日程 the AI found) first shows what the AI made of it, to check and correct:
+// 加入日程 (a to-do with a date) first shows what the AI made of it, to check and correct:
 // { id, draft, add(body) } while the dialog is open
 const checking = ref(null)
 
 function toCalendar(a) {
   checking.value = { id: a.id, draft: withDueTime(a.draft, a.due.slice(11, 16)), add: (body) => scheduleAction(props.offer.id, a.id, body) }
-}
-
-// a 日程 the AI found: added to the company's 日程 (after the check), ignored, or taken back from ignored
-async function decide(sc, op) {
-  if (op === 'add') {
-    checking.value = { id: sc.id, draft: withDueTime(sc, sc.due_time), add: (body) => decideSchedule(props.offer.id, sc.id, 'add', body) }
-    return
-  }
-  deciding[sc.id] = true
-  await decideSchedule(props.offer.id, sc.id, op)
-  delete deciding[sc.id]
 }
 
 // the dialog's 加入日程: saved as checked; false keeps the dialog open
@@ -212,7 +204,7 @@ watch(
       <h3>{{ $t('analyze.title') }}</h3>
       <span v-if="own" class="muted hint">{{ $t('analyze.busyHint') }}</span>
       <span v-else-if="byAll" class="muted hint">{{ $t('analyze.busyAll') }}</span>
-      <span v-else-if="result && (result.actions.length || schedules.length)" class="hint" :class="pending ? 'muted' : 'ok'">
+      <span v-else-if="result?.actions.length" class="hint" :class="pending ? 'muted' : 'ok'">
         {{ pending ? $t('analyze.pending', { n: pending }) : $t('analyze.allConfirmed') }}
       </span>
       <span class="spacer" />
@@ -239,6 +231,7 @@ watch(
             <span class="prio">{{ $t(`analyze.priority.${a.priority}`) }}</span>
             <span class="tag kind">{{ $t(`analyze.kind.${a.kind}`) }}</span>
             <strong class="title">{{ a.title }}</strong>
+            <span v-if="a.quote_ok === false && !a.confirmed_at" class="dup-tag" :title="$t('analyze.noBasisTip', { quote: a.quote })">{{ $t('analyze.noBasis') }}</span>
             <span v-if="a.due || (!a.confirmed_at && countdown(a))" class="dl num" :class="[level(a), { soft: !a.confirmed_at && countdown(a)?.soft }]" :title="$t('analyze.countdown.tip')">
               <template v-if="!a.confirmed_at && countdown(a)">⏱ </template>
               <template v-if="a.due">{{ shortWhen(a.due) }}</template>
@@ -282,49 +275,20 @@ watch(
       </ol>
       <p v-if="!openActions.length && !pending" class="none">{{ $t('analyze.none') }}</p>
 
-      <div v-if="schedules.length" class="schedules">
-        <h4 class="sec">{{ $t('analyze.schedules') }}<span class="n">{{ schedules.length }}</span></h4>
-        <ol class="actions sched-list">
-          <li v-for="sc in schedules" :key="sc.id" :class="{ folded: sc.state || sc.done }" :style="{ '--c': SCHEDULE_MAP[sc.type]?.color ?? 'var(--muted)' }">
-            <div class="top">
-              <span class="stype">{{ SCHEDULE_MAP[sc.type]?.label ?? sc.type }}</span>
-              <strong class="title">{{ sc.title }}</strong>
-              <span class="when num">🕒 {{ formatDate(sc.start_at) }} {{ scheduleTime(sc) }}{{ sc.due_time ? ` ${sc.due_time}` : '' }}</span>
-              <span v-if="sc.location" class="where muted">📍 {{ sc.location }}</span>
-              <template v-if="sc.state === 'added'">
-                <span class="done-tag">✓ {{ $t('analyze.scheduleAdded') }}</span>
-                <RouterLink :to="`/offers/${offer.id}/schedule`" class="link">{{ $t('analyze.viewSchedule') }}</RouterLink>
-              </template>
-              <template v-else-if="sc.state === 'ignored'">
-                <span class="muted ignored">{{ $t('analyze.scheduleIgnored') }}</span>
-                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'restore')">{{ $t('analyze.restoreSchedule') }}</button>
-              </template>
-              <span v-else-if="sc.duplicate" class="dup-tag" :title="$t('analyze.scheduleExistsTip')">{{ $t('analyze.scheduleExists') }}</span>
-              <span v-if="sc.state !== 'ignored' && !sc.done && countdown(target(sc))" class="dl num" :class="countdown(target(sc)).level">⏱ {{ countdown(target(sc)).text }}</span>
-              <template v-if="sc.done">
-                <span class="done-tag end">✓ {{ $t('analyze.confirmed') }}</span>
-                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'undone')">{{ $t('analyze.unconfirm') }}</button>
-              </template>
-              <button
-                v-else-if="sc.state === 'added'" type="button" class="btn sm" :disabled="deciding[sc.id]" :title="$t('analyze.doneScheduleTip')"
-                @click="decide(sc, 'done')"
-              >{{ $t('analyze.doneSchedule') }}</button>
+      <div v-if="resolved.length" class="resolved">
+        <button type="button" class="link" :aria-expanded="showResolved" :title="$t('analyze.resolvedTip')" @click="showResolved = !showResolved">
+          {{ showResolved ? '▾' : '▸' }} {{ $t('analyze.resolved', { n: resolved.length }) }}
+        </button>
+        <ul v-if="showResolved">
+          <li v-for="r in resolved" :key="r.id">
+            <div class="rtext">
+              <span class="rtitle">{{ r.item.title }}</span>
+              <span class="muted">{{ [r.reason, formatDateTime(r.resolved_at)].filter(Boolean).join(' · ') }}</span>
             </div>
-            <template v-if="!sc.state && !sc.done">
-              <p v-if="sc.quote" class="quote" :title="sc.quote">{{ $t('analyze.quote', { quote: sc.quote }) }}</p>
-              <div class="ops">
-                <button v-if="itemOf(sc)" type="button" class="link" @click="view(sc)">{{ $t(sc.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
-                <a v-if="sc.url" :href="sc.url" target="_blank" rel="noopener noreferrer" class="link">{{ $t('analyze.openLink') }}</a>
-                <span class="spacer" />
-                <button type="button" class="link" :disabled="deciding[sc.id]" @click="decide(sc, 'ignore')">{{ $t('analyze.ignoreSchedule') }}</button>
-                <button type="button" class="btn sm" :disabled="deciding[sc.id]" :title="$t('analyze.doneScheduleTip')" @click="decide(sc, 'done')">{{ $t('analyze.doneSchedule') }}</button>
-                <button v-if="!sc.duplicate" type="button" class="btn primary sm" :disabled="deciding[sc.id]" :title="$t('analyze.addScheduleTip')" @click="decide(sc, 'add')">
-                  {{ $t('analyze.addSchedule') }}
-                </button>
-              </div>
-            </template>
+            <button v-if="itemOf(r)" type="button" class="link" @click="view(r)">{{ $t(r.source === 'mail' ? 'analyze.viewMail' : 'analyze.viewMessage') }}</button>
+            <button type="button" class="btn sm" :disabled="busy || restoring[r.id]" :title="$t('analyze.restoreTip')" @click="restore(r)">{{ $t('analyze.restore') }}</button>
           </li>
-        </ol>
+        </ul>
       </div>
 
       <div v-if="result.waiting.length" class="waiting">
@@ -431,24 +395,16 @@ h4.sec { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-si
 .link:hover { text-decoration: underline; }
 .link:disabled { opacity: .5; cursor: default; }
 
-/* the 日程 the AI found: cards like the to-dos, the edge in the colour of the kind of 日程 */
-.schedules { margin-top: 0; }
-.sched-list { margin-top: 8px; }
-.sched-list > li { border-left-color: var(--c); }
-.stype { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--c); }
-.when { flex: none; font-size: 12px; color: var(--text-2); }
-.where { min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
 .dup-tag { flex: none; padding: 0 8px; border-radius: 999px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
-.ignored { flex: none; font-size: 12px; }
-.sched-list > li.folded .stype, .sched-list > li.folded .title, .sched-list > li.folded .when, .sched-list > li.folded .where { opacity: .6; }
-/* a done one shows no countdown: its tag takes the countdown's place at the right */
-.done-tag.end { margin-left: auto; }
-.quote {
-  margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-}
 
 .none { margin: 12px 0 0; font-size: 13px; color: var(--ok); }
+/* what the AI resolved: folded, quieter than the to-dos */
+.resolved { margin-top: 10px; }
+.resolved ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.6; }
+.resolved li { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border: 1px dashed var(--border); border-radius: var(--radius-sm); }
+.resolved li > button { flex: none; }
+.rtext { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.rtitle { color: var(--text-2); text-decoration: line-through; }
 /* what waits for the company: quieter than the to-dos, a hollow dot each */
 .waiting ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
 .waiting li { position: relative; display: flex; align-items: center; gap: 10px; padding-left: 16px; min-height: 28px; }

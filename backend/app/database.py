@@ -275,6 +275,32 @@ CREATE TABLE IF NOT EXISTS message_analyses (
     confirmed_at TEXT
 );
 
+-- every run of the AI 分析, kept for evaluation (message_analyses holds only the latest state; eval_export.py reads this one).
+-- mode: first (nothing was analyzed before) / incremental / full; input = JSON {message: [ids], mail: [ids]} handed to the AI;
+-- context = what it was told besides them (what is on file, the analysis so far); prompt = a short hash of the prompt template,
+-- so runs of different prompts are not mixed; answer = the AI's JSON as it came (without the マイページ password);
+-- before / after = JSON {actions, schedules, waiting} around the run; changes = JSON {added, repeated, resolved, unknown}
+-- (a resolved item the user took back has restored_at)
+CREATE TABLE IF NOT EXISTS analysis_runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    mode       TEXT    NOT NULL,
+    model      TEXT    NOT NULL DEFAULT '',
+    lang       TEXT    NOT NULL DEFAULT '',
+    prompt     TEXT    NOT NULL DEFAULT '',
+    ok         INTEGER NOT NULL DEFAULT 0,
+    error      TEXT,                          -- JSON {code, params} when the run failed
+    seconds    REAL,
+    usage      TEXT,                          -- JSON token counts as the AI service reports them, or NULL
+    input      TEXT    NOT NULL DEFAULT '{}',
+    context    TEXT    NOT NULL DEFAULT '',
+    answer     TEXT,
+    before     TEXT,
+    after      TEXT,
+    changes    TEXT,
+    started_at TEXT    NOT NULL
+);
+
 -- named groups the images of an offer are sorted into (面试资料, 宣讲会, …)
 CREATE TABLE IF NOT EXISTS offer_image_groups (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -420,6 +446,7 @@ CREATE INDEX IF NOT EXISTS idx_es_cards_sheet ON es_cards(sheet_id, position);
 CREATE INDEX IF NOT EXISTS idx_es_versions_offer ON es_versions(offer_id);
 CREATE INDEX IF NOT EXISTS idx_es_snapshots ON es_snapshots(version_id, id);
 CREATE INDEX IF NOT EXISTS idx_research_runs_company ON research_runs(company, id);
+CREATE INDEX IF NOT EXISTS idx_analysis_runs_offer ON analysis_runs(offer_id, id);
 CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(status, send_at);
 CREATE INDEX IF NOT EXISTS idx_outbox_offer ON outbox(offer_id, id);
 """

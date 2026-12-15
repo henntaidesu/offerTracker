@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh">
+<!-- The page eval_compare.py (label) fills with the points to judge. Everything stays in this browser until 导出. -->
+<head>
+<meta charset="utf-8">
+<title>待办标注</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.6 system-ui, "Microsoft YaHei", "Yu Gothic UI", sans-serif; color: #1d2430; background: #f4f5f7; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #d8dce3; }
+  header strong { margin-right: auto; }
+  button, select, input { font: inherit; }
+  button { padding: 4px 12px; border: 1px solid #b9c0cb; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  .main { border-color: #1f5fd0; background: #1f5fd0; color: #fff; }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
+  section { overflow: auto; padding: 14px 16px; }
+  #thread { border-right: 1px solid #d8dce3; }
+  .mail, .item { margin-bottom: 12px; padding: 10px 12px; border: 1px solid #d8dce3; border-radius: 8px; background: #fff; overflow-wrap: anywhere; }
+  .mail.mine { background: #eef4ff; }
+  .mail.hit { outline: 3px solid #e0a100; }
+  .mail pre { margin: 6px 0 0; white-space: pre-wrap; font: inherit; }
+  .item.todo { border-left: 4px solid #e0a100; }
+  .muted { color: #5c6675; font-size: 12.5px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+  details { margin-bottom: 12px; }
+  dt { font-weight: 600; }
+  dd { margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <strong id="where"></strong>
+  <button id="prev">上一个</button><button id="next">下一个</button><button id="todo">下一个没做完的</button>
+  <label>标注者 <input id="who" size="8" placeholder="A"></label>
+  <button id="load">导入</button><input id="file" type="file" accept=".json" hidden>
+  <button id="save" class="main">导出</button>
+</header>
+<main>
+  <section id="thread" aria-label="往来"></section>
+  <section aria-label="待办">
+    <details>
+      <summary>判断标准</summary>
+      <p>站在下面写的时间点判断，只看左边的往来。</p>
+      <dl>
+        <dt>要做，还没做</dt><dd>需要本人做，左边看不出已经做过。期限已过但没处理的也算。</dd>
+        <dt>已做完 / 取消 / 失效</dt><dd>本来该做，但那时已经回复、提交、被取消，或被新安排取代。</dd>
+        <dt>不该列</dt><dd>往来里没有依据，或只是等对方、不用本人做。</dd>
+        <dt>同一件事</dt><dd>几项说的是同一件事时，留一项作判断，其余选「和 n 是同一件事」。</dd>
+        <dt>漏掉的</dt><dd>先读一遍左边，把需要做但右边完全没有的事数出来；没有就填 0。</dd>
+      </dl>
+    </details>
+    <div id="items"></div>
+  </section>
+</main>
+<script>
+const PAGES = /*PAGES*/[]
+const VERDICTS = { open: '要做，还没做', settled: '已做完 / 取消 / 失效', wrong: '不该列' }
+// the labels belong to one set of points and to-dos: another one starts empty
+const KEY = 'offer-eval-' + [...JSON.stringify(PAGES.map((p) => [p.key, p.items]))].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+const $ = (id) => document.getElementById(id)
+let state = { who: '', labels: {} }
+try { state = JSON.parse(localStorage.getItem(KEY)) ?? state } catch { /* starts empty */ }
+let at = 0
+
+function el(tag, props = {}, ...children) {
+  const e = Object.assign(document.createElement(tag), props)
+  e.append(...children)
+  return e
+}
+const labelOf = (p) => (state.labels[p.key] ??= { items: p.items.map(() => ({ verdict: null, same: null, due_wrong: false })), missed: null })
+const isFinished = (l) => l.missed !== null && l.items.every((m) => m.verdict || m.same !== null)
+
+function store() {
+  for (const l of Object.values(state.labels)) l.finished = isFinished(l)
+  localStorage.setItem(KEY, JSON.stringify(state))
+  const done = PAGES.filter((p) => state.labels[p.key]?.finished).length
+  $('where').textContent = `${PAGES[at].key} · 第 ${at + 1} / ${PAGES.length} 个 · 已完成 ${done}`
+}
+
+function jump(ref) {
+  document.querySelectorAll('.hit').forEach((e) => e.classList.remove('hit'))
+  const e = [...document.querySelectorAll('.mail')].find((m) => m.dataset.ref === ref)
+  e?.classList.add('hit')
+  e?.scrollIntoView({ block: 'start' })
+}
+
+function drawItems() {
+  const p = PAGES[at], l = labelOf(p)
+  const cards = p.items.map((it, i) => {
+    const m = l.items[i]
+    const set = (change) => { Object.assign(m, change); store(); drawItems() }
+    // only one that stands for itself can be named, and one that others name stays as it is: no chains
+    const others = p.items.map((_, n) => n).filter((n) => n !== i && l.items[n].same === null)
+    const same = el('select', { ariaLabel: '和哪一项是同一件事', disabled: l.items.some((o) => o.same === i),
+      onchange: (e) => set({ same: e.target.value === '' ? null : Number(e.target.value) }) },
+      el('option', { value: '', textContent: '不重复' }), ...others.map((n) => el('option', { value: n, textContent: `和 ${n + 1} 是同一件事` })))
+    same.value = m.same ?? ''
+    return el('div', { className: 'item' + (m.verdict || m.same !== null ? '' : ' todo') },
+      el('strong', { textContent: `${i + 1}. ${it.title}` }),
+      el('div', { textContent: it.detail }),
+      el('div', { className: 'row muted' }, `期限：${it.due ? it.due.replace('T', ' ') : '没有写'}`,
+        it.ref ? el('button', { textContent: '看来源', onclick: () => jump(it.ref) }) : '没有来源'),
+      ...(m.same !== null ? [] : [el('div', { className: 'row' }, ...Object.entries(VERDICTS).map(([v, text]) =>
+        el('label', {}, el('input', { type: 'radio', name: `v${i}`, checked: m.verdict === v, onchange: () => set({ verdict: v }) }), ' ' + text)))]),
+      el('div', { className: 'row' }, same,
+        el('label', {}, el('input', { type: 'checkbox', checked: m.due_wrong, onchange: (e) => set({ due_wrong: e.target.checked }) }), ' 期限写错或漏写')))
+  })
+  const missed = el('input', { type: 'number', min: 0, max: 50, size: 4, value: l.missed ?? '',
+    onchange: (e) => { l.missed = e.target.value === '' ? null : Math.max(0, Math.floor(Number(e.target.value)) || 0); store() } })
+  $('items').replaceChildren(
+    el('p', { className: 'muted', textContent: `时间点：${p.at}　待办 ${p.items.length} 项` }), ...cards,
+    el('div', { className: 'item' }, el('label', {}, '上面没有、但需要做的事有几件 ', missed)))
+}
+
+function draw() {
+  const p = PAGES[at]
+  $('thread').replaceChildren(...p.thread.map((m) => {
+    const e = el('div', { className: 'mail' + (m.mine ? ' mine' : '') },
+      el('div', { className: 'muted', textContent: `${m.kind === 'mail' ? '邮件' : '站内消息'} · ${m.at} · ${m.mine ? '本人' : m.who}` }),
+      el('strong', { textContent: m.subject }), el('pre', { textContent: m.body }))
+    e.dataset.ref = m.ref
+    return e
+  }))
+  drawItems()
+  store()
+  $('prev').disabled = at === 0
+  $('next').disabled = at === PAGES.length - 1
+  for (const s of document.querySelectorAll('section')) s.scrollTop = 0
+}
+
+$('prev').onclick = () => { at--; draw() }
+$('next').onclick = () => { at++; draw() }
+$('todo').onclick = () => {
+  const n = PAGES.findIndex((p) => !state.labels[p.key]?.finished)
+  if (n < 0) alert('全部标完了，请点「导出」')
+  else { at = n; draw() }
+}
+$('who').value = state.who
+$('who').oninput = (e) => { state.who = e.target.value; store() }
+$('save').onclick = () => {
+  const who = state.who.trim().replace(/[^\p{L}\p{N}_-]/gu, '') || 'A'
+  const a = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(state.labels)], { type: 'application/json' })), download: `labels-${who}.json` })
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+}
+$('load').onclick = () => $('file').click()
+$('file').onchange = async (e) => {
+  try {
+    const labels = JSON.parse(await e.target.files[0].text())
+    if (!PAGES.every((p) => !labels[p.key] || labels[p.key].items.length === p.items.length) || !PAGES.some((p) => labels[p.key])) throw new Error('other labels')
+    if (confirm('导入会覆盖这个浏览器里现有的标注，继续吗？')) { state.labels = labels; draw() }
+  } catch { alert('这个文件不是这次实验的标注') }
+  e.target.value = ''
+}
+if (PAGES.length) draw()
+else $('where').textContent = '没有可以标注的内容'
+</script>
+</body>
+</html>

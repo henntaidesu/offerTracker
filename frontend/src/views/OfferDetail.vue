@@ -62,11 +62,8 @@ async function load() {
 }
 watch(() => props.id, load, { immediate: true })
 watch(() => props.id, (id) => loadAnalysis(Number(id)), { immediate: true }) // the AI 分析 tab shows how much is still open
-// AI 分析: to-dos not confirmed yet and 日程 not decided on
-const analysisPending = computed(() => {
-  const a = analyses[Number(props.id)]
-  return a ? a.actions.filter((x) => !x.confirmed_at).length + (a.schedules ?? []).filter((s) => !s.state && !s.duplicate).length : 0
-})
+// AI 分析: to-dos not confirmed yet
+const analysisPending = computed(() => analyses[Number(props.id)]?.actions.filter((x) => !x.confirmed_at).length ?? 0)
 
 const tabs = computed(() => [
   { key: '', label: t('offerDetail.tabs.overview'), count: offer.value.events.length },

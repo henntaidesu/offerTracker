@@ -3555,7 +3555,8 @@ When the to-do is already in your schedule, the card shows its status instead of
 
 In later analyses:
 
-- Analyze new: when the AI finds an old to-do has been completed, canceled or superseded by a newer exchange, it removes it from the list automatically.
+- Analyze new: when the AI finds that an earlier to-do has been done, canceled or replaced by something new, it moves it to "N cleared by AI" below the list. Open it to see the reason and the message or mail it is based on; if the AI was wrong, **Restore** puts it back among the to-dos. To-dos you marked done yourself are not listed there.
+- "Basis not found" on a to-do means that the passage the AI gave as its basis is not in the original. Please check the original.
 - Redo all: if a to-do listed again is the same thing as one you confirmed before, it stays confirmed.
 - After you send a reply through the app (see [11-7 Replying, forwarding and composing](#11-7-replying-forwarding-and-composing)), the app automatically runs Analyze new for this company so the reply is read in, so the corresponding to-do usually disappears on its own. This needs no switch to be turned on (but the AI must be set up).
 

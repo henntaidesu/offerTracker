@@ -141,6 +141,17 @@ export async function confirmAction(offerId, actionId, undo = false) {
   }
 }
 
+/** 恢复: a to-do the AI resolved by mistake goes back to the list: true when it was saved. */
+export async function restoreResolved(offerId, itemId) {
+  try {
+    analyses[offerId] = await api.restoreResolved(offerId, itemId)
+    return true
+  } catch (e) {
+    toast(e.message, 'err')
+    return false
+  }
+}
+
 /** 已完成 of one 等对方 line (or, with undo, taking it back): true when it was saved. */
 export async function confirmWaiting(offerId, text, undo = false) {
   try {
