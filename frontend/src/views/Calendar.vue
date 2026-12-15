@@ -36,17 +36,34 @@ const data = ref({ schedules: [], deadlines: [] })
 const loadedRange = ref(null) // [first, last] date `data` covers
 const editing = ref(null) // {} = new, a schedule = edit it
 
-// month: 6 weeks starting on Monday, covering the whole month; week: the 7 days from its Monday
-const days = computed(() => {
-  const week = view.value === 'week'
-  const start = week ? weekStart.value : mondayOf(`${month.value}-01`)
-  const m = Number(month.value.slice(5, 7))
-  return Array.from({ length: week ? 7 : 42 }, (_, i) => {
-    const iso = addDays(start, i)
-    const d = parseIso(iso)
-    return { iso, day: d.getDate(), inMonth: week || d.getMonth() === m - 1, weekend: d.getDay() % 6 === 0 }
-  })
-})
+// the 1st of the month `n` months after `ym` (YYYY-MM)
+const monthStart = (ym, n = 0) => {
+  const [y, m] = ym.split('-').map(Number)
+  return isoDate(new Date(y, m - 1 + n, 1))
+}
+const weeksFrom = (a, b) => Math.round((parseIso(b) - parseIso(a)) / (7 * 86400000))
+const dayOf = (iso) => {
+  const d = parseIso(iso)
+  return { iso, ym: iso.slice(0, 7), day: d.getDate(), weekend: d.getDay() % 6 === 0 }
+}
+// both views scroll up and down through a run of weeks (the span), grown as the scroll nears an end:
+// month: a few months either side of the shown one; week: a few weeks either side
+const SPAN_MONTHS = 3
+const SPAN_WEEKS = 8
+function spanAround(iso, v = view.value) {
+  if (v === 'week') return [addDays(mondayOf(iso), -7 * SPAN_WEEKS), addDays(mondayOf(iso), 7 * SPAN_WEEKS)]
+  const ym = iso.slice(0, 7)
+  return [mondayOf(monthStart(ym, -SPAN_MONTHS)), mondayOf(addDays(monthStart(ym, SPAN_MONTHS + 1), -1))]
+}
+// the date the query points at: the week's Monday, or the month's 1st
+const anchorIso = computed(() => (view.value === 'week' ? weekStart.value : `${month.value}-01`))
+const span = ref(spanAround(anchorIso.value)) // [first Monday, last Monday]
+
+// every day of the span
+const days = computed(() =>
+  Array.from({ length: (weeksFrom(span.value[0], span.value[1]) + 1) * 7 }, (_, i) => dayOf(addDays(span.value[0], i))),
+)
+const weeks = computed(() => Array.from({ length: days.value.length / 7 }, (_, i) => days.value.slice(i * 7, i * 7 + 7)))
 const rangeKey = computed(() => `${days.value[0].iso}/${days.value.at(-1).iso}`)
 
 async function load() {
@@ -79,11 +96,11 @@ const byDay = computed(() => {
   return map
 })
 
-// ---- week view: a 0–24 h time grid (all-day entries and deadlines in a row above it) ----
-// an open hour stretches so the grid fills the visible height, but is never shorter than this
+// ---- week view: a 0–24 h time grid per week (all-day entries and deadlines in a row above them) ----
+// an open hour stretches so a week's grid fills the box, but is never shorter than this
 const MIN_HOUR_PX = 36
-const bodyH = ref(0) // the scroll box's height, kept by a ResizeObserver
 const MIN_MINUTES = 30 // a short (or endless) schedule still gets a block this tall
+const BAND_PX = 22
 const minutesOf = (at) => Number(at.slice(11, 13)) * 60 + Number(at.slice(14, 16))
 
 // date -> the all-day row's entries: deadlines and all-day schedules
@@ -96,24 +113,32 @@ const allDayByDay = computed(() => {
   return map
 })
 
-// date -> timed blocks {s, start, end (minutes of that day), col, cols}; a schedule running past midnight
-// is cut into one block per day; overlapping ones share the day's width side by side
-const timedByDay = computed(() => {
-  const map = {}
-  for (const d of days.value) map[d.iso] = []
+// hours no schedule of a week touches collapse into a thin band (runs of 2+ hours); a click on a band
+// opens it. Working hours 09:00–18:00 are always open.
+const openBands = ref(new Set()) // `${monday}/${from}-${to}`
+function openBand(g) {
+  openBands.value = new Set(openBands.value).add(g.key)
+}
+
+// a week's time grid: per date its timed blocks {s, start, end (minutes of that day), col, cols} — a schedule
+// running past midnight is cut into one block per day, overlapping ones share the day's width side by side —
+// and the hour segments (open, or folded into a band) with the y of each
+function weekLayout(wd) {
+  const timed = {}
+  for (const d of wd) timed[d.iso] = []
   for (const s of data.value.schedules) {
     if (s.all_day) continue
     const startDay = s.start_at.slice(0, 10)
     const endDay = s.end_at ? s.end_at.slice(0, 10) : startDay
-    for (const d of days.value) {
+    for (const d of wd) {
       if (d.iso < startDay || d.iso > endDay) continue
       const start = d.iso === startDay ? minutesOf(s.start_at) : 0
       const end = d.iso === endDay && s.end_at ? minutesOf(s.end_at) : d.iso === endDay ? start : 1440
       if (end <= start && d.iso !== startDay) continue // ends exactly at midnight
-      map[d.iso].push({ key: `${s.id}-${d.iso}`, s, start, end, bottom: Math.min(1440, Math.max(end, start + MIN_MINUTES)) })
+      timed[d.iso].push({ key: `${s.id}-${d.iso}`, s, start, end, bottom: Math.min(1440, Math.max(end, start + MIN_MINUTES)) })
     }
   }
-  for (const list of Object.values(map)) {
+  for (const list of Object.values(timed)) {
     list.sort((a, b) => a.start - b.start || b.bottom - a.bottom)
     let cluster = []
     let colEnds = []
@@ -130,66 +155,49 @@ const timedByDay = computed(() => {
     }
     flush()
   }
-  return map
-})
-// hours no schedule of the week touches collapse into a thin band (runs of 2+ hours);
-// a click on a band opens it until the week changes. Working hours 09:00–18:00 are always open.
-const BAND_PX = 22
-const openBands = ref(new Set())
-watch(rangeKey, () => { openBands.value = new Set() })
-const segPlan = computed(() => {
+
   const busy = Array(24).fill(false)
   for (let h = 9; h < 18; h++) busy[h] = true
-  for (const list of Object.values(timedByDay.value)) {
+  for (const list of Object.values(timed)) {
     for (const b of list) for (let h = Math.floor(b.start / 60); h < Math.ceil(b.bottom / 60); h++) busy[h] = true
   }
-  const segs = []
+  const plan = []
   for (let h = 0; h < 24;) {
     let to = h + 1
     while (to < 24 && busy[to] === busy[h]) to++
-    const key = `${h}-${to}`
-    segs.push({ key, from: h, to, collapsed: !busy[h] && to - h >= 2 && !openBands.value.has(key) })
+    const key = `${wd[0].iso}/${h}-${to}`
+    plan.push({ key, from: h, to, collapsed: !busy[h] && to - h >= 2 && !openBands.value.has(key) })
     h = to
   }
-  return segs
-})
-const hourPx = computed(() => {
-  const plan = segPlan.value
   const bands = plan.filter((g) => g.collapsed).length
   const openHours = plan.reduce((n, g) => n + (g.collapsed ? 0 : g.to - g.from), 0)
-  return Math.max(MIN_HOUR_PX, (bodyH.value - bands * BAND_PX) / openHours)
-})
-const segments = computed(() => {
+  const hourPx = Math.max(MIN_HOUR_PX, (boxH.value - bands * BAND_PX) / openHours)
   let y = 0
-  return segPlan.value.map((g) => {
-    const height = g.collapsed ? BAND_PX : (g.to - g.from) * hourPx.value
+  const segments = plan.map((g) => {
+    const height = g.collapsed ? BAND_PX : (g.to - g.from) * hourPx
     y += height
     return { ...g, y: y - height, height }
   })
-})
-const gridHeight = computed(() => segments.value.reduce((n, g) => n + g.height, 0))
-// minutes of the day -> y in the grid, and back
-function yOf(min) {
-  const g = segments.value.find((g) => min < g.to * 60) ?? segments.value.at(-1)
-  return g.y + ((min - g.from * 60) / ((g.to - g.from) * 60)) * g.height
-}
-function minOfY(y) {
-  const g = segments.value.find((g) => y < g.y + g.height) ?? segments.value.at(-1)
-  return g.from * 60 + ((y - g.y) / g.height) * (g.to - g.from) * 60
-}
-function openBand(g) {
-  openBands.value = new Set(openBands.value).add(g.key)
-}
-// the hour labels: every hour boundary inside an open stretch
-const hourLabels = computed(() =>
-  segments.value.filter((g) => !g.collapsed).flatMap((g) =>
+  // minutes of the day -> y in the grid, and back
+  const yOf = (min) => {
+    const g = segments.find((g) => min < g.to * 60) ?? segments.at(-1)
+    return g.y + ((min - g.from * 60) / ((g.to - g.from) * 60)) * g.height
+  }
+  const minOfY = (y) => {
+    const g = segments.find((g) => y < g.y + g.height) ?? segments.at(-1)
+    return g.from * 60 + ((y - g.y) / g.height) * (g.to - g.from) * 60
+  }
+  // the hour labels: every hour boundary inside an open stretch
+  const hourLabels = segments.filter((g) => !g.collapsed).flatMap((g) =>
     Array.from({ length: g.to - g.from + 1 }, (_, i) => g.from + i).filter((h) => h > 0 && h < 24),
-  ).filter((h, i, a) => a.indexOf(h) === i),
-)
+  ).filter((h, i, a) => a.indexOf(h) === i)
+  return { monday: wd[0].iso, days: wd, timed, segments, height: y, hourPx, yOf, minOfY, hourLabels }
+}
+const weekPlans = computed(() => (view.value === 'week' ? weeks.value.map(weekLayout) : []))
 
-const blockStyle = (b) => ({
-  top: `${yOf(b.start)}px`,
-  height: `${yOf(b.bottom) - yOf(b.start) - 2}px`,
+const blockStyle = (p, b) => ({
+  top: `${p.yOf(b.start)}px`,
+  height: `${p.yOf(b.bottom) - p.yOf(b.start) - 2}px`,
   left: `calc(${(b.col / b.cols) * 100}% + 2px)`,
   width: `calc(${100 / b.cols}% - 4px)`,
   '--c': SCHEDULE_MAP[b.s.type].color,
@@ -198,30 +206,149 @@ const hm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(m
 const blockTime = (b) => (b.end > b.start ? `${hm(b.start)}–${hm(b.end)}` : hm(b.start))
 
 // the red "now" line in today's column
-const nowTop = computed(() => {
+const nowMin = computed(() => {
   const d = new Date(now.value)
-  return yOf(d.getHours() * 60 + d.getMinutes())
+  return d.getHours() * 60 + d.getMinutes()
 })
 
 // double-click an empty spot: a new schedule starting at that half hour
-function newAt(d, ev) {
-  const min = Math.min(1410, Math.floor(minOfY(ev.offsetY) / 30) * 30)
+function newAt(p, d, ev) {
+  const min = Math.min(1410, Math.floor(p.minOfY(ev.offsetY) / 30) * 30)
   picked.value = d.iso
   editing.value = { at: `${d.iso}T${hm(min)}` }
 }
 
-// a week opens scrolled to its top: the empty hours are folded, so it mostly fits
-const wkBody = ref(null)
-const ro = new ResizeObserver(([e]) => { bodyH.value = e.contentRect.height })
-watch(wkBody, (el, old) => {
+// ---- scrolling: both views are a column of week rows in one scroll box. Month: six rows fill the box, and
+// the month most of them show is the one in the title (its days lit, the others dimmed). Week: a week's grid
+// fills the box and the scroll snaps to each; the date row above shows the week in the middle of the box ----
+const box = ref(null)
+const boxH = ref(0) // the scroll box's height
+const boxTop = ref(0) // its scrollTop
+const ready = ref(false) // scrolled to the query's date once the box has a size; until then the focus is the query's
+const rowH = computed(() => Math.max(56, Math.floor(boxH.value / 6))) // a month row
+// where each week row starts, and where the last one ends
+const rowTops = computed(() => {
+  const tops = [0]
+  if (view.value === 'week') for (const p of weekPlans.value) tops.push(tops.at(-1) + p.height)
+  else for (let i = 0; i < weeks.value.length; i++) tops.push((i + 1) * rowH.value)
+  return tops
+})
+// the row that y falls in
+const rowIn = (tops, y) => {
+  let i = 0
+  while (i < tops.length - 2 && tops[i + 1] <= y) i++
+  return i
+}
+const ro = new ResizeObserver(([e]) => {
+  const h = e.contentRect.height
+  if (!h || h === boxH.value) return
+  boxH.value = h
+  if (!ready.value) {
+    nextTick(async () => {
+      await scrollToDate(anchorIso.value, false)
+      ready.value = true
+    })
+  }
+})
+watch(box, (el, old) => {
   if (old) ro.unobserve(old)
-  if (el) ro.observe(el)
+  boxH.value = 0
+  ready.value = false
+  if (el) {
+    span.value = spanAround(anchorIso.value)
+    ro.observe(el)
+  }
 })
 onUnmounted(() => ro.disconnect())
-function scrollWeek() {
-  nextTick(() => { if (wkBody.value) wkBody.value.scrollTop = 0 })
+// a switch of view starts over (the new box scrolls to the query's date)
+watch(view, () => { ready.value = false }, { flush: 'sync' })
+// when rows change height (a resize, a week's hours filling in), the row at the top stays in place
+watch(rowTops, (tops, old) => {
+  if (!ready.value || tops.length !== old.length) return
+  const i = rowIn(old, boxTop.value)
+  if (tops[i] !== old[i]) setTop(tops[i] + boxTop.value - old[i])
+}, { flush: 'post' })
+
+const focusRow = computed(() => {
+  if (!ready.value) return null
+  if (view.value === 'week') return rowIn(rowTops.value, boxTop.value + boxH.value / 2)
+  return Math.min(weeks.value.length - 1, Math.round(boxTop.value / rowH.value))
+})
+const focusMonth = computed(() => {
+  if (view.value !== 'month' || focusRow.value === null) return month.value
+  const first = focusRow.value
+  const count = {}
+  for (const d of days.value.slice(first * 7, first * 7 + 42)) count[d.ym] = (count[d.ym] ?? 0) + 1
+  return Object.keys(count).reduce((a, b) => (count[b] > count[a] ? b : a), month.value)
+})
+const focusWeek = computed(() =>
+  view.value === 'week' && focusRow.value !== null ? weeks.value[focusRow.value][0].iso : weekStart.value,
+)
+// the week the date row and the all-day row show
+const shownWeek = computed(() => Array.from({ length: 7 }, (_, i) => dayOf(addDays(focusWeek.value, i))))
+// the query follows the scroll (going back to the page keeps the place); a date put in the query otherwise is scrolled to
+const focusIso = computed(() => (view.value === 'week' ? focusWeek.value : `${focusMonth.value}-01`))
+watch(focusIso, (iso) => { if (iso !== anchorIso.value) showDate(iso) })
+watch(anchorIso, (iso) => { if (ready.value && iso !== focusIso.value) scrollToDate(iso) })
+
+function setTop(y) {
+  if (!box.value) return
+  box.value.scrollTop = y
+  boxTop.value = box.value.scrollTop
 }
-watch([view, rangeKey], ([v]) => v === 'week' && scrollWeek(), { immediate: true })
+// grow the span to cover [from, to] (Mondays), keeping what is on screen in place; the focus holds still meanwhile
+let growing = false
+async function extend(from, to) {
+  const [a, b] = span.value
+  if (from >= a && to <= b) return
+  growing = true
+  const wasReady = ready.value
+  ready.value = false
+  const top = boxTop.value
+  span.value = [from < a ? from : a, to > b ? to : b]
+  await nextTick()
+  if (from < a) setTop(top + rowTops.value[weeksFrom(from, a)])
+  ready.value = wasReady
+  growing = false
+}
+let aim = null // the date ‹ › last headed for, while the scroll to it runs (so quick clicks add up)
+let settle = 0
+function onScroll() {
+  const el = box.value
+  boxTop.value = el.scrollTop
+  clearTimeout(settle)
+  settle = setTimeout(() => { aim = null }, 150)
+  if (growing) return
+  // a screenful from an end: add 13 weeks (month) or 8 (week) there
+  const n = view.value === 'week' ? 8 : 13
+  const [a, b] = span.value
+  if (el.scrollTop < el.clientHeight) extend(addDays(a, -7 * n), b)
+  else if (el.scrollTop + 2 * el.clientHeight > el.scrollHeight) extend(a, addDays(b, 7 * n))
+}
+// bring the week of `iso` (week view) or of the 1st of its month (month view) to the top: a glide when near, a jump when far
+async function scrollToDate(iso, smooth = true) {
+  const el = box.value
+  if (!el || !boxH.value) return
+  const week = view.value === 'week'
+  const ym = iso.slice(0, 7)
+  const first = mondayOf(week ? iso : monthStart(ym))
+  const need = week ? [addDays(first, -28), addDays(first, 28)] : [mondayOf(monthStart(ym, -2)), mondayOf(monthStart(ym, 3))]
+  if (weeksFrom(need[1], span.value[0]) > 26 || weeksFrom(span.value[1], need[0]) > 26) {
+    const wasReady = ready.value
+    ready.value = false
+    span.value = spanAround(iso)
+    await nextTick()
+    setTop(rowTops.value[weeksFrom(span.value[0], first)])
+    ready.value = wasReady
+    return
+  }
+  await extend(...need)
+  const idx = weeksFrom(span.value[0], first)
+  const top = rowTops.value[idx]
+  if (smooth && Math.abs(idx - (focusRow.value ?? idx)) <= (week ? 4 : 12)) el.scrollTo({ top, behavior: 'smooth' })
+  else setTop(top)
+}
+const monthLabel = (iso) => parseIso(iso).toLocaleDateString(intlLocale(), { month: 'short' })
 
 const weekdays = computed(() =>
   // 2024-01-01 was a Monday
@@ -230,9 +357,9 @@ const weekdays = computed(() =>
 const periodTitle = computed(() => {
   if (view.value === 'week') {
     const fmt = new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'short', day: 'numeric' })
-    return fmt.formatRange(parseIso(days.value[0].iso), parseIso(days.value[6].iso))
+    return fmt.formatRange(parseIso(shownWeek.value[0].iso), parseIso(shownWeek.value[6].iso))
   }
-  return parseIso(`${month.value}-01`).toLocaleDateString(intlLocale(), { year: 'numeric', month: 'long' })
+  return parseIso(`${focusMonth.value}-01`).toLocaleDateString(intlLocale(), { year: 'numeric', month: 'long' })
 })
 const dayTitle = (iso) =>
   parseIso(iso).toLocaleDateString(intlLocale(), { month: 'long', day: 'numeric', weekday: 'short' })
@@ -246,31 +373,27 @@ function showDate(iso, v = view.value) {
 }
 function setView(v) {
   if (v === view.value) return
+  // keep the selected day in sight when it is on screen, else the start of the shown period
+  const anchor = view.value === 'week'
+    ? (selected.value >= focusWeek.value && selected.value <= addDays(focusWeek.value, 6) ? selected.value : focusWeek.value)
+    : (selected.value.startsWith(focusMonth.value) ? selected.value : `${focusMonth.value}-01`)
   storedView.value = v
   localStorage.setItem(VIEW_KEY, v)
-  // keep the selected day in sight when it is on screen, else the start of the shown period
-  const shown = selected.value >= days.value[0].iso && selected.value <= days.value.at(-1).iso
-  const anchor = shown && days.value.find((d) => d.iso === selected.value)?.inMonth
-    ? selected.value
-    : view.value === 'week' ? weekStart.value : `${month.value}-01`
   showDate(anchor, v)
 }
 function shift(n) {
-  if (view.value === 'week') return showDate(addDays(weekStart.value, 7 * n))
-  const [y, m] = month.value.split('-').map(Number)
-  showDate(isoDate(new Date(y, m - 1 + n, 1)))
-}
-function goToday() {
-  picked.value = today
-  showDate(today)
+  aim = view.value === 'week' ? addDays(aim ?? focusWeek.value, 7 * n) : monthStart((aim ?? focusMonth.value).slice(0, 7), n)
+  scrollToDate(aim)
 }
 function goDate(iso) {
   picked.value = iso
-  showDate(iso)
+  aim = null
+  scrollToDate(iso)
 }
+const goToday = () => goDate(today)
+// a click only selects the day, also one of the month before or after: the view scrolls, never flips
 function pick(d) {
   picked.value = d.iso
-  if (!d.inMonth) showDate(d.iso)
 }
 
 function deadlineLabel(d) {
@@ -324,6 +447,11 @@ function relDay(iso) {
   const n = daysUntil(iso)
   return n === 0 ? t('schedule.today') : n === 1 ? t('schedule.tomorrow') : t('schedule.inDays', { n })
 }
+// the day card says 今天 / 明天 for those two days, the date otherwise
+const selectedTitle = computed(() => {
+  const n = daysUntil(selected.value)
+  return n === 0 || n === 1 ? relDay(selected.value) : dayTitle(selected.value)
+})
 
 // desktop notifications for the reminders: 'default' (not on yet) / 'granted' / 'denied' / 'unsupported'
 const notifyState = ref('Notification' in window ? Notification.permission : 'unsupported')
@@ -382,7 +510,7 @@ async function toggleDone(s) {
           <div class="wk-row wk-head">
             <div class="gutter"></div>
             <button
-              v-for="(d, i) in days" :key="d.iso" type="button" class="wk-day"
+              v-for="(d, i) in shownWeek" :key="d.iso" type="button" class="wk-day"
               :class="{ today: d.iso === today, on: d.iso === selected, weekend: d.weekend }" @click="pick(d)"
             >
               <span>{{ weekdays[i] }}</span><span class="dn num">{{ d.day }}</span>
@@ -390,7 +518,7 @@ async function toggleDone(s) {
           </div>
           <div class="wk-row wk-allday">
             <div class="gutter muted">{{ $t('schedule.allDay') }}</div>
-            <div v-for="d in days" :key="d.iso" class="ad-cell" :class="{ on: d.iso === selected }" @click="pick(d)">
+            <div v-for="d in shownWeek" :key="d.iso" class="ad-cell" :class="{ on: d.iso === selected }" @click="pick(d)">
               <span
                 v-for="e in allDayByDay[d.iso] ?? []" :key="e.key" class="chip"
                 :class="{ dl: e.deadline, done: e.schedule?.done, link: e.schedule }"
@@ -403,13 +531,14 @@ async function toggleDone(s) {
               </span>
             </div>
           </div>
-          <div ref="wkBody" class="wk-body">
-            <div class="wk-row wk-grid" :style="{ height: `${gridHeight}px`, '--h': `${hourPx}px` }">
+          <!-- the weeks one under another, each a time grid; the scroll snaps to each -->
+          <div ref="box" class="wk-body" @scroll.passive="onScroll">
+            <div v-for="p in weekPlans" :key="p.monday" class="wk-row wk-grid" :style="{ height: `${p.height}px`, '--h': `${p.hourPx}px` }">
               <div class="gutter hours">
-                <span v-for="h in hourLabels" :key="h" class="hr num" :style="{ top: `${yOf(h * 60)}px` }">{{ hm(h * 60) }}</span>
+                <span v-for="h in p.hourLabels" :key="h" class="hr num" :style="{ top: `${p.yOf(h * 60)}px` }">{{ hm(h * 60) }}</span>
               </div>
               <!-- the hour lines, and a band for each folded stretch across the whole week -->
-              <template v-for="g in segments" :key="g.key">
+              <template v-for="g in p.segments" :key="g.key">
                 <div v-if="!g.collapsed" class="seg-open" :style="{ top: `${g.y}px`, height: `${g.height}px` }"></div>
                 <button
                   v-else type="button" class="seg-band" :style="{ top: `${g.y}px`, height: `${g.height}px` }"
@@ -419,53 +548,60 @@ async function toggleDone(s) {
                 </button>
               </template>
               <div
-                v-for="d in days" :key="d.iso" class="col" :class="{ today: d.iso === today, weekend: d.weekend }"
-                @click.self="pick(d)" @dblclick.self="newAt(d, $event)"
+                v-for="d in p.days" :key="d.iso" class="col" :class="{ today: d.iso === today, weekend: d.weekend }"
+                @click.self="pick(d)" @dblclick.self="newAt(p, d, $event)"
               >
                 <button
-                  v-for="b in timedByDay[d.iso]" :key="b.key" type="button" class="blk"
-                  :class="{ done: b.s.done, past: isPast(b.s), short: b.bottom - b.start < 45 }" :style="blockStyle(b)"
+                  v-for="b in p.timed[d.iso]" :key="b.key" type="button" class="blk"
+                  :class="{ done: b.s.done, past: isPast(b.s), short: b.bottom - b.start < 45 }" :style="blockStyle(p, b)"
                   :title="`${blockTime(b)} ${b.s.company} · ${b.s.title}`" @click="picked = d.iso; editing = b.s"
                 >
                   <span class="num tm">{{ blockTime(b) }}</span>
                   <span class="co">{{ b.s.company }}</span>
                   <span class="ti">{{ b.s.title }}</span>
                 </button>
-                <div v-if="d.iso === today" class="now" :style="{ top: `${nowTop}px` }"></div>
+                <div v-if="d.iso === today" class="now" :style="{ top: `${p.yOf(nowMin)}px` }"></div>
               </div>
             </div>
           </div>
         </div>
 
-        <div v-else class="grid">
-          <div v-for="w in weekdays" :key="w" class="wd">{{ w }}</div>
-          <button
-            v-for="d in days" :key="d.iso" type="button" class="cell"
-            :class="{ out: !d.inMonth, today: d.iso === today, on: d.iso === selected, weekend: d.weekend }"
-            @click="pick(d)" @dblclick="picked = d.iso; editing = {}"
-          >
-            <span class="dn num">{{ d.day }}</span>
-            <span
-              v-for="e in (byDay[d.iso] ?? []).slice(0, 3)" :key="e.key" class="chip"
-              :class="{ dl: e.deadline, done: e.schedule?.done }"
-              :style="{ '--c': e.schedule ? SCHEDULE_MAP[e.schedule.type].color : 'var(--danger)' }"
-              :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
-            >
-              <template v-if="e.schedule">
-                <span v-if="!e.schedule.all_day && !e.cont" class="num tm">{{ e.schedule.start_at.slice(11, 16) }}</span>
-                {{ e.schedule.company }}
-              </template>
-              <template v-else>⚑ {{ e.deadline.company ?? e.deadline.name }}</template>
-            </span>
-            <span v-if="(byDay[d.iso]?.length ?? 0) > 3" class="more">{{ $t('schedule.more', { n: byDay[d.iso].length - 3 }) }}</span>
-          </button>
+        <!-- month: the weeks scroll up and down; the 1st of each month carries its name -->
+        <div v-else class="mo">
+          <div class="mo-row mo-head">
+            <div v-for="w in weekdays" :key="w" class="wd">{{ w }}</div>
+          </div>
+          <div ref="box" class="mo-body" @scroll.passive="onScroll">
+            <div v-for="w in weeks" :key="w[0].iso" class="mo-row" :style="{ height: `${rowH}px` }">
+              <button
+                v-for="d in w" :key="d.iso" type="button" class="cell"
+                :class="{ out: d.ym !== focusMonth, today: d.iso === today, on: d.iso === selected, weekend: d.weekend }"
+                @click="pick(d)" @dblclick="picked = d.iso; editing = {}"
+              >
+                <span class="dh"><span class="dn num">{{ d.day }}</span><span v-if="d.day === 1" class="mname">{{ monthLabel(d.iso) }}</span></span>
+                <span
+                  v-for="e in (byDay[d.iso] ?? []).slice(0, 3)" :key="e.key" class="chip"
+                  :class="{ dl: e.deadline, done: e.schedule?.done }"
+                  :style="{ '--c': e.schedule ? SCHEDULE_MAP[e.schedule.type].color : 'var(--danger)' }"
+                  :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
+                >
+                  <template v-if="e.schedule">
+                    <span v-if="!e.schedule.all_day && !e.cont" class="num tm">{{ e.schedule.start_at.slice(11, 16) }}</span>
+                    {{ e.schedule.company }}
+                  </template>
+                  <template v-else>⚑ {{ e.deadline.company ?? e.deadline.name }}</template>
+                </span>
+                <span v-if="(byDay[d.iso]?.length ?? 0) > 3" class="more">{{ $t('schedule.more', { n: byDay[d.iso].length - 3 }) }}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
       <div class="side">
         <div class="card day-card">
           <div class="card-head">
-            <h2>{{ dayTitle(selected) }}</h2>
+            <h2>{{ selectedTitle }}</h2>
             <button class="btn ghost sm" @click="editing = {}">＋</button>
           </div>
           <div class="card-body">
@@ -548,8 +684,14 @@ async function toggleDone(s) {
 .ad-cell { border-left: 1px solid var(--border); padding: 4px; display: flex; flex-direction: column; gap: 3px; min-width: 0; min-height: 30px; cursor: pointer; }
 .ad-cell.on { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .chip.link { cursor: pointer; }
-.wk-body { flex: 1; min-height: 0; height: 70vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.wk-grid { position: relative; overflow: hidden; }
+/* rows added above keep the view in place by script, so the browser's own scroll anchoring is off */
+.wk-body {
+  flex: 1; min-height: 0; height: 70vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  overflow-anchor: none; scroll-snap-type: y mandatory;
+}
+.wk-grid { position: relative; overflow: hidden; scroll-snap-align: start; }
+/* a heavier line where one week ends and the next begins */
+.wk-grid + .wk-grid::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--border-strong); z-index: 4; pointer-events: none; }
 .hours { position: relative; padding: 0; }
 .hr { position: absolute; right: 8px; transform: translateY(-50%); font-size: 11px; }
 .col { position: relative; border-left: 1px solid var(--border); cursor: default; }
@@ -581,15 +723,22 @@ async function toggleDone(s) {
 .blk.past:not(.done) { opacity: .6; }
 .now { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 3; pointer-events: none; }
 .now::before { content: ''; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
-.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+/* month: scrolling week rows; the header keeps a scrollbar's room so its columns line up with them */
+.mo { display: flex; flex-direction: column; min-height: 0; }
+.mo-row { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding-bottom: 4px; box-sizing: border-box; }
+.mo-head { overflow-y: hidden; scrollbar-gutter: stable; padding-bottom: 0; }
+.mo-body { height: 70vh; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; overflow-anchor: none; }
 .wd { text-align: center; font-size: 12px; color: var(--muted); padding: 2px 0 6px; }
 .cell {
-  min-height: 104px; padding: 6px; display: flex; flex-direction: column; gap: 3px; align-items: stretch;
+  min-height: 0; overflow: hidden; padding: 6px; display: flex; flex-direction: column; gap: 3px; align-items: stretch;
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
   color: var(--text); font: 12px var(--font); text-align: left; cursor: pointer; min-width: 0;
+  transition: opacity .2s, background-color .2s;
 }
 .cell:hover { border-color: var(--border-strong); }
 .cell.out { background: transparent; opacity: .5; }
+.dh { display: flex; align-items: center; gap: 4px; }
+.mname { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .cell.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .dn { font-size: 12px; color: var(--text-2); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; }
 .cell.weekend .dn { color: var(--muted); }
@@ -646,10 +795,8 @@ a.entry:hover { border-color: var(--border-strong); }
   .cal-page { height: 100vh; min-height: 560px; display: flex; flex-direction: column; padding-bottom: 28px; }
   .layout { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
   .cal { display: flex; flex-direction: column; min-height: 0; }
-  .grid { flex: 1; min-height: 0; grid-template-rows: auto repeat(6, minmax(0, 1fr)); }
-  .wk { flex: 1; }
-  .wk-body { height: auto; }
-  .cell { min-height: 0; overflow: hidden; }
+  .wk, .mo { flex: 1; }
+  .wk-body, .mo-body { flex: 1; min-height: 0; height: auto; }
   .side { min-height: 0; }
   .side .card { display: flex; flex-direction: column; min-height: 0; }
   .side .card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -661,7 +808,7 @@ a.entry:hover { border-color: var(--border-strong); }
   .layout { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .cell { min-height: 56px; padding: 4px; }
+  .cell { padding: 4px; }
   .chip { font-size: 0; padding: 0; height: 4px; border: 0; background: var(--c); }
   .more { display: none; }
 }
