@@ -404,12 +404,12 @@ function deadlineTo(d) {
   return `/offers/${d.offer_id}`
 }
 
-// nothing of today is left once each of its schedules is over or done (a deadline of today keeps it);
+// nothing of today is left once each of its schedules is over or done (a deadline of today keeps it, unless already met);
 // known only after today's data has loaded, so the card does not jump to tomorrow and back
 const todayOver = computed(() => {
   const r = loadedRange.value
   if (!r || today < r[0] || today > r[1]) return false
-  return (byDay.value[today] ?? []).every((e) => e.schedule && (e.schedule.done || isPast(e.schedule)))
+  return (byDay.value[today] ?? []).every((e) => (e.schedule ? e.schedule.done || isPast(e.schedule) : e.deadline.done))
 })
 // the day card shows the clicked day, else today, or tomorrow once today is over (switches live as the clock ticks)
 const selected = computed(() => picked.value ?? (todayOver.value ? tomorrow : today))
@@ -521,7 +521,7 @@ async function toggleDone(s) {
             <div v-for="d in shownWeek" :key="d.iso" class="ad-cell" :class="{ on: d.iso === selected }" @click="pick(d)">
               <span
                 v-for="e in allDayByDay[d.iso] ?? []" :key="e.key" class="chip"
-                :class="{ dl: e.deadline, done: e.schedule?.done, link: e.schedule }"
+                :class="{ dl: e.deadline, done: (e.schedule ?? e.deadline).done, link: e.schedule }"
                 :style="{ '--c': e.schedule ? SCHEDULE_MAP[e.schedule.type].color : 'var(--danger)' }"
                 :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
                 @click.stop="e.schedule ? (editing = e.schedule) : pick(d)"
@@ -581,7 +581,7 @@ async function toggleDone(s) {
                 <span class="dh"><span class="dn num">{{ d.day }}</span><span v-if="d.day === 1" class="mname">{{ monthLabel(d.iso) }}</span></span>
                 <span
                   v-for="e in (byDay[d.iso] ?? []).slice(0, 3)" :key="e.key" class="chip"
-                  :class="{ dl: e.deadline, done: e.schedule?.done }"
+                  :class="{ dl: e.deadline, done: (e.schedule ?? e.deadline).done }"
                   :style="{ '--c': e.schedule ? SCHEDULE_MAP[e.schedule.type].color : 'var(--danger)' }"
                   :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
                 >
@@ -612,8 +612,12 @@ async function toggleDone(s) {
                   v-if="e.schedule" :schedule="e.schedule" :past="isPast(e.schedule)" :busy="toggling.has(e.schedule.id)"
                   @edit="editing = $event" @toggle-done="toggleDone"
                 />
-                <RouterLink v-else :to="deadlineTo(e.deadline)" class="entry dl" :class="{ past: deadlinePast(e.deadline) }" style="--c: var(--danger)">
-                  <div class="row1"><span class="badge">⚑ {{ deadlineLabel(e.deadline) }}</span></div>
+                <RouterLink v-else :to="deadlineTo(e.deadline)" class="entry dl" :class="{ done: e.deadline.done, past: !e.deadline.done && deadlinePast(e.deadline) }" style="--c: var(--danger)">
+                  <div class="row1">
+                    <span class="badge">⚑ {{ deadlineLabel(e.deadline) }}</span>
+                    <!-- a reply deadline of an offer already answered on its site -->
+                    <span v-if="e.deadline.done" class="replied">✓ {{ $t('schedule.replied') }}</span>
+                  </div>
                   <div class="ttl">{{ e.deadline.company ?? e.deadline.name }}</div>
                   <div v-if="e.deadline.kind === 'es'" class="muted small">{{ e.deadline.name }}</div>
                 </RouterLink>
@@ -760,6 +764,9 @@ async function toggleDone(s) {
   border: 1px solid var(--border); border-left: 3px solid var(--c);
 }
 .entry.past { opacity: .55; filter: grayscale(1); }
+.entry.done { opacity: .5; }
+.entry.done .ttl { text-decoration: line-through; }
+.replied { margin-left: auto; color: var(--ok); }
 a.entry:hover { border-color: var(--border-strong); }
 .row1 { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .row1 .tm { color: var(--text-2); }

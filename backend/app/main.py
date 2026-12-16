@@ -41,7 +41,7 @@ from .media import router as media_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
-from .schedules import LIVE_OFFER, SCHEDULE_SELECT, offer_schedules, schedule_dict, schedules_changed
+from .schedules import LIVE_OFFER, REPLIED, SCHEDULE_SELECT, offer_schedules, schedule_dict, schedules_changed
 from .site_action import router as site_action_router
 from .slack import router as slack_router
 from .schedules import router as schedules_router
@@ -779,7 +779,7 @@ def stats(db: sqlite3.Connection = Depends(get_db)):
         dict(r)
         for r in db.execute(
             f"""SELECT id, company, position, status, deadline FROM offers
-                WHERE deadline >= ? AND status IN {active_in} ORDER BY deadline LIMIT 8""",
+                WHERE deadline >= ? AND status IN {active_in} AND NOT {REPLIED} ORDER BY deadline LIMIT 8""",
             (today.isoformat(), *ACTIVE_STATUSES),
         )
     ]

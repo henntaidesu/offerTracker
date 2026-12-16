@@ -25,6 +25,12 @@ STATUS_FLOW = ("reviewing", "interviewing", "onhold", "offered")
 FINAL_STATUSES = ("accepted", "declined", "rejected", "closed")
 # 暂挂 is the one exception to "forward only": it swaps with 选考中 in either direction
 SWAP_STATUSES = ("interviewing", "onhold")
+# site -> the external_status of an offer there that still waits for my answer (承認 / 受諾 or 辞退); once it shows
+# another one the offer was answered, and its reply deadline is met
+WAITING_LABELS = {
+    "offerbox": ("承認待ち", "再オファー", "保留"),
+    "techoffer": ("未回答", "保留"),
+}
 
 
 def can_move(current: str, new: str) -> bool:

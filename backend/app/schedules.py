@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from .database import add_coded_event, get_db, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
-from .schemas import ACTIVE_STATUSES, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType
+from .schemas import ACTIVE_STATUSES, WAITING_LABELS, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType
 from .slack import notify_schedules
 
 router = APIRouter(prefix="/api")
@@ -30,6 +30,13 @@ EVENT_TYPE = {"interview": "interview", "casual": "casual", "briefing": "casual"
 # they stay on the offer's own 日程 tab
 DEAD_STATUSES = ("declined", "rejected", "closed")
 LIVE_OFFER = f"o.status NOT IN ({','.join(repr(x) for x in DEAD_STATUSES)})"
+# an offer (table offers, unaliased) answered on its site: its external_status is set and no longer one that waits,
+# so its reply deadline is met (1 / 0)
+REPLIED = "(" + " OR ".join(
+    f"(external_source = '{site}' AND COALESCE(external_status, '') != ''"
+    + "".join(f" AND external_status NOT LIKE '%{w}%'" for w in labels) + ")"
+    for site, labels in WAITING_LABELS.items()
+) + ")"
 EVENT_WHERE = "title_code = 'events.schedule_added' AND json_extract(title_params, '$.id') = ?"
 
 
@@ -82,7 +89,8 @@ def normalize(values: dict) -> dict:
 @router.get("/schedules")
 def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_db)):
     """Everything the calendar shows between start and end (inclusive dates): schedules plus the
-    reply deadlines of open offers and the deadlines of unsubmitted エントリーシート versions."""
+    reply deadlines of open offers and the deadlines of unsubmitted エントリーシート versions. A reply deadline of an
+    offer already answered on its site comes with done = true."""
     lo, hi = start.isoformat(), (end + timedelta(days=1)).isoformat()
     schedules = [
         schedule_dict(r)
@@ -92,14 +100,15 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
     ]
     active_in = f"({','.join('?' * len(ACTIVE_STATUSES))})"
     deadlines = [
-        {**dict(r), "kind": "offer"}
+        {**dict(r), "kind": "offer", "done": bool(r["done"])}
         for r in db.execute(
-            f"SELECT id AS offer_id, company, position, deadline AS date, NULL AS sheet_id, NULL AS version_id, '' AS name"
+            f"SELECT id AS offer_id, company, position, deadline AS date, NULL AS sheet_id, NULL AS version_id, '' AS name,"
+            f" {REPLIED} AS done"
             f" FROM offers WHERE deadline >= ? AND deadline < ? AND status IN {active_in}",
             (lo, hi, *ACTIVE_STATUSES),
         )
     ] + [
-        {**dict(r), "kind": "es"}
+        {**dict(r), "kind": "es", "done": False}
         for r in db.execute(
             "SELECT v.offer_id, o.company, o.position, v.deadline AS date, v.sheet_id, v.id AS version_id,"
             " s.title || ' · ' || v.name AS name"

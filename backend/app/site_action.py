@@ -15,7 +15,7 @@ from typing import Literal
 
 from .database import add_coded_event, get_db, now_iso
 from .outbox import Busy, dispatch_due, get_offer_row, outbox_dict, run_chrome
-from .schemas import can_move
+from .schemas import WAITING_LABELS, can_move
 from .sync import JOBS
 from .sync.base import RUNNING, claim_profile, release_profile
 from .sync.offer_action import APPROVE, REASONS, check_reasons, describe_reasons, takes_text
@@ -25,8 +25,8 @@ router = APIRouter(prefix="/api")
 ACTION_MODULE = "app.sync.offer_action"
 # site -> what can be done there, and the external_status of an offer that waits for an answer
 SITES = {
-    "offerbox": {"actions": ("approve", "decline"), "waiting": ("承認待ち", "再オファー", "保留")},
-    "techoffer": {"actions": ("approve", "decline"), "waiting": ("未回答", "保留")},
+    "offerbox": {"actions": ("approve", "decline"), "waiting": WAITING_LABELS["offerbox"]},
+    "techoffer": {"actions": ("approve", "decline"), "waiting": WAITING_LABELS["techoffer"]},
 }
 NEW_STATE = {  # (site, action) -> (external_status the site shows afterwards, status here)
     ("offerbox", "approve"): ("承認済み", "interviewing"),
