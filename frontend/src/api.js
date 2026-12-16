@@ -141,6 +141,7 @@ export const api = {
   getMediaAnalysis: (id) => request('GET', `/images/${id}/analysis`),
   analyzeMedia: (id, full = false) => request('POST', `/images/${id}/analyze${full ? '?full=1' : ''}`), // runs in the background: poll getMediaAnalysis
   stopMediaAnalysis: (id) => request('DELETE', `/images/${id}/analyze`),
+  reviewMedia: (id, full = false) => request('POST', `/images/${id}/review${full ? '?full=1' : ''}`), // 面试评分 of a video / audio: runs like analyzeMedia (poll getMediaAnalysis, stop with stopMediaAnalysis)
   // 人物像分析 of the 適性検査 screenshots of a group (groupId 0 = 未分组): {answers, result, error, images, job}; runs in the background
   getPersona: (offerId, groupId) => request('GET', `/offers/${offerId}/personas/${groupId ?? 0}`),
   analyzePersona: (offerId, groupId) => request('POST', `/offers/${offerId}/personas/${groupId ?? 0}`),
@@ -174,6 +175,7 @@ export const api = {
   getEsFileAnalysis: (id) => request('GET', `/es-files/${id}/analysis`), // the same AI 分析 as getMediaAnalysis
   analyzeEsFile: (id, full = false) => request('POST', `/es-files/${id}/analyze${full ? '?full=1' : ''}`),
   stopEsFileAnalysis: (id) => request('DELETE', `/es-files/${id}/analyze`),
+  reviewEsFile: (id, full = false) => request('POST', `/es-files/${id}/review${full ? '?full=1' : ''}`),
   listEntrySheets: () => request('GET', '/entry-sheets'),
   getEntrySheet: (id) => request('GET', `/entry-sheets/${id}`),
   createEntrySheet: (data) => request('POST', '/entry-sheets', data),

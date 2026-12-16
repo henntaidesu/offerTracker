@@ -220,7 +220,11 @@ CREATE TABLE IF NOT EXISTS es_file_analyses (
     result        TEXT,
     model         TEXT    NOT NULL DEFAULT '',
     error         TEXT,
-    created_at    TEXT    NOT NULL
+    created_at    TEXT    NOT NULL,
+    review        TEXT,
+    review_model  TEXT    NOT NULL DEFAULT '',
+    review_error  TEXT,
+    review_at     TEXT
 );
 
 -- 询问 AI of the offer detail page (offer_chat.py): the conversations of an offer (the list on the left), titled by their
@@ -342,7 +346,8 @@ CREATE TABLE IF NOT EXISTS offer_images (
 );
 
 -- 视频分析 of a video / audio file among the images (media.py): transcript is JSON [{start, end, text}] from the local speech
--- model, result JSON from the AI (NULL = not analyzed yet); error is JSON {code, params} of the last run when it failed
+-- model, result JSON from the AI (NULL = not analyzed yet); error is JSON {code, params} of the last run when it failed.
+-- review*: the 面试评分 of the same recording (interview.py), apart from the AI 分析: result JSON, model, error, when
 CREATE TABLE IF NOT EXISTS media_analyses (
     image_id      INTEGER PRIMARY KEY REFERENCES offer_images(id) ON DELETE CASCADE,
     transcript    TEXT,
@@ -352,7 +357,11 @@ CREATE TABLE IF NOT EXISTS media_analyses (
     result        TEXT,
     model         TEXT    NOT NULL DEFAULT '',
     error         TEXT,
-    created_at    TEXT    NOT NULL
+    created_at    TEXT    NOT NULL,
+    review        TEXT,
+    review_model  TEXT    NOT NULL DEFAULT '',
+    review_error  TEXT,
+    review_at     TEXT
 );
 
 -- 人物像分析 of the 適性検査 screenshots of a group of the 图片 tab (persona.py), group_id 0 = 未分组: answers is JSON
@@ -518,6 +527,13 @@ ES_QUESTION_MIGRATIONS = [
 EVENT_MIGRATIONS = [
     ("title_code", "TEXT"),
     ("title_params", "TEXT"),  # JSON object, or NULL
+]
+
+REVIEW_MIGRATIONS = [  # media_analyses and es_file_analyses
+    ("review", "TEXT"),
+    ("review_model", "TEXT NOT NULL DEFAULT ''"),
+    ("review_error", "TEXT"),
+    ("review_at", "TEXT"),
 ]
 
 
@@ -753,6 +769,11 @@ def init_db() -> None:
         migrate_chats(conn)
         if "asked" not in {r["name"] for r in conn.execute("PRAGMA table_info(interview_questions)")}:
             conn.execute("ALTER TABLE interview_questions ADD COLUMN asked INTEGER NOT NULL DEFAULT 0")
+        for table in ("media_analyses", "es_file_analyses"):  # 面试评分 (interview.py)
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for name, definition in REVIEW_MIGRATIONS:
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
             conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中

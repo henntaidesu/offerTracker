@@ -3191,12 +3191,17 @@ Below the summary is a row of pay cards. Amounts are shown in units of 万 (10,0
 
 | Card | Large text | Small text |
 |---|---|---|
-| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay found". When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay" |
+| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay found". When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay". When monthly pay was found, an "Hourly" line follows, plus an "Overtime hourly" line when there is fixed overtime; see below the table for how they are calculated |
 | Base pay + allowances | Base pay plus the allowances every new graduate gets each month as a fixed amount (excluding fixed overtime pay) | Comparison with the national new-grad average, for example "Master's graduates average 29.9万, +5%". This small text is green when it is at or above the average and red when below |
 | Bonus | How many months of pay the yearly bonus adds up to, for example "4.5 months"; "Unknown" if not found | "2 times a year" (only when the number of payments was found) |
 | Estimated first-year income | Monthly total × 12 + base pay × bonus months; "Unknown" when the bonus months or base pay are unknown | "Monthly total × 12 + bonus" |
 | Housing support | "2.0万/month" when a housing allowance amount was found; "Company housing" when only the company housing rent was found; "Not found" when neither was found | "Housing allowance", "Company housing rent 1.5万/month"; without an amount, "No amount found on any site. See Housing support below" |
 | vs. new-grad benchmark | The ratio of this company's yearly income (excluding fixed overtime pay) to the national new-grad benchmark, for example "108%". This card is missing when the base pay cannot be found | How the benchmark is calculated, for example "Master's graduates 29.9万 × 16 months"; "× 12 months" when the bonus months are unknown. The small text is green at 100% or above and red below |
+
+How the two hourly rates on the "Monthly total" card are calculated:
+
+- **Hourly** = (monthly total − fixed overtime pay) ÷ regular hours a month. Regular hours a month = (365 − annual holidays) × working hours a day ÷ 12; hover over the line to see the numbers used. Unknown annual holidays count as 120 days, and unstated daily hours as 8.
+- **Overtime hourly** = fixed overtime pay ÷ the hours it covers, for example "Overtime hourly ¥1,500 (÷ 30h)". It shows "Overtime hourly unknown" when only the hours or only the amount was found. When only the hours were found, "Hourly" is the monthly total ÷ (regular hours a month + fixed overtime hours).
 
 Below the cards are a few lines of small text:
 
@@ -3765,7 +3770,7 @@ Notes:
 
 #### Viewing the results
 
-The player window's title is the file name. On the left is the player, with the file name below it (click to open the original file in a new tab) and a "Group" drop-down (only if you have created groups). On the right is the analysis, on two tabs:
+The player window's title is the file name. On the left is the player, with the file name below it (click to open the original file in a new tab) and a "Group" drop-down (only if you have created groups). On the right is the analysis, on three tabs (the third, "Interview score", is described under [Interview score](#interview-score) below):
 
 ![Video analysis results (top half)](images/guide/ch10-media-result.png)
 
@@ -3802,6 +3807,26 @@ There are also two buttons at the top right:
 Analyzed videos are also used as reference material by company research: when you re-run research, the AI reads the summaries and key points of this company's analyzed videos.
 
 When you delete a video or audio file, its AI analysis is deleted with it (the delete confirmation says "The AI analysis of a video is deleted with it"); any analysis in progress stops.
+
+#### Interview score
+
+When the file is a recording of an interview you took part in (or a mock interview), the AI can score it as an interviewer would. A video not analyzed yet has an **"✦ Interview score"** button on the right (next to "✦ AI analysis"); for an analyzed one, switch to the **"Interview score"** tab and click **"✦ Score this interview"**. Videos and recordings among the "Other materials" of the ES page work the same way.
+
+- Without a transcript, the file is transcribed on this computer first; with one, it is scored right away. The score is saved apart from the "Analysis" tab, and neither overwrites the other.
+- For a company's video, what the app knows of the company (the posting, messages and mails, the analyses of its other videos, the timeline ...) goes along, to judge your motivation and fit; when its status is "Rejected", the AI also says whether this interview was likely the round you were turned down in.
+
+The score shows:
+
+- **The overall score** (0–100: green from 80, orange 65–79, red below 65), a one-line verdict and a summary.
+- **Skills**: conclusion first and logic, concreteness, answering the question asked, motivation and company knowledge, self-analysis and consistency, enthusiasm, Japanese and keigo, reverse questions; each 1–5 with the reasons (skills the recording does not show are left out).
+- **What fell short, and how to fix it**: worst first, quoting what you said, each with a fix; up to 6.
+- **Question by question**: each main question of the interviewer, the gist of your answer, its score and a comment; expand "A better answer" for a model answer.
+- **What went well** and **To prepare before the next interview**.
+
+Times (such as 3:25) can be clicked to jump to that point of the video. The number on the tab is the overall score. **"↻ Score again"** at the top right keeps the transcript and only has the AI score it again.
+
+> [!NOTE]
+> Speech recognition tells no speakers apart: the AI works out from the content which lines are the interviewer's questions and which are your answers, and fillers like "eto" or "ano" are mostly dropped. So only what was said is scored, not expressions, eye contact, tone or fillers. When the recording is not an interview (a company briefing, say), the AI says so and gives no score.
 
 ### 10-6. Automatic processing
 

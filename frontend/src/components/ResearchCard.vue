@@ -5,6 +5,7 @@ import { api } from '../api'
 import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import { aiProviderName, formatDateTime, formatSalary, scoreColor } from '../constants'
+import { hourlyPay } from '../hourlyPay'
 import CiteText from './CiteText.vue'
 import ResearchChat from './ResearchChat.vue'
 import ResearchLog from './ResearchLog.vue'
@@ -257,6 +258,27 @@ const employmentGroups = computed(() =>
 // formatSalary gives 万 (zh / ja) or K (en), the same as the offer list
 const man = (n) => (n == null ? '—' : formatSalary({ salary_min: n, salary_max: n }))
 const pct = (r) => `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)}%`
+const yen = (n) => t('researchCard.money.yen', { n: Math.round(n).toLocaleString('en-US') })
+// the monthly total as hourly pay, with the fixed overtime's own rate; the tooltip shows how the hours were worked out
+const hourlyLines = computed(() => {
+  const h = hourlyPay(report.value)
+  if (!h) return []
+  const key = h.mixed ? 'hourlyMixed' : h.hasOvertime ? 'hourlyNormal' : 'hourly'
+  const title = [
+    t('researchCard.money.hoursFormula', { days: h.holidays, perDay: Number(h.perDay.toFixed(2)), hours: Math.round(h.monthHours) }),
+    h.holidaysAssumed ? t('researchCard.money.holidaysAssumed', { days: h.holidays }) : '',
+    h.perDayAssumed ? t('researchCard.money.perDayAssumed', { perDay: h.perDay }) : '',
+  ].filter(Boolean).join('\n')
+  const lines = [{ text: t(`researchCard.money.${key}`, { amount: yen(h.hourly), hours: Math.round(h.hours), ot: h.overtimeHours }), title }]
+  if (h.hasOvertime) {
+    lines.push({
+      text: h.overtimeHourly != null
+        ? t('researchCard.money.overtimeHourly', { amount: yen(h.overtimeHourly), ot: h.overtimeHours })
+        : t('researchCard.money.overtimeHourlyUnknown'),
+    })
+  }
+  return lines
+})
 const moneyCards = computed(() => {
   const p = report.value?.pay
   const a = report.value?.salary_analysis
@@ -275,6 +297,7 @@ const moneyCards = computed(() => {
         })
         : p.fixed_overtime_hours ? t('researchCard.money.overtimeHoursOnly', { h: p.fixed_overtime_hours })
           : known ? t('researchCard.money.noOvertime') : t('researchCard.money.salaryUnknown'),
+      lines: hourlyLines.value,
       tone: known ? '' : 'muted',
     },
     {
@@ -442,6 +465,7 @@ const texts = computed(() => [
             <div class="mlabel">{{ c.label }}</div>
             <div class="mvalue num">{{ c.value }}</div>
             <div v-if="c.sub" class="msub">{{ c.sub }}</div>
+            <div v-for="l in c.lines" :key="l.text" class="msub num" :title="l.title">{{ l.text }}</div>
           </div>
         </div>
         <div class="muted small msrc">

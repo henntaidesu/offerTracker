@@ -27,8 +27,8 @@ const { t } = useI18n()
 
 const POLL_MS = 1500
 const calls = props.es
-  ? { url: api.esFileUrl, open: api.openEsFile, save: api.saveEsFileContent, get: api.getEsFileAnalysis, analyze: api.analyzeEsFile, stop: api.stopEsFileAnalysis }
-  : { url: api.imageUrl, open: api.openImage, save: api.saveImageContent, get: api.getMediaAnalysis, analyze: api.analyzeMedia, stop: api.stopMediaAnalysis }
+  ? { url: api.esFileUrl, open: api.openEsFile, save: api.saveEsFileContent, get: api.getEsFileAnalysis, analyze: api.analyzeEsFile, stop: api.stopEsFileAnalysis, review: api.reviewEsFile }
+  : { url: api.imageUrl, open: api.openImage, save: api.saveImageContent, get: api.getMediaAnalysis, analyze: api.analyzeMedia, stop: api.stopMediaAnalysis, review: api.reviewMedia }
 
 const player = ref(null)
 const analysis = ref(null) // GET /images/{id}/analysis
@@ -51,6 +51,10 @@ const inline = computed(() => kind.value === 'pdf' || kind.value === 'text') // 
 // a picture or a document: one AI call, its result carries the text read (no transcript, no timestamps)
 const textual = computed(() => isImage.value || isDocument.value)
 const textLabel = computed(() => (isDocument.value ? 'entrySheet.files.tabText' : 'offerDetail.media.tabText'))
+// 面试评分 (interview.py): a recording of an interview scored as an interviewer would, apart from its AI 分析
+const review = computed(() => analysis.value?.review)
+const reviewErrorText = computed(() => analysis.value?.review_error && codeMessage(analysis.value.review_error.code, analysis.value.review_error.params))
+const grade = (score) => (score == null ? '' : score >= 80 ? 'good' : score >= 65 ? 'fair' : 'poor')
 
 const editable = computed(() => !!editKind(props.media.mime))
 const editing = ref(false)
@@ -80,7 +84,8 @@ async function load() {
   try {
     const was = analysis.value
     analysis.value = await calls.get(props.media.id)
-    if (was?.job && !analysis.value.job && analysis.value.result) {
+    if (was?.job?.kind === 'review' && !analysis.value.job) tab.value = 'review'
+    else if (was?.job && !analysis.value.job && analysis.value.result) {
       emit('analyzed', props.media.id)
       if (props.offer) loadAnalysis(props.offer.id) // its to-dos were just added
     }
@@ -120,11 +125,26 @@ async function analyze(full = false) {
   }
 }
 
+// full: transcribe again first; the review is saved apart, the AI 分析 stays as it is
+async function startReview(full = false) {
+  starting.value = true
+  try {
+    analysis.value = await calls.review(props.media.id, full)
+    toast(t('offerDetail.review.started'))
+    tab.value = 'review'
+    load()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    starting.value = false
+  }
+}
+
 async function stop() {
   try {
     analysis.value = await calls.stop(props.media.id)
     // the AI call cannot be cut off: the run ends when it answers, and that answer is not saved
-    toast(t(analysis.value.job?.stage === 'analyze' ? 'offerDetail.media.stopping' : 'offerDetail.media.stopped'))
+    toast(t(['analyze', 'review'].includes(analysis.value.job?.stage) ? 'offerDetail.media.stopping' : 'offerDetail.media.stopped'))
     load()
   } catch (e) {
     toast(e.message, 'err')
@@ -211,13 +231,19 @@ async function copyTranscript() {
         <!-- nothing analyzed yet -->
         <div v-else-if="!result && !transcript.length" class="start">
           <p v-if="errorText" class="error">{{ $t('offerDetail.media.failed') }}：{{ errorText }}</p>
+          <p v-if="reviewErrorText" class="error">{{ $t('offerDetail.review.failed') }}：{{ reviewErrorText }}</p>
           <p class="muted small">
             {{ isDocument ? $t('entrySheet.files.docIntro')
               : isImage ? $t(es ? 'entrySheet.files.imageIntro' : 'offerDetail.media.imageIntro')
               : $t('offerDetail.media.intro', { model: whisperModel || '…' }) }}
             <template v-if="es">{{ $t('entrySheet.files.aiNote') }}</template>
           </p>
-          <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
+          <div class="start-ops">
+            <button class="btn primary" :disabled="starting" @click="analyze()">✦ {{ $t('offerDetail.media.analyze') }}</button>
+            <button v-if="!textual" class="btn" :disabled="starting" :title="$t('offerDetail.review.buttonTitle')" @click="startReview()">
+              ✦ {{ $t('offerDetail.review.button') }}
+            </button>
+          </div>
         </div>
 
         <template v-else>
@@ -232,8 +258,16 @@ async function copyTranscript() {
               <button v-else type="button" :class="{ on: tab === 'transcript' }" @click="tab = 'transcript'">
                 {{ $t('offerDetail.media.tabTranscript') }} <span class="num muted">{{ transcript.length }}</span>
               </button>
+              <button v-if="!textual" type="button" :class="{ on: tab === 'review' }" @click="tab = 'review'">
+                {{ $t('offerDetail.review.tab') }} <span v-if="review?.interview && review.score != null" class="num muted">{{ review.score }}</span>
+              </button>
             </div>
-            <div v-if="textual" class="actions">
+            <div v-if="tab === 'review'" class="actions">
+              <button v-if="review" class="btn sm" :disabled="starting || !transcript.length" :title="$t('offerDetail.review.reviewAgainHint')" @click="startReview()">
+                ↻ {{ $t('offerDetail.review.reviewAgain') }}
+              </button>
+            </div>
+            <div v-else-if="textual" class="actions">
               <button class="btn sm" :disabled="starting" @click="analyze()">↻ {{ $t('offerDetail.media.reanalyze') }}</button>
             </div>
             <div v-else class="actions">
@@ -297,6 +331,85 @@ async function copyTranscript() {
                   ? $t('offerDetail.media.metaImage', { model: analysis.model, time: formatFullTime(analysis.created_at) })
                   : $t('offerDetail.media.meta', { whisper: analysis.whisper_model, model: analysis.model, time: formatFullTime(analysis.created_at) }) }}
               </p>
+            </template>
+          </div>
+
+          <div v-else-if="tab === 'review'" class="result">
+            <p v-if="reviewErrorText" class="error">{{ $t('offerDetail.review.failed') }}：{{ reviewErrorText }}</p>
+            <div v-if="!review" class="start">
+              <p class="muted small">{{ $t(offer ? 'offerDetail.review.intro' : 'offerDetail.review.introEs') }}</p>
+              <button class="btn primary" :disabled="starting" @click="startReview()">✦ {{ $t('offerDetail.review.start') }}</button>
+            </div>
+            <p v-else-if="!review.interview" class="muted">{{ $t('offerDetail.review.notInterview') }}</p>
+            <template v-else>
+              <div class="score-head">
+                <div class="score" :class="grade(review.score)">
+                  <b class="num">{{ review.score ?? '—' }}</b><span class="muted small">/100</span>
+                </div>
+                <div class="verdict">
+                  <b v-if="review.verdict">{{ review.verdict }}</b>
+                  <p>{{ review.summary }}</p>
+                </div>
+              </div>
+              <section v-if="review.dimensions.length">
+                <h4>{{ $t('offerDetail.review.dimensions') }}</h4>
+                <ul class="dims">
+                  <li v-for="(d, i) in review.dimensions" :key="i">
+                    <div class="dim-head">
+                      <b>{{ d.name }}</b>
+                      <span v-if="d.score" class="meter" :aria-label="`${d.score} / 5`"><i v-for="n in 5" :key="n" :class="{ on: n <= d.score }" /></span>
+                      <span v-if="d.score" class="num muted small">{{ d.score }}/5</span>
+                    </div>
+                    <div v-if="d.detail" class="detail">{{ d.detail }}</div>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="review.weaknesses.length" class="weak">
+                <h4>{{ $t('offerDetail.review.weaknesses') }}</h4>
+                <ul class="points">
+                  <li v-for="(w, i) in review.weaknesses" :key="i">
+                    <button v-if="w.at != null" class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(w.at)">{{ w.time }}</button>
+                    <div>
+                      <div><b>{{ w.title }}</b><span v-if="w.detail"> — {{ w.detail }}</span></div>
+                      <div v-if="w.fix" class="fix">{{ $t('offerDetail.review.fix') }}{{ w.fix }}</div>
+                    </div>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="review.qa.length">
+                <h4>{{ $t('offerDetail.review.qa') }}</h4>
+                <ul class="points qa">
+                  <li v-for="(q, i) in review.qa" :key="i">
+                    <button v-if="q.at != null" class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(q.at)">{{ q.time }}</button>
+                    <div class="qa-body">
+                      <div class="dim-head">
+                        <b>{{ q.question }}</b>
+                        <span v-if="q.score" class="meter" :aria-label="`${q.score} / 5`"><i v-for="n in 5" :key="n" :class="{ on: n <= q.score }" /></span>
+                      </div>
+                      <div v-if="q.answer" class="detail">{{ $t('offerDetail.review.answer') }}{{ q.answer }}</div>
+                      <div v-if="q.comment">{{ q.comment }}</div>
+                      <details v-if="q.better" class="better">
+                        <summary>{{ $t('offerDetail.review.better') }}</summary>
+                        <p>{{ q.better }}</p>
+                      </details>
+                    </div>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="review.strengths.length">
+                <h4>{{ $t('offerDetail.review.strengths') }}</h4>
+                <ul class="points">
+                  <li v-for="(s, i) in review.strengths" :key="i">
+                    <button v-if="s.at != null" class="time num" :title="$t('offerDetail.media.seekHint')" @click="seek(s.at)">{{ s.time }}</button>
+                    <div><b>{{ s.title }}</b><span v-if="s.detail"> — {{ s.detail }}</span></div>
+                  </li>
+                </ul>
+              </section>
+              <section v-if="review.next.length">
+                <h4>{{ $t('offerDetail.review.next') }}</h4>
+                <ul class="list"><li v-for="(x, i) in review.next" :key="i">{{ x }}</li></ul>
+              </section>
+              <p class="meta muted">{{ $t('offerDetail.review.meta', { model: analysis.review_model, time: formatFullTime(analysis.review_at) }) }}</p>
             </template>
           </div>
 
@@ -399,5 +512,28 @@ section h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-2); font-weight
 .tr-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
 .tr-head .btn { margin-left: auto; }
 .line { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+
+.start-ops { display: flex; gap: 8px; flex-wrap: wrap; }
+.score-head { display: flex; gap: 14px; align-items: flex-start; }
+.score { flex: none; display: flex; align-items: baseline; gap: 2px; padding: 6px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.score b { font-size: 28px; line-height: 1.1; }
+.score.good b { color: var(--ok); }
+.score.fair b { color: var(--warn); }
+.score.poor b { color: var(--danger); }
+.verdict { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.verdict p { margin: 0; }
+.dims { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.dim-head { display: flex; align-items: center; gap: 10px; }
+.meter { display: inline-flex; gap: 3px; margin-left: auto; flex: none; }
+.meter i { width: 16px; height: 6px; border-radius: 3px; background: var(--surface-3); }
+.meter i.on { background: var(--accent); }
+.detail { color: var(--text-2); }
+.weak { padding: 10px 12px; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--danger-soft); }
+.fix { margin-top: 2px; color: var(--text); }
+.qa li { padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.qa li:last-child { border-bottom: 0; }
+.qa-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.better summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+.better p { margin: 4px 0 0; white-space: pre-wrap; }
 .ocr { margin: 0; white-space: pre-wrap; word-break: break-word; }
 </style>

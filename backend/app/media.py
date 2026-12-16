@@ -190,7 +190,8 @@ _gpu_ok: bool | None = None  # None until the first load tries the GPU; False ke
 
 
 def job_state(image_id: int, source: str = "offer") -> dict | None:
-    """{stage: queued | download | load | transcribe | analyze | read (a picture), progress: 0..1 or None} of the run under way."""
+    """{stage: queued | download | load | transcribe | analyze | read (a picture) | review (面试评分), progress: 0..1 or None,
+    kind: analysis | review} of the run under way."""
     with _jobs_lock:
         job = _jobs.get((source, image_id))
         if job is None:
@@ -200,7 +201,7 @@ def job_state(image_id: int, source: str = "offer") -> dict | None:
         folder = WHISPER_DIR / job["model"]
         got = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if folder.is_dir() else 0
         progress = min(got / (WHISPER_MODELS[job["model"]] * 1024 * 1024), 0.99)
-    return {"stage": stage, "progress": progress, "model": job["model"]}
+    return {"stage": stage, "progress": progress, "model": job["model"], "kind": job["kind"]}
 
 
 def _stage(job: dict, stage: str, progress: float | None = None) -> None:
@@ -468,6 +469,29 @@ def read_picture(db: sqlite3.Connection, image: dict, company: str, lang: str, s
     return result
 
 
+def transcript_of(db: sqlite3.Connection, key: tuple[str, int], image: dict, company: str, job: dict,
+                  full: bool) -> tuple[list[dict], str, float]:
+    """The saved transcript of a video, else (or with full) a new one, saved -> (transcript, language, duration)."""
+    saved = saved_analysis(db, key[1], key[0])
+    # an empty transcript (nothing recognized last time) is transcribed again rather than failing for good
+    if full or saved is None or not saved["transcript"]:
+        while not _transcribing.acquire(timeout=0.5):  # queued: a stop takes effect while it waits, too
+            if job["cancel"].is_set():
+                raise Cancelled
+        try:
+            transcript, language, duration = transcribe(IMAGES_DIR / image["filename"], job["model"], company, job)
+        finally:
+            _transcribing.release()
+        # an earlier analysis stays until the new one is saved: a stop (or failure) in the AI step does not lose it
+        _save(db, key, transcript=json.dumps(transcript, ensure_ascii=False), language=language, duration=duration,
+              whisper_model=job["model"], error=None, **({} if transcript else {"result": None}))
+    else:
+        transcript, language, duration = saved["transcript"], saved["language"], saved["duration"]
+    if not transcript:
+        raise MediaError("media.no_speech")
+    return transcript, language, duration
+
+
 def _run(key: tuple[str, int], job: dict, lang: str, full: bool) -> None:
     source, image_id = key
     es = source == "es"  # 其他资料 of the entry sheet page: no company, no to-dos
@@ -489,23 +513,7 @@ def _run(key: tuple[str, int], job: dict, lang: str, full: bool) -> None:
             _stage(job, "read")
             read_picture(db, image, company, lang, source, job)
             return
-        saved = saved_analysis(db, image_id, source)
-        # an empty transcript (nothing recognized last time) is transcribed again rather than failing for good
-        if full or saved is None or not saved["transcript"]:
-            while not _transcribing.acquire(timeout=0.5):  # queued: a stop takes effect while it waits, too
-                if job["cancel"].is_set():
-                    raise Cancelled
-            try:
-                transcript, language, duration = transcribe(IMAGES_DIR / image["filename"], job["model"], company, job)
-            finally:
-                _transcribing.release()
-            # an earlier analysis stays until the new one is saved: a stop (or failure) in the AI step does not lose it
-            _save(db, key, transcript=json.dumps(transcript, ensure_ascii=False), language=language, duration=duration,
-                  whisper_model=job["model"], error=None, **({} if transcript else {"result": None}))
-        else:
-            transcript, language, duration = saved["transcript"], saved["language"], saved["duration"]
-        if not transcript:
-            raise MediaError("media.no_speech")
+        transcript, language, duration = transcript_of(db, key, image, company, job, full)
         _stage(job, "analyze")
         result, model = summarize(company, image["name"], transcript, language, duration, lang, ES_PROMPT if es else PROMPT)
         if job["cancel"].is_set():  # stopped while the AI was answering: its answer is dropped
@@ -536,13 +544,17 @@ def _fail(db: sqlite3.Connection, key: tuple[str, int], error: dict) -> None:
         pass  # the file was deleted meanwhile
 
 
-def start(image_id: int, lang: str, full: bool, whisper_model: str, source: str = "offer") -> None:
+def start(image_id: int, lang: str, full: bool, whisper_model: str, source: str = "offer", run=None,
+          kind: str = "analysis") -> None:
+    """run: what the background thread does (default _run, the AI 分析; interview.py passes its 面试评分), kind names it
+    for the viewer. One run per file at a time, whichever it is: both may transcribe it."""
     key = (source, image_id)
     with _jobs_lock:
         if key in _jobs:
             raise HTTPException(409, detail={"code": "media.running"})
-        job = _jobs[key] = {"stage": "queued", "progress": None, "model": whisper_model, "cancel": threading.Event()}
-    threading.Thread(target=_run, args=(key, job, lang, full), daemon=True).start()
+        job = _jobs[key] = {"stage": "queued", "progress": None, "model": whisper_model, "kind": kind,
+                            "cancel": threading.Event()}
+    threading.Thread(target=run or _run, args=(key, job, lang, full), daemon=True).start()
 
 
 def cancel(image_id: int, source: str = "offer") -> None:
@@ -570,18 +582,20 @@ def saved_analysis(db: sqlite3.Connection, image_id: int, source: str = "offer")
     if row is None:
         return None
     out = dict(row)
-    for key in ("transcript", "result", "error"):
+    for key in ("transcript", "result", "error", "review", "review_error"):
         out[key] = json.loads(out[key]) if out[key] else None
     out.pop(column)
     return out
 
 
 def read(db: sqlite3.Connection, image_id: int, source: str = "offer") -> dict:
-    """{transcript, language, duration, whisper_model, result, model, error, created_at} as saved (all null before the first
-    run) plus job: the run under way ({stage, progress, model}) or null."""
+    """{transcript, language, duration, whisper_model, result, model, error, created_at, review, review_model, review_error,
+    review_at} as saved (all null before the first run; review* = the 面试评分 of interview.py) plus job: the run under way
+    ({stage, progress, model, kind}) or null."""
     fetch_media(db, image_id, source)
     saved = saved_analysis(db, image_id, source) or dict.fromkeys(
-        ("transcript", "language", "duration", "whisper_model", "result", "model", "error", "created_at"))
+        ("transcript", "language", "duration", "whisper_model", "result", "model", "error", "created_at",
+         "review", "review_model", "review_error", "review_at"))
     return {**saved, "job": job_state(image_id, source)}
 
 

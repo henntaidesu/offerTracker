@@ -38,6 +38,7 @@ from .gmail_sync import last_error as gmail_sync_error
 from .gmail_sync import start_gmail_sync, stop_gmail_sync
 from .media import cancel as cancel_media
 from .media import router as media_router
+from .interview import router as interview_router
 from .persona import router as persona_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
@@ -100,6 +101,7 @@ app.include_router(site_action_router)
 app.include_router(analyze_router)
 app.include_router(media_router)
 app.include_router(persona_router)
+app.include_router(interview_router)
 app.include_router(ai_router)
 app.include_router(slack_router)
 app.add_middleware(
