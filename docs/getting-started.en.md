@@ -3191,17 +3191,19 @@ Below the summary is a row of pay cards. Amounts are shown in units of 万 (10,0
 
 | Card | Large text | Small text |
 |---|---|---|
-| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay found". When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay". When monthly pay was found, an "Hourly" line follows, plus an "Overtime hourly" line when there is fixed overtime; see below the table for how they are calculated |
-| Base pay + allowances | Base pay plus the allowances every new graduate gets each month as a fixed amount (excluding fixed overtime pay) | Comparison with the national new-grad average, for example "Master's graduates average 29.9万, +5%". This small text is green when it is at or above the average and red when below |
+| Monthly total | The new-grad monthly pay for your education level (including fixed overtime pay) | "Incl. fixed overtime pay 4.5万 (30h)", "Includes 30h fixed overtime, amount not public" or "No fixed overtime pay found". When monthly pay cannot be found, the large text shows "Unknown" and the small text shows "No site discloses the new-grad starting pay" |
+| Hourly pay | The monthly total (excluding fixed overtime pay) as an amount per hour, for example "¥1,295"; "Unknown" when monthly pay cannot be found | "Excl. fixed overtime pay" when there is fixed overtime pay; "Incl. 20h fixed overtime" when only the overtime hours were found. See below the table for how it is calculated |
+| Overtime hourly pay | The fixed overtime pay as an amount per hour, for example "¥1,625"; "Unknown" when the amount or the hours are not public. This card is missing when there is no fixed overtime | The reason when it shows "Unknown": "20h fixed overtime, amount not public" or "Fixed overtime pay ¥52K, hours not public" |
+| Base pay + allowances | Base pay plus the allowances every new graduate gets each month as a fixed amount (excluding fixed overtime pay) | How much of it is allowances, for example "Allowances ¥30K"; "No fixed allowances" when there are none and "Allowances not found" when nothing was found |
 | Bonus | How many months of pay the yearly bonus adds up to, for example "4.5 months"; "Unknown" if not found | "2 times a year" (only when the number of payments was found) |
-| Estimated first-year income | Monthly total × 12 + base pay × bonus months; "Unknown" when the bonus months or base pay are unknown | "Monthly total × 12 + bonus" |
-| Housing support | "2.0万/month" when a housing allowance amount was found; "Company housing" when only the company housing rent was found; "Not found" when neither was found | "Housing allowance", "Company housing rent 1.5万/month"; without an amount, "No amount found on any site. See Housing support below" |
-| vs. new-grad benchmark | The ratio of this company's yearly income (excluding fixed overtime pay) to the national new-grad benchmark, for example "108%". This card is missing when the base pay cannot be found | How the benchmark is calculated, for example "Master's graduates 29.9万 × 16 months"; "× 12 months" when the bonus months are unknown. The small text is green at 100% or above and red below |
+| Estimated first-year income | Monthly total × 12 + base pay × bonus months; "Unknown" when the bonus months or base pay are unknown | None |
+| Housing support | "2.0万/month" when a housing allowance amount was found; "Company housing" when only the company housing rent was found; "Not found" when neither was found | "Housing allowance", "Company housing rent 1.5万/month"; nothing without an amount |
+| vs. new-grad benchmark | The ratio of this company's yearly income (excluding fixed overtime pay) to the national new-grad benchmark, for example "108%". This card is missing when the base pay cannot be found | None |
 
-How the two hourly rates on the "Monthly total" card are calculated:
+The two hourly rates are calculated separately:
 
-- **Hourly** = (monthly total − fixed overtime pay) ÷ regular hours a month. Regular hours a month = (365 − annual holidays) × working hours a day ÷ 12; hover over the line to see the numbers used. Unknown annual holidays count as 120 days, and unstated daily hours as 8.
-- **Overtime hourly** = fixed overtime pay ÷ the hours it covers, for example "Overtime hourly ¥1,500 (÷ 30h)". It shows "Overtime hourly unknown" when only the hours or only the amount was found. When only the hours were found, "Hourly" is the monthly total ÷ (regular hours a month + fixed overtime hours).
+- **Hourly pay** = (monthly total − fixed overtime pay) ÷ regular hours a month. Regular hours a month = (365 − annual holidays) × working hours a day ÷ 12; hover over the "Hourly pay" card to see the numbers used. Unknown annual holidays count as 120 days, and unstated daily hours as 8.
+- **Overtime hourly pay** = fixed overtime pay ÷ the hours it covers. When only the hours were found and not the amount, "Hourly pay" is the monthly total ÷ (regular hours a month + fixed overtime hours).
 
 Below the cards are a few lines of small text:
 
@@ -3260,6 +3262,7 @@ Additional notes:
 - When both the paid leave rate and paid leave days are found, only the rate is used; when both 3-year turnover and annual turnover are found, only 3-year turnover is used, so the same thing is not counted twice.
 - For the review rating, the company-wide overall rating on OpenWork takes priority: if an OpenWork page was read, it is used; only otherwise is another review site's rating used. The reason states which site it came from.
 - When the job posting states annual holidays or average monthly overtime (job postings synced from OfferBox), the figures in the job posting are used directly.
+- When the company name is followed by a division (for example "株式会社〇〇　△△事業部"), the legal entity's name "株式会社〇〇" is searched as well. Numbers the division does not publish itself are taken from the same legal entity as a whole or its other divisions, and are scored too. The cards and scores concerned are marked "Same company, reference", and a line below the cards says which numbers they are. They are not the division's official terms, so confirm them in the interview.
 - Every other number has to pass the "Number check" above; numbers that cannot be verified are not scored.
 
 #### How the salary score is calculated
@@ -3343,6 +3346,8 @@ Below the score items come these sections in order. Anything that could not be f
 
 - **AI conversation**: collapsed by default, with "Everything sent to (AI name) for this report, its reasoning and its answers" next to the heading. Click the heading to expand it ("Loading…" appears first). Inside is every AI exchange of this research run, and below it is a **View the full AI log** button that opens the "Research AI log" window described below.
 - **Sources** (with "Green marks the official company site; gray marks pages with no usable information" next to the heading): every web page read in this research run, in number order. The number box is green for the official site, blue for other useful pages, and gray for pages with no usable information. Each row has the number, the page title (click to open it in a new tab) and the page type: Official site, Graduate recruiting, Mid-career recruiting, Reviews, News, Database or Other. It may also show:
+  - "same legal entity": appears only when the company name includes a division; the page is about the legal entity as a whole or another division.
+  - "fetch timed out", "fetch refused: HTTP 403" or "fetch failed: …": the app could not open this page itself and only has the summary from the search results. When no page of the official site could be opened, "The official site … could not be fetched this time (…)" appears above the list; try researching again later.
   - "search summary only": this entry's content is not the original page but the search AI's account of it (only appears when researching with ChatGPT). It is less reliable, and its numbers are not used in the scores.
   - "5 facts": the number of facts extracted from this page.
 

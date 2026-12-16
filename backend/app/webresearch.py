@@ -10,6 +10,8 @@ import hashlib
 import http.client
 import json
 import re
+import socket
+import ssl
 import time
 import unicodedata
 import urllib.error
@@ -65,6 +67,20 @@ def degree_queries(degree: str | None) -> list[tuple[str, str]]:
 
 def focus_keys(degree: str | None) -> list[str]:
     return FOCUS_KEYS + DEGREE_WORDS.get(degree or "", [])
+
+
+# topics a division (split_division) rarely has pages of its own for: searched under the legal entity's name as well
+LEGAL_TOPICS = {"待遇", "住房", "工作", "人员", "晋升", "口碑"}
+
+
+def company_queries(company: str, degree: str | None) -> list[tuple[str, str]]:
+    """(topic, query) of the general search. The legal entity's queries carry their own topic names, so _choose keeps
+    places for their pages next to the division's."""
+    queries = degree_queries(degree)
+    out = [(topic, q.format(c=company)) for topic, q in queries]
+    if split := split_division(company):
+        out += [(topic + "（法人）", q.format(c=split[0])) for topic, q in queries if topic in LEGAL_TOPICS]
+    return out
 
 
 # searched on the official site once it is known ({site} = its domain): recruit pages there often render with
@@ -124,6 +140,7 @@ OFFICIAL_PRIORITY = [
     r"事業|business|service|サービス|製品|product",
     r"IR|決算|業績|financ",
 ]
+OWN_PRIORITY = 4  # a division's own pages go first up to this rank (its service and IR pages do not)
 RECRUIT_PAGE = re.compile(r"recruit|saiyo|採用|新卒|newgrad|freshers|career", re.I)
 # product catalogue pages, whatever words their paths share with the ones above (/solution/needs/data/)
 PRODUCT_PAGE = re.compile(r"solution|product|製品|ソリューション", re.I)
@@ -164,6 +181,28 @@ def name_variants(company: str) -> list[str]:
     return sorted({v for v in [core, *parts] if len(v) >= 3 or (v == core and len(v) >= 2)}, key=len, reverse=True)
 
 
+# words after the company name that belong to it, not to a division of it ('株式会社〇〇 ジャパン')
+NOT_DIVISION = re.compile(r"^(?:ジャパン|日本|ホールディングス|グループ|グループ本社|本社)$")
+
+
+def split_division(company: str) -> tuple[str, str] | None:
+    """(legal entity, division) of a name that has a division (社内カンパニー, 事業部) after the legal entity:
+    '株式会社テクノプロ　コンサルティング・パートナーズ' -> ('株式会社テクノプロ', 'コンサルティング・パートナーズ').
+    A division publishes little of its own (初任給, 離職率, reviews): those are looked up for the legal entity too.
+    None for every other name: 'ローランド ディー.ジー.株式会社' (the legal form is in the last part),
+    '株式会社Works Human Intelligence' (a Latin name with spaces)."""
+    parts = [p for p in re.split(r"[\s\u3000]+", company.strip()) if p]
+    if len(parts) > 1 and not core_name(parts[0]):
+        parts[:2] = [parts[0] + parts[1]]  # '株式会社 〇〇 △△事業部'
+    if len(parts) < 2:
+        return None
+    legal, division = parts[0], " ".join(parts[1:])
+    if (not re.search(LEGAL_FORMS, legal) or re.search(LEGAL_FORMS, division) or len(core_name(legal)) < 2
+            or len(core_name(division)) < 3 or core_name(division).isascii() or NOT_DIVISION.match(core_name(division))):
+        return None
+    return legal, division
+
+
 def mentions(company: str, *texts: str) -> bool:
     squashed = "".join(_squash(t) for t in texts)
     return any(_name_in(v, squashed) for v in name_variants(company))
@@ -198,6 +237,37 @@ def _get(url: str, data: bytes | None = None) -> tuple[str, str]:
         return final, raw.decode(charset, "replace")
     except LookupError:
         return final, raw.decode("utf-8", "replace")
+
+
+RETRY_PAUSE = 1.5  # seconds before a page that was throttled or cut off is asked for again
+
+
+def _get_again(url: str) -> tuple[str, str]:
+    """_get, tried once more when the server was busy or dropped the connection. Not after a timeout (20 s are gone
+    already), a plain refusal (403, 404 ...), an unknown host (example.co.jp where only www. exists) or a bad certificate."""
+    try:
+        return _get(url)
+    except urllib.error.HTTPError as e:
+        if e.code not in (408, 429) and e.code < 500:
+            raise
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.gaierror, ssl.SSLCertVerificationError)):
+            raise
+    except TimeoutError:
+        raise
+    except (http.client.HTTPException, OSError):
+        pass
+    time.sleep(RETRY_PAUSE)
+    return _get(url)
+
+
+def fetch_error(e: Exception) -> dict:
+    """Why a page could not be fetched, as a code the frontend translates."""
+    if isinstance(e, urllib.error.HTTPError):
+        return {"code": "research.fetch_http", "params": {"status": e.code}}
+    if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+        return {"code": "research.fetch_timeout", "params": {}}
+    return {"code": "research.fetch_failed", "params": {"reason": str(getattr(e, "reason", None) or e)[:120]}}
 
 
 SEARCH_COUNT = 10  # results per query
@@ -346,7 +416,8 @@ def _longer(fetched: tuple[str, str], hit: tuple[str, str] | None) -> tuple[str,
 # company, all mid-career) would otherwise fill every place and push out the few new-grad pages
 MAX_PER_SITE = 6
 # query parameters that only say where a link was clicked: the same page under them is one page
-TRACKING_PARAM = re.compile(r"^(?:utm_\w*|recommendid|arearoute|fr|from|ref|referr?er|src|trk|gclid|fbclid|yclid|_ga)$", re.I)
+TRACKING_PARAM = re.compile(
+    r"^(?:utm_\w*|recommendid|arearoute|site_preference|fr|from|ref|referr?er|src|trk|gclid|fbclid|yclid|_ga)$", re.I)
 
 
 def _canon(url: str) -> str:
@@ -483,23 +554,58 @@ def find_official(company: str, results: list[tuple[int, str, str]]) -> str | No
     return min(votes, key=lambda h: (-len({u for _, u in votes[h]}), -len(votes[h]), min(r for r, _ in votes[h])))
 
 
-def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]], progress=None) -> list[dict]:
+def division_path(division: str, site: str, found: list[tuple[str, str]]) -> str | None:
+    """Where on the legal entity's site a division has its own pages ('technopro.com/cp/', 'cp.example.co.jp/'): the
+    place with the most pages whose title names the division, at least two (a news item names it too).
+    found: [(url, title)] of the search results."""
+    name, pages = core_name(division), {}
+    for url, title in found:
+        if _site(_host(url)) != site or name not in _squash(title) or SKIP_FILES.search(url.split("#")[0]):
+            continue
+        host, parts = _host(url), [p for p in urllib.parse.urlsplit(url).path.split("/") if p]
+        place = f"{host}/" if host != site else f"{host}/{parts[0]}/" if parts else None
+        if place and not OFFICIAL_SKIP.search(place):
+            pages.setdefault(place, set()).add(url.split("#")[0].rstrip("/"))
+    best = max(pages, key=lambda p: len(pages[p]), default=None)
+    return best if best and len(pages[best]) >= 2 else None
+
+
+# a search result's text stands in for an official page that could not be fetched from this length on
+# (ChatGPT's results carry 200 characters at most, a fetched page has to have more than that)
+MIN_PAGE_CHARS, MIN_HIT_CHARS = 200, 40
+
+
+def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]], progress=None,
+                   own_path: str | None = None, errors: dict[str, dict] | None = None) -> list[dict]:
     """Breadth-first over the official site (any subdomain of `site`) from its top page and the seed
     pages, following only company / business / recruit / welfare links. hits: search-result texts by url,
-    used where they are longer than what the fetch got."""
+    used where they are longer than what the fetch got. own_path: the division's part of the site (division_path),
+    whose outline / recruit / welfare pages go first. errors: filled with url -> fetch_error of the pages that failed."""
     say = progress or (lambda *_: None)
+    errors = {} if errors is None else errors
+
+    def priority(url: str, anchor: str = "") -> tuple[int, int]:
+        key = _official_priority(url, anchor)
+        if own_path and (_host(url) + urllib.parse.urlsplit(url).path).startswith(own_path) and key[0] < OWN_PRIORITY:
+            return (-1, key[0])
+        return key
+
     # the top page goes first (its links lead to the recruit pages); the seeds, search hits on the site, are
     # sorted like every link found, so a product page or an old news item the search turned up does not take
     # the place of the 募集要項 or the numbers page
-    keys = {u: _official_priority(u) for u in dict.fromkeys(seeds) if not SKIP_FILES.search(u)}
+    keys = {u: priority(u) for u in dict.fromkeys(seeds) if not SKIP_FILES.search(u)}
     top = [f"https://www.{site}/", f"https://{site}/"]
+    if own_path:
+        own_top = f"https://{'www.' if own_path.startswith(site) else ''}{own_path}"
+        top.append(next((u for u in keys if _host(u) + urllib.parse.urlsplit(u).path == own_path), own_top))
     queue = top + sorted((u for u in keys if u not in top), key=keys.get)
     seen, pages, texts = set(), [], set()
 
     def fetch(url):
         try:
-            final, body = _get(url)
-        except FETCH_ERRORS:
+            final, body = _get_again(url)
+        except FETCH_ERRORS as e:
+            errors[url] = fetch_error(e)
             final, body = url, ""  # unreachable: the search result's text may still stand in
         return url, final, body
 
@@ -520,9 +626,10 @@ def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]]
                     continue  # redirected off-site
                 parser = _parse(body)
                 title, text, from_search = _longer(page_text(body, parser), hits.get(url) or hits.get(final.split("#")[0]))
-                if len(text) > 200 and text[:2000] not in texts:
+                if len(text) > (MIN_HIT_CHARS if from_search else MIN_PAGE_CHARS) and text[:2000] not in texts:
                     texts.add(text[:2000])
-                    pages.append({"url": final, "title": title, "text": text, "from_search": from_search})
+                    pages.append({"url": final, "title": title, "text": text, "from_search": from_search,
+                                  "error": errors.get(url)})
                     say("research.stage_crawl_site", len(pages), MAX_OFFICIAL_PAGES)
                 for href, anchor in parser.links:
                     link = urllib.parse.urljoin(final, href).split("#")[0]
@@ -531,7 +638,7 @@ def crawl_official(site: str, seeds: list[str], hits: dict[str, tuple[str, str]]
                             and not OFFICIAL_SKIP.search(link + " " + anchor)
                             and OFFICIAL_LINK.search(link + " " + anchor)):
                         # the best anchor text decides: a seed found again as 「募集要項」 moves up
-                        key = _official_priority(link, anchor)
+                        key = priority(link, anchor)
                         if link not in keys or key < keys[link]:
                             keys[link] = key
                         if link not in queue:
@@ -564,11 +671,12 @@ FOCUS_KEYS = ["初任給", "賞与", "ボーナス", "住宅", "社宅", "寮", 
 def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str, str]]) -> dict | None:
     """One search result -> page dict, or None when it has no text or does not mention the company.
     hits: search-result texts by url, used where they are longer than what the fetch got."""
+    error = None
     try:
-        final, body = _get(item["url"])
+        final, body = _get_again(item["url"])
         fetched = page_text(body)
-    except FETCH_ERRORS:
-        final, fetched = item["url"], ("", "")
+    except FETCH_ERRORS as e:
+        final, fetched, error = item["url"], ("", ""), fetch_error(e)
     title, text, from_search = _longer(fetched, hits.get(item["url"]))
     if not text:
         return None
@@ -580,22 +688,26 @@ def _fetch(company: str, item: dict, keys: list[str], hits: dict[str, tuple[str,
         "topics": sorted(item["topics"]),
         "official": False,
         "from_search": from_search,
+        "error": error,
         "text": _focus(text, [company, core_name(company), *keys], PAGE_CHARS),
         "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(text)))[:3],
     }
 
 
 def gather(company: str, progress=None, provider: str | None = None, fresh: bool = False,
-           degree: str | None = None) -> list[dict]:
+           degree: str | None = None, info: dict | None = None) -> list[dict]:
     """Search, crawl the official site, fetch and filter. degree: the applicant's (settings.degree), searched for too.
-    -> [{n, url, title, topics, official, text, dispatch_licenses}], official-site pages first"""
+    info: filled with how the official site went: {official: its domain, official_path: the division's part of it,
+    official_error: why no page of it could be fetched, official_errors: {url: error}}
+    -> [{n, url, title, topics, official, text, error, dispatch_licenses}], official-site pages first"""
+    info = {} if info is None else info
     core = core_name(company)
     say = progress or (lambda *_: None)
-    queries, keys = degree_queries(degree), focus_keys(degree)
+    queries, keys = company_queries(company, degree), focus_keys(degree)
 
     n_queries = len(queries) + len(OFFICIAL_QUERIES)
     say("research.stage_search", 0, n_queries)
-    results = search_all([q.format(c=company) for _, q in queries], progress, total=n_queries, provider=provider, fresh=fresh)
+    results = search_all([q for _, q in queries], progress, total=n_queries, provider=provider, fresh=fresh)
     hits = _texts(results)
     batches = [(topic, r) for (topic, _), r in zip(queries, results)]
     found: dict[str, dict] = {}
@@ -641,11 +753,19 @@ def gather(company: str, progress=None, provider: str | None = None, fresh: bool
         say("research.stage_crawl_site", 0, MAX_OFFICIAL_PAGES)
         # the site search's pages first: they are the recruit / welfare / outline pages
         seeds = list(dict.fromkeys([*official_hits, *(u.split("#")[0] for _, u, _ in raw if _site(_host(u)) == official)]))
-        for page in crawl_official(official, seeds, hits, progress):
+        split = split_division(company)
+        own_path = division_path(split[1], official, [(u, t) for _, u, t in raw]) if split else None
+        errors: dict[str, dict] = {}
+        crawled = crawl_official(official, seeds, hits, progress, own_path, errors)
+        # the site as a whole: neither top page came back, nor any other page (a site whose text needs JavaScript did)
+        down = all(f"https://{www}{official}/" in errors for www in ("www.", "")) and all(p["error"] for p in crawled)
+        info.update(official=official, official_path=own_path, official_errors=errors,
+                    official_error=errors[f"https://www.{official}/"] if down else None)
+        for page in crawled:
             seen.add(page["url"])
             pages.append({
                 "url": page["url"], "title": page["title"], "topics": ["官网"], "official": True,
-                "from_search": page["from_search"],
+                "from_search": page["from_search"], "error": page["error"],
                 "text": _focus(page["text"], [company, core, *keys], PAGE_CHARS),
                 "dispatch_licenses": sorted(set(m.replace(" ", "") for m in DISPATCH_LICENSE.findall(page["text"])))[:3],
             })
@@ -684,8 +804,11 @@ def gather_followup(company: str, topics: list[str], skip: set[str], progress=No
     degree: the applicant's; the salary search asks for its 初任給 too.
     -> pages like gather(), without n; the caller numbers them after its own"""
     jobs = [(t, q.format(c=company)) for t in topics for q in FOLLOWUP[t][0]]
+    split = split_division(company)
+    names = [company, split[0]] if split else [company]
+    jobs += [(t, FOLLOWUP[t][0][0].format(c=name)) for t in topics for name in names[1:]]
     if "salary" in topics and degree in DEGREE_QUERIES:
-        jobs.append(("salary", DEGREE_QUERIES[degree][1].format(c=company)))
+        jobs += [("salary", DEGREE_QUERIES[degree][1].format(c=name)) for name in names]
     results = search_all([q for _, q in jobs], progress, provider=provider, fresh=fresh)
     hits = _texts(results)
     found: dict[str, dict] = {}

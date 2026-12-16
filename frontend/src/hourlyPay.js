@@ -37,6 +37,7 @@ export function hourlyPay(report) {
     holidaysAssumed: holidays == null,
     perDay: perDay ?? ASSUMED_DAY_HOURS,
     perDayAssumed: perDay == null,
+    overtimePay,
     overtimeHours,
     mixed,
     hasOvertime: overtimePay > 0 || overtimeHours > 0,

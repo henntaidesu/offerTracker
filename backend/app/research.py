@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .database import connect, get_settings, now_iso, save_settings
 from .llm import DEEPSEEK_SEARCH, PROVIDERS, LLMError, active_provider, current_model, ready, stream_chat
 from .schemas import ACTIVE_STATUSES
-from .webresearch import SearchUnavailable, gather, gather_followup
+from .webresearch import SearchUnavailable, gather, gather_followup, split_division
 
 SALARY_MARK = "【初任給・待遇】"  # header of the 初任給 note earlier syncs appended to offer notes
 API_KEY_SETTING = "deepseek_api_key"  # settings-table key; kept out of get_settings(), read by key_status() for the settings page
@@ -187,9 +187,9 @@ BASIC_FIELDS = [
 # The report's user-facing text follows the request language (Accept-Language). Keys, enum values and the
 # Chinese dispatch labels are never translated: the code reads them back.
 RESULT_WORDS = {
-    "zh": {"not_found": "未找到", "unknown": "未知"},
-    "en": {"not_found": "Not found", "unknown": "Unknown"},
-    "ja": {"not_found": "見つからず", "unknown": "不明"},
+    "zh": {"not_found": "未找到", "unknown": "未知", "reference": "仅供参考"},
+    "en": {"not_found": "Not found", "unknown": "Unknown", "reference": "for reference only"},
+    "ja": {"not_found": "見つからず", "unknown": "不明", "reference": "参考値"},
 }
 # how the report cites the first-hand material (posting, message, mail, video), in the report's language;
 # FIRST_HAND_LABELS recognizes the first three in every language
@@ -217,19 +217,43 @@ SYSTEM_PROMPT = """你是一名熟悉日本就职/转职市场的企业调查分
 - 数字要具体、带单位与年份，例如「年 2 回（6 月、12 月），合计 4.5 个月分 [2]」「约 620 万日元（2024 年有价证券报告书）」；推算得出的写「（推算）」并给出算式。
 - dispatch：判断这家公司对新人的实际工作形态。人才派遣 = 以劳动者派遣为主业、新人被派往客户公司；SES = 客先常驻的准委任技术服务；受托开发 = 在自社承接客户项目；自社业务 = 自社产品/服务/制造/销售。持有派遣许可（派xx-xxxxxx）但主业不是派遣的不算派遣，要写清楚。依据要带 [n]。
 - 就职信息每一项都尽量写满细节（金额、次数、条件、期限），不要只写「有」。
-- 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。
+- 如果公司名有多家同名公司，结合职位、地点等信息判断，并在 summary 里说明你判断的是哪一家。{division_rule}
 - metrics 里只填有出处的数字（募集要项、采用页面、有价证券报告书、口碑网站等），每一项写 value 和 source：source 写来源编号 [n] 或「{cite_posting}」「{cite_message}」「{cite_mail}」，数字必须是那个来源原文里写着的；不知道就 value 写 null，不要估算、不要换算；口碑评分取口碑网站写明的综合评分（5 分制），并在 source 里写是哪个网站的 [n]。程序会到来源原文里核对每个数字，对不上的不计分。
 - pay 里的数字也会到网页原文里核对：只写网页上照写的金额（区间填下限），不要自己加减换算。
 - 评分为 0-10 的数字，严格按每个维度给出的评分标准打分；完全没有依据时 score 写 null（不计入总分），不要默认给 5；理由一句话，具体。
 - {output_rule}"""
 
 
+# An offer may come from a division (webresearch.split_division): a page about the legal entity or another division of it
+# is kept with relation "legal", and what the report takes from it is marked as reference (mark_reference).
+DIVISION_RULE = """
+- 这家公司是法人「{legal}」内部的事业部「{division}」，不是独立法人。标了「同一法人」的来源讲的是法人整体或其他事业部：
+  - 事业部自己有数据的项目只用事业部自己的；事业部没有公开的项目（初任给、赏与、手当、住房、昇给、加班、离职率、平均勤续、口碑评分、晋升等）用同一法人的数据填写，不要写「{unknown}」，并在文字里写明是谁的数据，加上「{reference}」，例如「同一法人〇〇社 2025 年度实绩：修士 235,000 日元（{reference}）[n]」。
+  - pay 和 metrics 同样可以填同一法人的数字（employees 除外，只填事业部自己的）。几个事业部的数字不同时，取年度最新、与这个职位最接近的新卒职种那一个，文字里把其他的也列出来。
+  - summary 里用一句话说明哪些数据来自同一法人、不是这个事业部公布的。
+  - dispatch 只按这个事业部自己的工作形态判断，其他事业部的派遣 / SES 业务只在 evidence 里提一句。"""
+
+
+def division_rule(company: str, words: dict) -> str:
+    split = split_division(company)
+    return DIVISION_RULE.format(legal=split[0], division=split[1], **words) if split else ""
+
+
 # page kinds the extractor picks from; the Chinese labels are the tags shown to the model
 PAGE_TYPES = {"official": "官网", "recruit": "新卒招聘", "midcareer": "中途招聘", "review": "口碑",
               "news": "新闻", "database": "数据库", "other": "其他"}
 
+EXTRACT_SCOPE = "只提取这个网页上明确写出的、关于「{company}」本身的事实；同集团其他公司、网页上其他公司的广告与推荐一律忽略。重点："
+EXTRACT_ANSWER = '"same_company": true 或 false（网页主要内容是否就是这家公司）'
+# the same two for a division of a legal entity
+EXTRACT_DIVISION_SCOPE = """「{company}」是法人「{legal}」内部的事业部「{division}」，不是独立法人。先判断网页主要讲的是谁（relation）：
+- self：这个事业部「{division}」；求人写着勤务地或所属是这个事业部的也算；
+- legal：法人「{legal}」整体，或同一法人内部的其他事业部（「〇〇社」这样的社内公司、事业部、分店）；
+- other：别的法人（控股公司、子公司、关联公司、名字相似的公司）。
+self 和 legal 都要提取网页上明确写出的事实；不是讲「{division}」的事实，每条开头写明说的是谁，如「【法人整体】」「【〇〇社】」。other 以及网页上其他公司的广告与推荐一律忽略。重点："""
+EXTRACT_DIVISION_ANSWER = '"relation": "self / legal / other 之一"'
 EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面是一个网页的正文摘录（{kind}）。
-只提取这个网页上明确写出的、关于「{company}」本身的事实；同集团其他公司、网页上其他公司的广告与推荐一律忽略。重点：
+{scope}
 初任给（按学历分档时每一档各写一条：大学卒・学部卒 / 修士了・大学院卒 / 博士了 等，金额照原文，不要只写大学卒那一档）、
 基本给 / 固定残業代、赏与（次数、月数）、昇给、各种手当、
 住宅手当 / 家赁补助 / 社宅 / 寮 / 借上社宅（金额、自付额、条件、年限）、转勤与勤务地、
@@ -237,7 +261,7 @@ EXTRACT_PROMPT = """你在帮求职者调查日本公司「{company}」。下面
 是否劳动者派遣 / SES / 客先常驻 / 受托开发、派遣许可番号、口碑评分与代表性好评差评、外籍员工、研修、产休育休、退职金、
 评价与等级制度、晋升速度（几年升主任/管理职、管理职年龄与比例）、员工对晋升机会的评价。
 每条事实一行，保留原文数字与关键日文用语，写明年份或年度；口碑内容行首写「口碑：」。
-只输出 JSON：{{"same_company": true 或 false（网页主要内容是否就是这家公司）, "page_type": "official / recruit / midcareer / review / news / database / other 之一", "facts": ["…"]}}"""
+只输出 JSON：{{{answer}, "page_type": "official / recruit / midcareer / review / news / database / other 之一", "facts": ["…"]}}"""
 
 
 # one entry of the allowance list (report["allowance_items"]); the summary and the follow-up both write it
@@ -282,9 +306,11 @@ FOLLOWUP_TOPICS = {
 FOLLOWUP_PROMPT = """你在帮求职者补查日本公司「{company}」的必填项目，上一轮汇总没有查到。下面是从网页摘录的相关事实，[n] 是来源编号；还附有已经查到的数据。
 要补查的项目：
 {tasks}
-规则：只用资料里有依据的数字和说法，每段文字都要带 [n]；绝对不要用行业平均或常识填补；资料讲的是别的公司（同名、同集团）时不要用；查不到的写 null。
+规则：只用资料里有依据的数字和说法，每段文字都要带 [n]；绝对不要用行业平均或常识填补；资料讲的是别的公司（同名、同集团）时不要用；{division_rule}查不到的写 null。
 只输出 JSON：{{{shape}}}
 {output_rule}"""
+FOLLOWUP_DIVISION_RULE = ("这家公司是法人「{legal}」内部的事业部「{division}」，标了「同一法人」的来源讲的是法人整体或其他事业部：事业部自己没有数据时可以用，"
+                          "但文字里必须写明是谁的数据并加上「{reference}」；")
 # facts worth handing to the follow-up, per topic
 FOLLOWUP_FACT = {
     "salary": r"初任給|基本給|月給|月額|給与|固定残業|みなし|年俸|初任给|基本给|月薪|工资",
@@ -649,6 +675,7 @@ class Trace:
         self.stages: list[dict] = []  # {code, start, end}: seconds from the start of the run
         self.calls: list[dict] = []
         self._lock = threading.Lock()
+        self.fetch: dict = {}  # how fetching went: the official site (webresearch.gather info) and every page that failed
         self.provider: str | None = None  # the AI of the run, fixed when it starts: a switch on the settings page meanwhile does not mix them
 
     def now(self) -> float:
@@ -686,7 +713,7 @@ class Trace:
 
     def dump(self) -> dict:
         with self._lock:
-            return {"stages": [dict(s) for s in self.stages], "calls": [dict(c) for c in self.calls]}
+            return {"stages": [dict(s) for s in self.stages], "calls": [dict(c) for c in self.calls], "fetch": dict(self.fetch)}
 
 
 def _stream(req: urllib.request.Request, call: dict):
@@ -790,11 +817,22 @@ def _page_key(out: dict, page: dict) -> str:
     return "other" if key == "official" else key
 
 
+def _is_same(raw) -> bool:
+    return {"true": True, "false": False}.get(raw.strip().lower(), True) if isinstance(raw, str) else bool(raw)
+
+
 def extract_page(company: str, page: dict, model: str, trace: Trace | None = None) -> dict:
-    """Facts of one fetched page; a failed call just yields no facts."""
+    """Facts of one fetched page; a failed call just yields no facts.
+    relation: whom the page is about: 'self', 'other' (its facts are dropped), or for a division 'legal' (the legal entity
+    it belongs to, or another division of that)."""
     kind = "公司官网" if page["official"] else page["url"]
+    if split := split_division(company):
+        scope = EXTRACT_DIVISION_SCOPE.format(company=company, legal=split[0], division=split[1])
+        answer = EXTRACT_DIVISION_ANSWER
+    else:
+        scope, answer = EXTRACT_SCOPE.format(company=company), EXTRACT_ANSWER
     messages = [
-        {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind)},
+        {"role": "system", "content": EXTRACT_PROMPT.format(company=company, kind=kind, scope=scope, answer=answer)},
         {"role": "user", "content": f"标题：{page['title']}\nURL：{page['url']}\n\n{page['text']}"},
     ]
     call = trace.call("research.stage_extract", f"[{page['n']}] {page['title'] or page['url']}", model, messages) if trace else None
@@ -803,12 +841,27 @@ def extract_page(company: str, page: dict, model: str, trace: Trace | None = Non
     except ResearchError as e:
         if e.code in FATAL_CODES:
             raise
-        return {"same_company": False, "page_type": "", "facts": []}
+        return {"relation": "other", "page_type": "", "facts": []}
     facts = [str(f).strip() for f in out.get("facts") or [] if str(f).strip()] if isinstance(out, dict) else []
-    raw = out.get("same_company", True)
-    same = {"true": True, "false": False}.get(raw.strip().lower(), True) if isinstance(raw, str) else bool(raw)
-    same = same or page["official"]
-    return {"same_company": same, "page_type": _page_key(out, page), "facts": facts if same else []}
+    out = out if isinstance(out, dict) else {}
+    if split:
+        relation = str(out.get("relation") or "").strip().lower()
+        if relation not in ("self", "legal", "other"):
+            relation = "legal"  # unclear: kept, but not as the division's own
+        if page["official"] and relation == "other":
+            relation = "legal"  # the site is the legal entity's
+    else:
+        relation = "self" if page["official"] or _is_same(out.get("same_company", True)) else "other"
+    return {"relation": relation, "page_type": _page_key(out, page), "facts": facts if relation != "other" else []}
+
+
+def _page_tag(page: dict) -> str:
+    tag = "官网" if page["official"] else PAGE_TYPES.get(page["page_type"], "网页")
+    if page.get("relation") == "legal":
+        tag += "，同一法人"
+    if page.get("ai_text"):
+        tag += "，仅搜索摘要"
+    return tag
 
 
 def _web_text(pages: list[dict]) -> str:
@@ -816,10 +869,7 @@ def _web_text(pages: list[dict]) -> str:
     for p in pages:
         if not p["facts"]:
             continue
-        tag = "官网" if p["official"] else PAGE_TYPES.get(p["page_type"], "网页")
-        if p.get("ai_text"):
-            tag += "，仅搜索摘要"
-        lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
+        lines.append(f"[{p['n']}]（{_page_tag(p)}）{p['title']} {p['url']}")
         lines += [f"- {f}" for f in p["facts"]]
         if p["dispatch_licenses"]:
             lines.append(f"- 页面中出现派遣事业许可番号：{'、'.join(p['dispatch_licenses'])}")
@@ -831,6 +881,7 @@ def call_deepseek(offer: dict, model: str, first_hand: str = "", web: str = "", 
     words = RESULT_WORDS.get(lang, RESULT_WORDS["zh"])
     cite = dict(zip(("cite_posting", "cite_message", "cite_mail", "cite_video"), CITE_LABELS.get(lang, CITE_LABELS["zh"])))
     system = SYSTEM_PROMPT.format(not_found=words["not_found"], unknown=words["unknown"], degree=degree_label(degree),
+                                  division_rule=division_rule(offer["company"], words),
                                   output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]), **cite)
     messages = [
         {"role": "system", "content": system},
@@ -846,8 +897,7 @@ def _followup_material(pages: list[dict], topics: list[str]) -> str:
     for p in pages:
         facts = [f for f in p["facts"] if wanted.search(f)]
         if facts:
-            tag = "官网" if p["official"] else PAGE_TYPES.get(p["page_type"], "网页")
-            lines.append(f"[{p['n']}]（{tag}）{p['title']} {p['url']}")
+            lines.append(f"[{p['n']}]（{_page_tag(p)}）{p['title']} {p['url']}")
             lines += [f"- {f}" for f in facts]
     return "\n".join(lines)
 
@@ -922,12 +972,15 @@ def deepen_required(report: dict, offer: dict, pages: list[dict], model: str, de
     if not material:
         return report
     label = degree_label(degree)
+    split = split_division(company)
     pay = report.get("pay") if isinstance(report.get("pay"), dict) else {}
     employment = report.get("employment") if isinstance(report.get("employment"), dict) else {}
     system = FOLLOWUP_PROMPT.format(
         company=company,
         tasks="\n".join(f"- {FOLLOWUP_TOPICS[t][0]}" for t in topics).replace("{degree}", label),
         shape=", ".join(FOLLOWUP_TOPICS[t][1] for t in topics).replace("{degree}", label),
+        division_rule=FOLLOWUP_DIVISION_RULE.format(legal=split[0], division=split[1],
+                                                    reference=RESULT_WORDS.get(lang, RESULT_WORDS["zh"])["reference"]) if split else "",
         output_rule=OUTPUT_RULES.get(lang, OUTPUT_RULES["zh"]),
     )
     known = {"pay": {k: v for k, v in pay.items() if v is not None},
@@ -1305,6 +1358,49 @@ def verify_numbers(report: dict, pages: list[dict], first_hand: str) -> dict:
     return report
 
 
+def mark_reference(report: dict, pages: list[dict], company: str, first_hand: str) -> dict:
+    """For a division: the pay, housing and metric numbers that stand only in pages about the legal entity or its other
+    divisions, so the page can mark them as reference. Called after verify_numbers (the numbers left all have a source).
+    report["reference"] = {legal, division, fields: ["pay.base_salary", "metrics.turnover_3y", ...]}; None for other companies."""
+    split = split_division(company)
+    report["reference"] = None
+    if not split:
+        return report
+    src = _Sources(pages, first_hand)
+    legal = {p["n"] for p in pages if p.get("relation") == "legal"}
+    employment, housing = report.get("employment") or {}, report.get("housing") or {}
+    metric_sources = report.get("metric_sources") or {}
+    texts = {f"pay.{key}": [employment.get(t) for t in PAY_TEXTS[key]] for key in (*PAY_CHECKED, "allowances")}
+    texts |= {"housing.allowance_amount": [housing.get("housing_allowance")],
+              "housing.company_housing_rent": [housing.get("company_housing")]}
+    texts |= {f"metrics.{key}": [metric_sources.get(key)] for key in METRICS}
+    fields = []
+    for field, cited in texts.items():
+        part, key = field.split(".")
+        value = _num((report.get(part) or {}).get(key))
+        if value is None:
+            continue
+        found = [k for k in src.cited(*cited) or list(src.pages) if src.found(value, [k])]
+        if found and legal.issuperset(found):
+            fields.append(field)
+    report["reference"] = {"legal": split[0], "division": split[1], "fields": fields}
+    return report
+
+
+def mark_reference_scores(report: dict) -> dict:
+    """The computed scores that use a number of mark_reference get reference: true."""
+    fields = set((report.get("reference") or {}).get("fields") or [])
+    metrics, scores = report.get("metrics") or {}, report.get("scores") or {}
+    used = {"salary": {f"pay.{k}" for k in ("monthly_total", "base_salary", "allowances", "bonus_months")}}
+    for key, (_label, _unit, dim, _anchors) in METRICS.items():
+        if not (key in METRIC_PREFERRED and metrics.get(METRIC_PREFERRED[key]) is not None):
+            used.setdefault(dim, set()).add(f"metrics.{key}")
+    for dim, keys in used.items():
+        if isinstance(scores.get(dim), dict) and scores[dim].get("basis") == "data" and keys & fields:
+            scores[dim]["reference"] = True
+    return report
+
+
 def compare_posting_salary(report: dict, db: sqlite3.Connection, offer_id: int | None) -> dict:
     """The monthly pay of this offer's own 募集要項 next to the one found on the web: not scored (the score compares
     public pay across companies), shown so a large difference gets checked."""
@@ -1335,6 +1431,8 @@ def score_report(report: dict) -> dict:
         scores[key] = {"score": value, "reason": str(item.get("reason") or ""), "basis": basis}
         if basis == "data" and isinstance(item.get("reason_parts"), list):  # computed reasons: codes, see apply_salary
             scores[key]["reason_parts"] = item["reason_parts"]
+        if item.get("reference") is True:  # the legal entity's numbers, see mark_reference_scores
+            scores[key]["reference"] = True
     report["scores"] = scores
     weight_sum = sum(WEIGHTS[k] for k in scores)
     total = round(sum(s["score"] * WEIGHTS[k] for k, s in scores.items()) * 10 / weight_sum) if "salary" in scores else None
@@ -1536,7 +1634,7 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
 
     degree = get_settings(db)["degree"]  # the applicant's: searched for, and the 初任給 tier taken
     try:
-        pages = gather(offer["company"], say, provider=trace.provider, fresh=True, degree=degree)
+        pages = gather(offer["company"], say, provider=trace.provider, fresh=True, degree=degree, info=trace.fetch)
     except SearchUnavailable as e:
         raise ResearchError(e.code, **e.params) from e
     for page in pages:  # ChatGPT / Gemini: a search result's text is the AI's account of the page, not the page
@@ -1566,9 +1664,13 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
     report["sources"] = [
         {"n": p["n"], "url": p["url"], "title": p["title"], "official": p["official"],
          "page_type": "research.page_type_official" if p["official"] else f"research.page_type_{p['page_type'] or 'other'}",
-         "facts": len(p["facts"]), "used": p["n"] in used, "ai_text": bool(p.get("ai_text"))}
+         "facts": len(p["facts"]), "used": p["n"] in used, "ai_text": bool(p.get("ai_text")),
+         "relation": p.get("relation"), "error": p.get("error")}
         for p in pages
     ]
+    trace.fetch["page_errors"] = {p["url"]: p["error"] for p in pages if p.get("error")}
+    # no page of the official site could be fetched: shown with the sources, as the report misses its content
+    report["official_error"] = {"site": trace.fetch["official"], **trace.fetch["official_error"]} if trace.fetch.get("official_error") else None
     report["official_site"] = next((p["url"] for p in pages if p["official"]), None)
     report = apply_housing(report, used)
     report = apply_allowances(report, used)
@@ -1577,10 +1679,13 @@ def _research(db: sqlite3.Connection, offer: dict, model: str, run_id: int, prog
         if isinstance(item, dict):
             item.pop("basis", None)  # only the computed scores may claim a data basis
     report = prefer_openwork(report, pages)
-    report = verify_numbers(report, pages, _first_hand(db, offer["id"], postings, media=False))
+    checkable = _first_hand(db, offer["id"], postings, media=False)
+    report = verify_numbers(report, pages, checkable)
+    report = mark_reference(report, pages, offer["company"], checkable)
     report = mark_review_site(report, pages)
     report = apply_salary(report, degree)
     report = apply_metrics(report, _posting_metrics(postings))
+    report = mark_reference_scores(report)
     report = compare_posting_salary(report, db, offer["id"])
     return save_report(db, offer, score_report(report), model)
 

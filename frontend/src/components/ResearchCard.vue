@@ -222,6 +222,21 @@ async function loadRunCalls(e) {
 
 const sources = computed(() => report.value?.sources ?? [])
 const usedSources = computed(() => sources.value.filter((s) => s.used))
+// an offer from a division: the numbers that come from the legal entity or its other divisions (mark_reference in research.py)
+const reference = computed(() => {
+  const r = report.value?.reference
+  return r?.fields?.length ? r : null
+})
+const isReference = (...fields) => fields.some((f) => reference.value?.fields.includes(f))
+const REFERENCE_LABELS = { 'housing.allowance_amount': 'research.check_allowance_amount_housing' }
+const referenceNote = computed(() => reference.value && t('researchCard.reference.note', {
+  legal: reference.value.legal,
+  division: reference.value.division,
+  items: reference.value.fields.map((f) => {
+    const [part, key] = f.split('.')
+    return backendText(REFERENCE_LABELS[f] ?? `research.${part === 'metrics' ? 'metric' : 'check'}_${key}`)
+  }).join(t('researchCard.reference.separator')),
+}))
 const housingRows = computed(() => rows(meta.value?.housing_fields, report.value?.housing, t('researchCard.housingMissing')))
 const DISPATCH_TONE = { true: 'bad', false: 'good', null: 'unknown' }
 const dispatch = computed(() => report.value?.dispatch ?? null)
@@ -259,25 +274,34 @@ const employmentGroups = computed(() =>
 const man = (n) => (n == null ? '—' : formatSalary({ salary_min: n, salary_max: n }))
 const pct = (r) => `${r >= 1 ? '+' : ''}${Math.round((r - 1) * 100)}%`
 const yen = (n) => t('researchCard.money.yen', { n: Math.round(n).toLocaleString('en-US') })
-// the monthly total as hourly pay, with the fixed overtime's own rate; the tooltip shows how the hours were worked out
-const hourlyLines = computed(() => {
+// the monthly total as hourly pay, and the fixed overtime's own rate as a second card when there is any
+const hourlyCards = computed(() => {
+  const label = t('researchCard.money.hourly')
   const h = hourlyPay(report.value)
-  if (!h) return []
-  const key = h.mixed ? 'hourlyMixed' : h.hasOvertime ? 'hourlyNormal' : 'hourly'
-  const title = [
-    t('researchCard.money.hoursFormula', { days: h.holidays, perDay: Number(h.perDay.toFixed(2)), hours: Math.round(h.monthHours) }),
-    h.holidaysAssumed ? t('researchCard.money.holidaysAssumed', { days: h.holidays }) : '',
-    h.perDayAssumed ? t('researchCard.money.perDayAssumed', { perDay: h.perDay }) : '',
-  ].filter(Boolean).join('\n')
-  const lines = [{ text: t(`researchCard.money.${key}`, { amount: yen(h.hourly), hours: Math.round(h.hours), ot: h.overtimeHours }), title }]
+  if (!h) return [{ label, value: t('researchCard.unknown'), tone: 'muted' }]
+  const cards = [{
+    label,
+    value: yen(h.hourly),
+    sub: h.mixed ? t('researchCard.money.hourlyMixed', { ot: h.overtimeHours }) : h.hasOvertime ? t('researchCard.money.hourlyNormal') : '',
+    // the tooltip shows how the hours were worked out
+    title: [
+      t('researchCard.money.hoursFormula', { days: h.holidays, perDay: Number(h.perDay.toFixed(2)), hours: Math.round(h.monthHours) }),
+      h.holidaysAssumed ? t('researchCard.money.holidaysAssumed', { days: h.holidays }) : '',
+      h.perDayAssumed ? t('researchCard.money.perDayAssumed', { perDay: h.perDay }) : '',
+    ].filter(Boolean).join('\n'),
+    tone: '',
+  }]
   if (h.hasOvertime) {
-    lines.push({
-      text: h.overtimeHourly != null
-        ? t('researchCard.money.overtimeHourly', { amount: yen(h.overtimeHourly), ot: h.overtimeHours })
-        : t('researchCard.money.overtimeHourlyUnknown'),
+    const known = h.overtimeHourly != null
+    cards.push({
+      label: t('researchCard.money.overtimeHourly'),
+      value: known ? yen(h.overtimeHourly) : t('researchCard.unknown'),
+      sub: known ? '' : h.mixed ? t('researchCard.money.overtimeNoAmount', { ot: h.overtimeHours })
+        : t('researchCard.money.overtimeNoHours', { amount: man(h.overtimePay) }),
+      tone: known ? '' : 'muted',
     })
   }
-  return lines
+  return cards
 })
 const moneyCards = computed(() => {
   const p = report.value?.pay
@@ -286,9 +310,12 @@ const moneyCards = computed(() => {
   // the starting pay may not be public anywhere: the cards still show bonus / housing, salary ones read 未知
   const known = p.monthly_total != null || p.base_salary != null
   const unknown = t('researchCard.unknown')
+  const monthlyRef = isReference('pay.monthly_total', 'pay.base_salary')
+  const bonusRef = isReference('pay.bonus_months')
   const cards = [
     {
       label: t('researchCard.money.total'),
+      ref: monthlyRef,
       value: known ? man(p.monthly_total) : unknown,
       sub: p.fixed_overtime_pay
         ? t('researchCard.money.overtime', {
@@ -297,17 +324,21 @@ const moneyCards = computed(() => {
         })
         : p.fixed_overtime_hours ? t('researchCard.money.overtimeHoursOnly', { h: p.fixed_overtime_hours })
           : known ? t('researchCard.money.noOvertime') : t('researchCard.money.salaryUnknown'),
-      lines: hourlyLines.value,
+      tone: known ? '' : 'muted',
+    },
+    ...hourlyCards.value.map((c) => ({ ...c, ref: monthlyRef })),
+    {
+      label: t('researchCard.money.regular'),
+      ref: monthlyRef,
+      value: known ? man(a?.regular ?? p.base_salary) : unknown,
+      sub: !known ? ''
+        : p.allowances ? t('researchCard.money.allowanceAmount', { amount: man(p.allowances) })
+          : p.allowances === 0 ? t('researchCard.money.allowanceNone') : t('researchCard.money.allowanceNotFound'),
       tone: known ? '' : 'muted',
     },
     {
-      label: t('researchCard.money.regular'),
-      value: known ? man(a?.regular ?? p.base_salary) : unknown,
-      sub: a ? t('researchCard.money.regularSub', { label: backendText(a.benchmark_code), amount: man(a.benchmark), ratio: pct(a.regular_ratio) }) : '',
-      tone: a ? (a.regular_ratio >= 1 ? 'up' : 'down') : known ? '' : 'muted',
-    },
-    {
       label: t('researchCard.money.bonus'),
+      ref: bonusRef,
       // only the months a new-grad source writes: no assumed months, no amount worked out from them
       value: p.bonus_months != null ? t('researchCard.money.bonusMonths', { n: p.bonus_months }) : unknown,
       sub: p.bonus_times ? t('researchCard.money.bonusTimesOnly', { n: p.bonus_times }, Number(p.bonus_times)) : '',
@@ -315,32 +346,29 @@ const moneyCards = computed(() => {
     },
     {
       label: t('researchCard.money.annual'),
+      ref: a?.estimated_annual != null && (monthlyRef || bonusRef),
       value: a?.estimated_annual != null ? man(a.estimated_annual) : unknown,
-      sub: t('researchCard.money.annualSub'),
       tone: a?.estimated_annual != null ? '' : 'muted',
     },
     {
       label: t('researchCard.money.housing'),
+      ref: isReference('housing.allowance_amount', 'housing.company_housing_rent'),
       value: p.housing_allowance
         ? t('researchCard.money.housingMonthly', { amount: man(p.housing_allowance) })
         : p.company_housing_rent != null ? t('researchCard.money.companyHousing') : t('researchCard.money.notFound'),
       sub: [
         p.housing_allowance ? t('researchCard.money.allowance') : '',
         p.company_housing_rent != null ? t('researchCard.money.rent', { amount: man(p.company_housing_rent) }) : '',
-      ].filter(Boolean).join(' · ') || t('researchCard.money.noAmount'),
+      ].filter(Boolean).join(' · '),
       tone: p.housing_allowance || p.company_housing_rent != null ? '' : 'muted',
     },
   ]
   if (a) {
     cards.push({
       label: t('researchCard.money.package'),
+      ref: monthlyRef || bonusRef,
       value: `${Math.round(a.package_ratio * 100)}%`,
-      sub: t('researchCard.money.packageSub', {
-        label: backendText(a.benchmark_code),
-        amount: man(a.benchmark),
-        n: Math.round(a.benchmark_package / a.benchmark),
-      }),
-      tone: a.package_ratio >= 1 ? 'up' : 'down',
+      tone: '',
     })
   }
   return cards
@@ -461,17 +489,17 @@ const texts = computed(() => [
 
       <div v-if="moneyCards.length" class="card-body">
         <div class="money">
-          <div v-for="c in moneyCards" :key="c.label" class="mcard" :class="c.tone">
-            <div class="mlabel">{{ c.label }}</div>
+          <div v-for="c in moneyCards" :key="c.label" class="mcard" :class="c.tone" :title="c.title">
+            <div class="mlabel">{{ c.label }}<span v-if="c.ref" class="basis ref" :title="referenceNote">{{ $t('researchCard.reference.tag') }}</span></div>
             <div class="mvalue num">{{ c.value }}</div>
             <div v-if="c.sub" class="msub">{{ c.sub }}</div>
-            <div v-for="l in c.lines" :key="l.text" class="msub num" :title="l.title">{{ l.text }}</div>
           </div>
         </div>
         <div class="muted small msrc">
           {{ $t('researchCard.payData', { source: backendText(report.pay_source_code, { provider: reportAi, ...report.pay_source_params }) }) }}
           <template v-if="report.salary_analysis"> · {{ $t('researchCard.benchmark', { source: report.salary_analysis.benchmark_source }) }}</template>
         </div>
+        <div v-if="referenceNote" class="small posting">{{ referenceNote }}</div>
         <div v-if="postingPay" class="small posting" :class="{ warn: report.posting_salary_gap != null && Math.abs(report.posting_salary_gap) >= 0.1 }">{{ postingPay }}</div>
         <div v-if="check" class="check small" :class="{ warn: check.unverified }">
           <b>{{ $t('researchCard.check.title') }}</b>
@@ -494,6 +522,7 @@ const texts = computed(() => [
             <span>
               {{ d.label }} <span class="muted small">×{{ d.weight }}%</span>
               <span v-if="d.basis" class="basis" :class="d.basis" :title="d.basis === 'data' ? $t('researchCard.basis.data') : $t('researchCard.basis.model', { provider: reportAi })">{{ d.basis === 'data' ? $t('researchCard.basis.dataTag') : $t('researchCard.basis.modelTag') }}</span>
+              <span v-if="d.reference" class="basis ref" :title="referenceNote">{{ $t('researchCard.reference.tag') }}</span>
             </span>
             <span class="num">{{ d.score ?? '—' }}<span class="muted">/10</span></span>
           </div>
@@ -567,11 +596,12 @@ const texts = computed(() => [
 
       <div v-if="sources.length" class="card-body">
         <h3>{{ $t('researchCard.section.sources') }} <span class="muted small">{{ $t('researchCard.section.sourcesHint') }}</span></h3>
+        <p v-if="report.official_error" class="small official-error">{{ $t('researchCard.source.officialError', { site: report.official_error.site, reason: backendText(report.official_error.code, report.official_error.params) }) }}</p>
         <ol class="sources">
           <li v-for="s in sources" :key="s.n" :class="{ unused: !s.used }">
             <span class="sn num" :class="{ official: s.official }">{{ s.n }}</span>
             <a :href="s.url" target="_blank" rel="noopener">{{ s.title || s.url }}</a>
-            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.ai_text"> · {{ $t('researchCard.source.aiText') }}</template><template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }, s.facts) }}</template></span>
+            <span class="muted small">{{ s.official ? $t('researchCard.source.official') : backendText(s.page_type) }}<template v-if="s.relation === 'legal'"> · {{ $t('researchCard.source.sameLegal') }}</template><template v-if="s.error"> · {{ backendText(s.error.code, s.error.params) }}</template><template v-if="s.ai_text"> · {{ $t('researchCard.source.aiText') }}</template><template v-if="s.used"> · {{ $t('researchCard.source.facts', { n: s.facts }, s.facts) }}</template></span>
           </li>
         </ol>
       </div>
@@ -644,8 +674,6 @@ h3:first-child { margin-top: 0; }
 .mlabel { font-size: 12px; color: var(--muted); }
 .mvalue { font-size: 22px; font-weight: 600; margin: 4px 0 2px; }
 .msub { font-size: 12px; color: var(--text-2); line-height: 1.5; }
-.mcard.up .msub { color: var(--ok); }
-.mcard.down .msub { color: var(--danger); }
 .mcard.muted .mvalue, .mcard.muted .msub { color: var(--muted); }
 .msrc { margin-top: 8px; }
 .group + .group { padding-top: 0; }
@@ -654,6 +682,8 @@ h3:first-child { margin-top: 0; }
 .basis { font-size: 10px; padding: 0 5px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; }
 .basis.data { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
 .basis.model { background: var(--surface-3); color: var(--muted); }
+.basis.ref { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.official-error { margin: 0 0 8px; color: var(--warn); }
 .bar { height: 6px; border-radius: 3px; background: var(--surface-3); margin: 6px 0 4px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 3px; }
 .reason { font-size: 12px; line-height: 1.5; }
