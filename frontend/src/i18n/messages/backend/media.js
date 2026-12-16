@@ -14,6 +14,8 @@ export default {
     doc_unreadable: '无法读取这个文件：{detail}',
     doc_encrypted: '这个 PDF 设了密码，无法读取',
     doc_no_text: '这个文件里没有可读的文字（扫描版 PDF 请截图后作为图片上传）',
+    persona_no_images: '这一组里没有图片，无法分析人物像',
+    persona_no_answers: '没有从这一组图片里读出作答：请上传能看清题目和所选选项的适性检查截图',
     pdf_reader_missing: '缺少读取 PDF 的组件 pypdf：请在项目的 .venv 里执行 pip install -r backend/requirements.txt',
   },
   en: {
@@ -29,6 +31,8 @@ export default {
     doc_unreadable: 'Could not read this file: {detail}',
     doc_encrypted: 'This PDF is password-protected and cannot be read',
     doc_no_text: 'This file has no readable text (for a scanned PDF, upload screenshots of it as images)',
+    persona_no_images: 'This group has no pictures to read a persona from',
+    persona_no_answers: 'No answers could be read from the pictures of this group: upload screenshots of the test that show each question and the option chosen',
     pdf_reader_missing: 'The PDF reader pypdf is missing: run pip install -r backend/requirements.txt in the project\'s .venv',
   },
   ja: {
@@ -44,6 +48,8 @@ export default {
     doc_unreadable: 'このファイルを読み込めません：{detail}',
     doc_encrypted: 'この PDF はパスワードで保護されているため読み込めません',
     doc_no_text: 'このファイルには読み取れる文字がありません（スキャンした PDF はスクリーンショットを画像としてアップロードしてください）',
+    persona_no_images: 'このグループには画像がないため、人物像を分析できません',
+    persona_no_answers: 'このグループの画像から回答を読み取れませんでした。設問と選んだ選択肢が見える適性検査のスクリーンショットをアップロードしてください',
     pdf_reader_missing: 'PDF を読むためのコンポーネント pypdf がありません。プロジェクトの .venv で pip install -r backend/requirements.txt を実行してください',
   },
 }

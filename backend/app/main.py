@@ -38,6 +38,7 @@ from .gmail_sync import last_error as gmail_sync_error
 from .gmail_sync import start_gmail_sync, stop_gmail_sync
 from .media import cancel as cancel_media
 from .media import router as media_router
+from .persona import router as persona_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
 from .questions import router as questions_router
@@ -98,6 +99,7 @@ app.include_router(outbox_router)
 app.include_router(site_action_router)
 app.include_router(analyze_router)
 app.include_router(media_router)
+app.include_router(persona_router)
 app.include_router(ai_router)
 app.include_router(slack_router)
 app.add_middleware(
@@ -442,6 +444,7 @@ def delete_image_group(group_id: int, db: sqlite3.Connection = Depends(get_db)):
     group = fetch_image_group(db, group_id)
     db.execute("UPDATE offer_images SET group_id = NULL WHERE group_id = ?", (group_id,))
     db.execute("DELETE FROM offer_image_groups WHERE id = ?", (group_id,))
+    db.execute("DELETE FROM group_personas WHERE offer_id = ? AND group_id = ?", (group["offer_id"], group_id))
     db.commit()
     return offer_detail(db, group["offer_id"])
 

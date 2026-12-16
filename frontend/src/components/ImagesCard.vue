@@ -6,6 +6,7 @@ import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import MediaViewer from './MediaViewer.vue'
 import DocViewer from './DocViewer.vue'
+import PersonaDialog from './PersonaDialog.vue'
 import { DOC_ACCEPT, docKind, docLabel, docMime, isDoc } from '../docTypes'
 
 const props = defineProps({ offer: { type: Object, required: true } })
@@ -250,6 +251,19 @@ onBeforeUnmount(() => {
   watching.forEach((timer) => clearTimeout(timer))
 })
 
+// 人物像: the 適性検査 screenshots of a group read together (PersonaDialog); its run may analyze pictures not analyzed yet
+const persona = ref(null) // {id, name, autostart} of the group whose dialog is open
+const hasPictures = (s) => s.images.some((i) => i.mime.startsWith('image/'))
+function openPersona(groupId, autostart = false) {
+  const s = sections.value.find((x) => x.id === groupId)
+  persona.value = { id: groupId, name: s?.name ?? t('offerDetail.images.ungrouped'), autostart }
+}
+async function personaDone() {
+  try {
+    emit('update:offer', { ...props.offer, ...(await api.listImages(props.offer.id)) })
+  } catch {}
+}
+
 function closeViewer() {
   const img = viewing.value
   viewing.value = null
@@ -294,6 +308,9 @@ function closeViewer() {
           <h3 v-else>{{ s.name }}</h3>
           <span class="muted num">{{ s.images.length }}</span>
           <div class="sec-tools">
+            <button
+              v-if="hasPictures(s)" class="btn ghost sm" :title="$t('offerDetail.persona.buttonTitle')" @click.stop="openPersona(s.id)"
+            >✦ {{ $t('offerDetail.persona.button') }}</button>
             <button class="btn ghost sm" :disabled="uploading" @click.stop="pick(s.id)">+ {{ $t('offerDetail.images.add') }}</button>
             <template v-if="s.id != null">
               <button class="btn ghost sm" :title="$t('offerDetail.images.rename')" @click.stop="startRename(s)">✎</button>
@@ -348,6 +365,10 @@ function closeViewer() {
     <MediaViewer
       v-else-if="viewing" :media="viewing" :offer="offer" :groups="offer.image_groups" :autostart="analyzing"
       @close="closeViewer" @move="move(viewing.id, $event)" @analyzed="markAnalyzed" @delete="remove(viewing)"
+      @persona="openPersona(viewing.group_id ?? null, true)"
+    />
+    <PersonaDialog
+      v-if="persona" :offer="offer" :group="persona" :autostart="persona.autostart" @close="persona = null" @done="personaDone"
     />
   </div>
 </template>

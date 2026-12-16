@@ -21,7 +21,8 @@ const props = defineProps({
   autostart: Boolean, // start the analysis right away when the file has none yet
   es: Boolean,
 })
-const emit = defineEmits(['close', 'move', 'analyzed', 'delete', 'saved']) // saved: what the server answered to an edited .docx / .xlsx
+const emit = defineEmits(['close', 'move', 'analyzed', 'delete', 'saved', 'persona']) // saved: what the server answered to an edited .docx / .xlsx
+// persona: a screenshot of an 適性検査 (its answers read) asks for the 人物像 of its whole group (PersonaDialog)
 const { t } = useI18n()
 
 const POLL_MS = 1500
@@ -251,6 +252,10 @@ async function copyTranscript() {
                 <span v-if="result.kind" class="badge">{{ result.kind }}</span>
                 <p>{{ result.summary }}</p>
               </div>
+              <section v-if="!es && result.answers?.length" class="test">
+                <span>{{ $t('offerDetail.media.answersFound', { n: result.answers.length }) }}</span>
+                <button class="btn primary sm" @click="emit('persona')">✦ {{ $t('offerDetail.media.openPersona') }}</button>
+              </section>
               <section v-if="actions.length" class="todo">
                 <h4>{{ $t('offerDetail.media.actions') }}</h4>
                 <ul class="points">
@@ -381,6 +386,7 @@ section h4 { margin: 0 0 6px; font-size: 13px; color: var(--text-2); font-weight
 .list li::before { content: '·'; position: absolute; left: 4px; color: var(--muted); }
 .meta { margin: 0; font-size: 12px; }
 .todo { padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.test { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
 .todo-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .todo-ops { display: flex; align-items: center; gap: 8px; }
 

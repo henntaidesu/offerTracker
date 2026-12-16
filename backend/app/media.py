@@ -18,6 +18,8 @@ does it can be drafted by AI.
 图片分析: a picture (a screenshot of a 選考案内, 説明会 slides, a job posting …) goes to the same AI as an image — shrunk and
 re-encoded as JPEG here, so any of IMAGE_TYPES is accepted — which reads its text and answers with the same result plus
 text (what the picture says, as written). No transcript, no queue; DeepSeek reads no images (research.vision_unsupported).
+A screenshot of an 適性検査 / questionnaire the user answered also gives answers [{no, question, answer}] (the option chosen
+on each question), which persona.py merges across a group into the 人物像 the answers paint.
 
 其他资料 of the entry sheet page (es_files.py) are analyzed the same way, source "es" (es_files / es_file_analyses) instead of
 "offer" (offer_images / media_analyses): no company, a prompt about ES material (ES_PROMPT / ES_IMAGE_PROMPT) whose result
@@ -55,9 +57,10 @@ MEDIA_TYPES = {
 MEDIA_MAX_BYTES = 4 * 1024 ** 3
 IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/bmp": ".bmp"}
 IMAGE_WIDTH = 1600  # sent at most this wide; a long screenshot is cut into pieces of at most IMAGE_SLICE high,
-IMAGE_SLICE = 2000  # so its text stays legible (the models shrink a tall picture to fit their own limit)
-IMAGE_SLICES = 6
+IMAGE_SLICE = 2000  # so its text stays legible (the models shrink a tall picture to fit their own limit); a long-capture
+IMAGE_SLICES = 20  # of a test (50 questions ≈ 27000 px) stays at full width, else its radio buttons are too small to read
 IMAGE_TEXT_CHARS = 8000
+MAX_ANSWERS = 300  # questions read off one test screenshot
 
 WHISPER_DIR = DATA_DIR / "whisper"
 WHISPER_MODELS = {"tiny": 75, "base": 145, "small": 484, "medium": 1530, "large-v3-turbo": 1620}  # MB downloaded once
@@ -97,10 +100,12 @@ IMAGE_PROMPT = """你在帮求职者整理日本公司「{company}」相关的�
   "points": [{{"title": "要点（简短）", "detail": "具体内容，保留原文的数字、日期、制度名"}}],
   "tips": ["对求职者值得注意的地方：要准备的事、要确认的条件、风险或亮点"],
   "questions": ["面试或面谈时可以问这家公司的问题（逆質問），针对图里没讲清楚的地方"],
-  "actions": [{{"title": "要做的事（20 字内）", "detail": "具体怎么做、截止、要写什么或带什么，引用原文的关键句", "kind": "contact", "priority": "high", "due": null, "contact": "图里给出的联系邮箱，没有就空字符串"}}]
+  "actions": [{{"title": "要做的事（20 字内）", "detail": "具体怎么做、截止、要写什么或带什么，引用原文的关键句", "kind": "contact", "priority": "high", "due": null, "contact": "图里给出的联系邮箱，没有就空字符串"}}],
+  "answers": [{{"no": "设问编号，如 100；没有编号就空字符串", "question": "题目原文", "answer": "被选中的那个选项的原文"}}]
 }}
 规则：
 - points 最多 {max_points} 条；tips、questions 各最多 {max_tips} 条，没有就给空数组。
+- 图片是适性检查、性格检查、问卷等的作答页面时，answers 按顺序逐题列出图里每一道题（不限条数）：answer 是被选中（实心圆点、高亮、打勾）的那个选项，照抄原文；看不出选了哪个就写空字符串，不要猜。这时 text 只逐行写「設問 100 题目 → 所选选项」，不必抄出每题的全部选项；points 概括这套题测的是哪些方面，不必逐题重复。不是作答页面就给空数组。
 - actions 只列图里明确要求求职者本人主动去做的事，最多 {max_tips} 条，没有就给空数组。「○日までに提出」「エントリーはこちらから」「参加希望の方はご連絡ください」这类不主动做就会错过的，必须列出。
   kind：contact（主动发邮件 / 联系对方）、submit（提交材料、ES、エントリー）、test（适性检查、Web テスト）、attend（出席）、prepare（准备）、other。
   priority：high（不做就会错过选考，或 3 天内截止）、medium、low。due：图里写了具体截止日期时写 YYYY-MM-DD，否则 null，不要猜。
@@ -397,8 +402,19 @@ def _jpegs(path) -> list[str]:
         top += IMAGE_SLICE - overlap
 
 
+def _answers(value) -> list[dict]:
+    """The questions of a test screenshot and the option chosen on each, cleaned up: no keeps the digits only."""
+    out = []
+    for a in value if isinstance(value, list) else []:
+        if isinstance(a, dict) and str(a.get("question") or "").strip():
+            out.append({"no": "".join(c for c in str(a.get("no") or "") if c.isdigit())[:6],
+                        "question": str(a["question"]).strip()[:300], "answer": str(a.get("answer") or "").strip()[:100]})
+    return out[:MAX_ANSWERS]
+
+
 def describe(company: str, name: str, path, lang: str, prompt: str = IMAGE_PROMPT) -> tuple[dict, str]:
-    """One AI call with the picture -> (result, model): the same result as summarize, points without times, plus text."""
+    """One AI call with the picture -> (result, model): the same result as summarize, points without times, plus text
+    (and answers, of a test screenshot)."""
     system = prompt.format(company=company, name=name or "-", max_points=MAX_POINTS, max_tips=MAX_TIPS,
                                  note_lang=NOTE_LANG[lang]) + output_rule(lang)
     parts = _jpegs(path)
@@ -412,7 +428,8 @@ def describe(company: str, name: str, path, lang: str, prompt: str = IMAGE_PROMP
     return {"kind": str(out.get("kind") or "").strip(), "summary": str(out.get("summary") or "").strip(),
             "text": str(out.get("text") or "").strip()[:IMAGE_TEXT_CHARS],
             "points": points[:MAX_POINTS], "tips": _texts(out.get("tips"), MAX_TIPS), "uses": _texts(out.get("uses"), MAX_TIPS),
-            "questions": _texts(out.get("questions"), MAX_TIPS), "actions": _actions(out.get("actions"))}, model
+            "questions": _texts(out.get("questions"), MAX_TIPS), "actions": _actions(out.get("actions")),
+            "answers": _answers(out.get("answers"))}, model
 
 
 def study(name: str, text: str, lang: str) -> tuple[dict, str]:
@@ -436,6 +453,21 @@ def _save(db: sqlite3.Connection, key: tuple[str, int], **fields) -> None:
     db.commit()
 
 
+def read_picture(db: sqlite3.Connection, image: dict, company: str, lang: str, source: str = "offer", job: dict | None = None) -> dict:
+    """The AI 分析 of a picture, saved; what it asks the user to do goes among the company's to-dos. -> the result."""
+    es = source == "es"
+    result, model = describe(company, image["name"], IMAGES_DIR / image["filename"], lang, ES_IMAGE_PROMPT if es else IMAGE_PROMPT)
+    if job and job["cancel"].is_set():
+        raise Cancelled
+    _save(db, (source, image["id"]), result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
+    try:
+        if not es:
+            add_media_actions(image["offer_id"], image["id"], result["actions"], lang)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+    return result
+
+
 def _run(key: tuple[str, int], job: dict, lang: str, full: bool) -> None:
     source, image_id = key
     es = source == "es"  # 其他资料 of the entry sheet page: no company, no to-dos
@@ -455,15 +487,7 @@ def _run(key: tuple[str, int], job: dict, lang: str, full: bool) -> None:
             return
         if is_image(image):
             _stage(job, "read")
-            result, model = describe(company, image["name"], IMAGES_DIR / image["filename"], lang, ES_IMAGE_PROMPT if es else IMAGE_PROMPT)
-            if job["cancel"].is_set():
-                raise Cancelled
-            _save(db, key, result=json.dumps(result, ensure_ascii=False), model=model, error=None, created_at=now_iso())
-            try:
-                if not es:
-                    add_media_actions(image["offer_id"], image_id, result["actions"], lang)
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
+            read_picture(db, image, company, lang, source, job)
             return
         saved = saved_analysis(db, image_id, source)
         # an empty transcript (nothing recognized last time) is transcribed again rather than failing for good

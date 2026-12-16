@@ -141,6 +141,10 @@ export const api = {
   getMediaAnalysis: (id) => request('GET', `/images/${id}/analysis`),
   analyzeMedia: (id, full = false) => request('POST', `/images/${id}/analyze${full ? '?full=1' : ''}`), // runs in the background: poll getMediaAnalysis
   stopMediaAnalysis: (id) => request('DELETE', `/images/${id}/analyze`),
+  // 人物像分析 of the 適性検査 screenshots of a group (groupId 0 = 未分组): {answers, result, error, images, job}; runs in the background
+  getPersona: (offerId, groupId) => request('GET', `/offers/${offerId}/personas/${groupId ?? 0}`),
+  analyzePersona: (offerId, groupId) => request('POST', `/offers/${offerId}/personas/${groupId ?? 0}`),
+  stopPersona: (offerId, groupId) => request('DELETE', `/offers/${offerId}/personas/${groupId ?? 0}/run`),
   createImageGroup: (offerId, name) => request('POST', `/offers/${offerId}/image-groups`, { name }),
   renameImageGroup: (id, name) => request('PATCH', `/image-groups/${id}`, { name }),
   deleteImageGroup: (id) => request('DELETE', `/image-groups/${id}`),

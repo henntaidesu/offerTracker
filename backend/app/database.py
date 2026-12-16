@@ -335,6 +335,19 @@ CREATE TABLE IF NOT EXISTS media_analyses (
     created_at    TEXT    NOT NULL
 );
 
+-- 人物像分析 of the 適性検査 screenshots of a group of the 图片 tab (persona.py), group_id 0 = 未分组: answers is JSON
+-- [{no, question, answer}] merged from its pictures, result JSON from the AI, error JSON {code, params} of the last failed run
+CREATE TABLE IF NOT EXISTS group_personas (
+    offer_id   INTEGER NOT NULL REFERENCES offers(id) ON DELETE CASCADE,
+    group_id   INTEGER NOT NULL DEFAULT 0,
+    answers    TEXT,
+    result     TEXT,
+    model      TEXT    NOT NULL DEFAULT '',
+    error      TEXT,
+    created_at TEXT    NOT NULL,
+    PRIMARY KEY (offer_id, group_id)
+);
+
 -- 逆質問: questions to ask a company in a 面談 / interview; offer_id NULL = for any company
 CREATE TABLE IF NOT EXISTS interview_questions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
