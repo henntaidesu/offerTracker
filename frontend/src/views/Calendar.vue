@@ -32,7 +32,7 @@ const month = computed(() => (/^\d{4}-\d{2}$/.test(route.query.m ?? '') ? route.
 const weekStart = computed(() => mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(route.query.w ?? '') ? route.query.w : today))
 const tomorrow = addDays(today, 1)
 const picked = ref(null) // the day clicked; null = today, or tomorrow once today is over (see `selected`)
-const data = ref({ schedules: [], deadlines: [] })
+const data = ref({ schedules: [], deadlines: [], unavailable: [] })
 const loadedRange = ref(null) // [first, last] date `data` covers
 const editing = ref(null) // {} = new, a schedule = edit it
 
@@ -95,6 +95,49 @@ const byDay = computed(() => {
   for (const list of Object.values(map)) list.sort((a, b) => a.sort.localeCompare(b.sort))
   return map
 })
+
+// ---- 不能参加的日子: days marked as not free for 就活; shown hatched. A click on the day card's button marks one;
+// the marking mode (the head's 🚫 button) makes every click on a day toggle it, shift-click a run up to the last one ----
+const unavailable = computed(() => Object.fromEntries(data.value.unavailable.map((u) => [u.date, u.note])))
+const isNa = (iso) => iso in unavailable.value
+// the schedules still to attend on a day marked 不能参加 (a deadline can be met before, so it does not count)
+const clashes = (iso) => (isNa(iso) ? (byDay.value[iso] ?? []).filter((e) => e.schedule && !e.schedule.done && !e.schedule.due).length : 0)
+const naTitle = (iso) => (unavailable.value[iso] ? `${t('schedule.na')} · ${unavailable.value[iso]}` : t('schedule.na'))
+
+// shown at once, saved after (a failed save reloads); note undefined = each day keeps its own
+async function setUnavailable(dates, on, note) {
+  const set = new Set(dates)
+  const rest = data.value.unavailable.filter((u) => !set.has(u.date))
+  const added = on ? dates.map((date) => ({ date, note: note ?? unavailable.value[date] ?? '' })) : []
+  data.value = { ...data.value, unavailable: [...rest, ...added] }
+  try {
+    await (on ? api.markUnavailable(dates, note) : api.unmarkUnavailable(dates))
+  } catch (e) {
+    toast(e.message, 'err')
+    load()
+  }
+}
+const marking = ref(false)
+let lastMark = null // { iso, on }: the day the last click toggled, and to what
+function toggleMarking() {
+  marking.value = !marking.value
+  lastMark = null
+}
+function toggleNa(d, ev) {
+  let dates = [d.iso]
+  let on = !isNa(d.iso)
+  if (ev?.shiftKey && lastMark && lastMark.iso !== d.iso) {
+    const [a, b] = [lastMark.iso, d.iso].sort()
+    dates = []
+    for (let iso = a; iso <= b; iso = addDays(iso, 1)) dates.push(iso)
+    on = lastMark.on
+  }
+  lastMark = { iso: d.iso, on }
+  setUnavailable(dates, on)
+}
+const onKey = (e) => { if (e.key === 'Escape' && marking.value && !editing.value) toggleMarking() }
+window.addEventListener('keydown', onKey)
+onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 // ---- week view: a 0–24 h time grid per week (all-day entries and deadlines in a row above them) ----
 // an open hour stretches so a week's grid fills the box, but is never shorter than this
@@ -213,6 +256,7 @@ const nowMin = computed(() => {
 
 // double-click an empty spot: a new schedule starting at that half hour
 function newAt(p, d, ev) {
+  if (marking.value) return
   const min = Math.min(1410, Math.floor(p.minOfY(ev.offsetY) / 30) * 30)
   picked.value = d.iso
   editing.value = { at: `${d.iso}T${hm(min)}` }
@@ -391,9 +435,11 @@ function goDate(iso) {
   scrollToDate(iso)
 }
 const goToday = () => goDate(today)
-// a click only selects the day, also one of the month before or after: the view scrolls, never flips
-function pick(d) {
+// a click only selects the day, also one of the month before or after: the view scrolls, never flips;
+// in the marking mode it also toggles 不能参加
+function pick(d, ev) {
   picked.value = d.iso
+  if (marking.value) toggleNa(d, ev)
 }
 
 function deadlineLabel(d) {
@@ -500,31 +546,37 @@ async function toggleDone(s) {
             <h2 class="period">{{ periodTitle }}</h2>
           </div>
           <div class="head-actions">
+            <span v-if="marking" class="small na-hint">{{ $t('schedule.naHint') }}</span>
+            <button class="btn sm" :class="{ 'na-on': marking }" :aria-pressed="marking" @click="toggleMarking">
+              {{ marking ? $t('schedule.naMarkDone') : `🚫 ${$t('schedule.naMarkMode')}` }}
+            </button>
             <button v-if="notifyState === 'default'" class="btn sm" @click="turnOnNotifications">🔔 {{ $t('schedule.notifyEnable') }}</button>
             <span v-else class="small notify" :class="{ on: notifyState === 'granted' }">🔔 {{ $t(NOTIFY_TEXT[notifyState]) }}</span>
             <button class="btn sm primary" @click="editing = {}">{{ $t('schedule.add') }}</button>
           </div>
         </div>
         <!-- week: a 0–24 h time grid like a desk calendar's -->
-        <div v-if="view === 'week'" class="wk">
+        <div v-if="view === 'week'" class="wk" :class="{ marking }">
           <div class="wk-row wk-head">
             <div class="gutter"></div>
             <button
               v-for="(d, i) in shownWeek" :key="d.iso" type="button" class="wk-day"
-              :class="{ today: d.iso === today, on: d.iso === selected, weekend: d.weekend }" @click="pick(d)"
+              :class="{ today: d.iso === today, on: d.iso === selected, weekend: d.weekend, na: isNa(d.iso) }"
+              :title="isNa(d.iso) ? naTitle(d.iso) : undefined" @click="pick(d, $event)"
             >
               <span>{{ weekdays[i] }}</span><span class="dn num">{{ d.day }}</span>
+              <span v-if="isNa(d.iso)" class="na-mark">{{ clashes(d.iso) ? '⚠' : '🚫' }}</span>
             </button>
           </div>
           <div class="wk-row wk-allday">
             <div class="gutter muted">{{ $t('schedule.allDay') }}</div>
-            <div v-for="d in shownWeek" :key="d.iso" class="ad-cell" :class="{ on: d.iso === selected }" @click="pick(d)">
+            <div v-for="d in shownWeek" :key="d.iso" class="ad-cell" :class="{ on: d.iso === selected, na: isNa(d.iso) }" @click="pick(d, $event)">
               <span
                 v-for="e in allDayByDay[d.iso] ?? []" :key="e.key" class="chip"
                 :class="{ dl: e.deadline, done: (e.schedule ?? e.deadline).done, link: e.schedule }"
                 :style="{ '--c': e.schedule ? SCHEDULE_MAP[e.schedule.type].color : 'var(--danger)' }"
                 :title="e.schedule ? `${e.schedule.company} · ${e.schedule.title}` : `${deadlineLabel(e.deadline)} · ${e.deadline.company ?? e.deadline.name}`"
-                @click.stop="e.schedule ? (editing = e.schedule) : pick(d)"
+                @click.stop="e.schedule && !marking ? (editing = e.schedule) : pick(d, $event)"
               >
                 <template v-if="e.schedule">{{ e.schedule.company }}</template>
                 <template v-else>⚑ {{ e.deadline.company ?? e.deadline.name }}</template>
@@ -548,13 +600,13 @@ async function toggleDone(s) {
                 </button>
               </template>
               <div
-                v-for="d in p.days" :key="d.iso" class="col" :class="{ today: d.iso === today, weekend: d.weekend }"
-                @click.self="pick(d)" @dblclick.self="newAt(p, d, $event)"
+                v-for="d in p.days" :key="d.iso" class="col" :class="{ today: d.iso === today, weekend: d.weekend, na: isNa(d.iso) }"
+                @click.self="pick(d, $event)" @dblclick.self="newAt(p, d, $event)"
               >
                 <button
                   v-for="b in p.timed[d.iso]" :key="b.key" type="button" class="blk"
                   :class="{ done: b.s.done, past: isPast(b.s), short: b.bottom - b.start < 45 }" :style="blockStyle(p, b)"
-                  :title="`${blockTime(b)} ${b.s.company} · ${b.s.title}`" @click="picked = d.iso; editing = b.s"
+                  :title="`${blockTime(b)} ${b.s.company} · ${b.s.title}`" @click="marking ? pick(d, $event) : (picked = d.iso, editing = b.s)"
                 >
                   <span class="num tm">{{ blockTime(b) }}</span>
                   <span class="co">{{ b.s.company }}</span>
@@ -567,7 +619,7 @@ async function toggleDone(s) {
         </div>
 
         <!-- month: the weeks scroll up and down; the 1st of each month carries its name -->
-        <div v-else class="mo">
+        <div v-else class="mo" :class="{ marking }">
           <div class="mo-row mo-head">
             <div v-for="w in weekdays" :key="w" class="wd">{{ w }}</div>
           </div>
@@ -575,10 +627,15 @@ async function toggleDone(s) {
             <div v-for="w in weeks" :key="w[0].iso" class="mo-row" :style="{ height: `${rowH}px` }">
               <button
                 v-for="d in w" :key="d.iso" type="button" class="cell"
-                :class="{ out: d.ym !== focusMonth, today: d.iso === today, on: d.iso === selected, weekend: d.weekend }"
-                @click="pick(d)" @dblclick="picked = d.iso; editing = {}"
+                :class="{ out: d.ym !== focusMonth, today: d.iso === today, on: d.iso === selected, weekend: d.weekend, na: isNa(d.iso) }"
+                @click="pick(d, $event)" @dblclick="marking || (picked = d.iso, editing = {})"
               >
-                <span class="dh"><span class="dn num">{{ d.day }}</span><span v-if="d.day === 1" class="mname">{{ monthLabel(d.iso) }}</span></span>
+                <span class="dh">
+                  <span class="dn num">{{ d.day }}</span><span v-if="d.day === 1" class="mname">{{ monthLabel(d.iso) }}</span>
+                  <span v-if="isNa(d.iso)" class="na-mark" :title="naTitle(d.iso)">
+                    {{ clashes(d.iso) ? '⚠' : '🚫' }} {{ unavailable[d.iso] || $t('schedule.na') }}
+                  </span>
+                </span>
                 <span
                   v-for="e in (byDay[d.iso] ?? []).slice(0, 3)" :key="e.key" class="chip"
                   :class="{ dl: e.deadline, done: (e.schedule ?? e.deadline).done }"
@@ -605,6 +662,19 @@ async function toggleDone(s) {
             <button class="btn ghost sm" @click="editing = {}">＋</button>
           </div>
           <div class="card-body">
+            <!-- 不能参加: mark the day, or say why / take it back -->
+            <div v-if="isNa(selected)" class="na-bar">
+              <div class="na-row">
+                <span class="na-tag">🚫 {{ $t('schedule.na') }}</span>
+                <button class="btn ghost sm" @click="setUnavailable([selected], false)">{{ $t('schedule.naUnmark') }}</button>
+              </div>
+              <input
+                :key="selected" class="input na-note" :value="unavailable[selected]" maxlength="200" :placeholder="$t('schedule.naNote')"
+                @change="setUnavailable([selected], true, $event.target.value.trim())" @keydown.enter="$event.target.blur()"
+              >
+              <div v-if="clashes(selected)" class="na-clash">⚠ {{ $t('schedule.naClash', { n: clashes(selected) }) }}</div>
+            </div>
+            <button v-else class="btn ghost sm na-add" @click="setUnavailable([selected], true)">🚫 {{ $t('schedule.naMark') }}</button>
             <div v-if="!byDay[selected]?.length" class="muted small">{{ $t('schedule.dayEmpty') }}</div>
             <ul v-else class="day-list">
               <li v-for="e in byDay[selected]" :key="e.key">
@@ -757,6 +827,28 @@ async function toggleDone(s) {
 .chip.done { opacity: .5; text-decoration: line-through; }
 .chip .tm { opacity: .8; margin-right: 2px; }
 .more { font-size: 11px; color: var(--muted); padding-left: 4px; }
+
+/* 不能参加: the day is hatched in red; the marking mode's clicks toggle it, so no text gets selected by shift-clicks */
+.cal-page { --na-hatch: repeating-linear-gradient(135deg, color-mix(in srgb, var(--danger) 14%, transparent) 0 5px, transparent 5px 11px); }
+.marking { user-select: none; }
+.marking .cell, .marking .col, .marking .ad-cell, .marking .wk-day { cursor: crosshair; }
+.btn.na-on { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: var(--danger-soft); }
+.na-hint { color: var(--danger); }
+.cell.na { background-image: var(--na-hatch); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
+.cell.na.out { opacity: .6; }
+.col.na, .ad-cell.na { background-image: var(--na-hatch); }
+.wk-day.na { color: var(--danger); }
+.na-mark { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--danger); }
+.dh .na-mark { margin-left: auto; }
+.na-add { margin: -2px 0 8px -6px; color: var(--muted); }
+.na-bar {
+  margin-bottom: 10px; padding: 8px 10px; border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border)); background-image: var(--na-hatch);
+}
+.na-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.na-tag { font-size: 12px; font-weight: 600; color: var(--danger); }
+.na-note { height: 30px; font-size: 12px; }
+.na-clash { font-size: 12px; color: var(--warn); }
 
 .day-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .entry {

@@ -161,6 +161,8 @@ export const api = {
   createSchedule: (offerId, data) => request('POST', `/offers/${offerId}/schedules`, data),
   updateSchedule: (id, data) => request('PATCH', `/schedules/${id}`, data),
   deleteSchedule: (id) => request('DELETE', `/schedules/${id}`),
+  markUnavailable: (dates, note) => request('PUT', '/unavailable-days', { dates, note }), // 不能参加的日子; note undefined = keep each day's own
+  unmarkUnavailable: (dates) => request('POST', '/unavailable-days/remove', { dates }),
   // 其他资料 of the entry sheet page (images / videos / documents for every company): upload answers with the list, delete with nothing
   listEsFiles: () => request('GET', '/es-files'),
   uploadEsFile: (file, onProgress) => uploadFile('/es-files' + query({ name: file.name }), file, onProgress),

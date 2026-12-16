@@ -396,3 +396,9 @@ class SchedulePatch(BaseModel):
     note: str | None = Field(None, max_length=5000)
     remind_minutes: int | None = Field(None, ge=0, le=60 * 24 * 14)
     done: bool | None = None
+
+
+class UnavailableDaysIn(BaseModel):
+    """Mark days as 不能参加 (the note is set on each, a day already marked keeps its own note when none is given)."""
+    dates: list[date] = Field(min_length=1, max_length=366)
+    note: str | None = Field(None, max_length=200)

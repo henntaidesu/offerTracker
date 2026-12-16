@@ -30,6 +30,7 @@ from .mail_style import example_part, learn_soon, record_sample, style_prompt
 from .mailbox import MailError
 from .analyze import analyze_offer, claimed, find_action, get_analysis, save_analysis, set_confirmed
 from .research import ResearchError, _chat, model_name
+from .schedules import unavailable_lines
 from .schemas import OutboxDraftIn, OutboxIn, ReplyDraftIn
 from .sync import JOBS
 from .sync.base import BACKEND_DIR, EXIT_GRACE, RUNNING, SENT_PREFIX, claim_profile, get_login, release_profile, stop_tree
@@ -292,6 +293,8 @@ def reply_context(db: sqlite3.Connection, offer, kind: str, ref_id: int | None, 
         facts.append("求职者已有的日程：\n" + "\n".join(
             f"- {r['start_at'][:10] if r['all_day'] else r['start_at'][:16].replace('T', ' ')} {r['title']}" + (f"（{r['location']}）" if r["location"] else "")
             for r in upcoming))
+    if busy := unavailable_lines(db):
+        facts.append("求职者不能参加的日子（这些天不要答应出席，也不要当作能出席的日期提出）：\n" + "\n".join(f"- {line}" for line in busy))
     facts += analysis_lines(db, offer["id"])
     facts += action_lines(db, offer["id"], action)
     if instruction:

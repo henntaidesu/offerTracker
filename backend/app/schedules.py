@@ -12,7 +12,8 @@ from pydantic import ValidationError
 from .database import add_coded_event, get_db, now_iso
 from .i18n import get_lang, output_rule
 from .research import ResearchError, _chat, model_name
-from .schemas import ACTIVE_STATUSES, WAITING_LABELS, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType
+from .schemas import (ACTIVE_STATUSES, WAITING_LABELS, ScheduleIn, ScheduleParseIn, SchedulePatch, ScheduleType,
+                      UnavailableDaysIn)
 from .slack import notify_schedules
 
 router = APIRouter(prefix="/api")
@@ -118,7 +119,52 @@ def list_schedules(start: date, end: date, db: sqlite3.Connection = Depends(get_
         )
     ]
     deadlines.sort(key=lambda d: d["date"])
-    return {"schedules": schedules, "deadlines": deadlines}
+    unavailable = [dict(r) for r in db.execute(
+        "SELECT date, note FROM unavailable_days WHERE date >= ? AND date < ? ORDER BY date", (lo, hi))]
+    return {"schedules": schedules, "deadlines": deadlines, "unavailable": unavailable}
+
+
+# ---------- 不能参加的日子 ----------
+
+@router.put("/unavailable-days")
+def mark_unavailable(payload: UnavailableDaysIn, db: sqlite3.Connection = Depends(get_db)):
+    """Marks the days as 不能参加; with a note, it is set on each of them."""
+    note = (payload.note or "").strip()
+    db.executemany(
+        "INSERT INTO unavailable_days (date, note, created_at) VALUES (?, ?, ?)"
+        f" ON CONFLICT(date) DO UPDATE SET note = {'excluded.note' if payload.note is not None else 'note'}",
+        [(d.isoformat(), note, now_iso()) for d in payload.dates])
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/unavailable-days/remove")
+def unmark_unavailable(payload: UnavailableDaysIn, db: sqlite3.Connection = Depends(get_db)):
+    db.executemany("DELETE FROM unavailable_days WHERE date = ?", [(d.isoformat(),) for d in payload.dates])
+    db.commit()
+    return Response(status_code=204)
+
+
+UNAVAILABLE_AHEAD = 90  # how many days ahead the AI is told of
+
+
+def unavailable_lines(db: sqlite3.Connection) -> list[str]:
+    """The coming days the user cannot make, for a prompt: a run of days with the same note is one line."""
+    today = date.today()
+    rows = db.execute("SELECT date, note FROM unavailable_days WHERE date >= ? AND date < ? ORDER BY date",
+                      (today.isoformat(), (today + timedelta(days=UNAVAILABLE_AHEAD)).isoformat())).fetchall()
+    runs: list[list] = []  # [first, last, note]
+    for r in rows:
+        day = date.fromisoformat(r["date"])
+        if runs and runs[-1][1] + timedelta(days=1) == day and runs[-1][2] == r["note"]:
+            runs[-1][1] = day
+        else:
+            runs.append([day, day, r["note"]])
+
+    def label(d: date) -> str:
+        return f"{d.isoformat()}({WEEKDAYS[d.weekday()]})"
+
+    return [(label(a) if a == b else f"{label(a)}～{label(b)}") + (f"（{note}）" if note else "") for a, b, note in runs]
 
 
 @router.get("/schedules/upcoming")

@@ -263,6 +263,14 @@ CREATE TABLE IF NOT EXISTS schedules (
     updated_at     TEXT    NOT NULL
 );
 
+-- 不能参加的日子: days the user marked on the calendar page as not free for 就活 (an exam, a trip, ...); the AI keeps
+-- clear of them when it writes a reply offering dates
+CREATE TABLE IF NOT EXISTS unavailable_days (
+    date       TEXT PRIMARY KEY,               -- YYYY-MM-DD
+    note       TEXT NOT NULL DEFAULT '',       -- why, e.g. 期末考试
+    created_at TEXT NOT NULL
+);
+
 -- 回复 / 写邮件: mails and messages the user confirmed (an AI reply, or a mail written on the mail page) that wait for their
 -- time, are being sent, or are done; and saved drafts. A mail goes out through Gmail SMTP, a message through the site's own
 -- chat (Chrome). Deleting a waiting row cancels it. The table is OUTBOX_TABLE (rebuilt by init_db when offer_id was NOT NULL).
