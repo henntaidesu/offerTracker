@@ -42,6 +42,7 @@ export default {
       note: '为什么问、想确认什么、对方的回答…',
     },
     general: '通用（所有公司）',
+    asked: '✓ 已问',
   },
   en: {
     add: 'Add question',
@@ -85,6 +86,7 @@ export default {
       note: 'Why ask it, what to check, their answer…',
     },
     general: 'General (any company)',
+    asked: '✓ Asked',
   },
   ja: {
     add: '質問を追加',
@@ -128,5 +130,6 @@ export default {
       note: '質問の意図・確認したいこと・相手の回答など…',
     },
     general: '共通（すべての企業）',
+    asked: '✓ 質問済み',
   },
 }

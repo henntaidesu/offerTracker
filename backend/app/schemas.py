@@ -226,11 +226,25 @@ class EsAnswerIn(BaseModel):
     text: str = Field("", max_length=20000)
 
 
+class ChatFileIn(BaseModel):
+    """An image or document sent with a question to 询问 AI, as base64."""
+    name: str = Field("", max_length=255)
+    type: str = Field(max_length=200)
+    data: str
+
+
 class ChatIn(BaseModel):
-    """A question to 问问 AI (offer_chat.py)."""
+    """A question to 询问 AI (offer_chat.py): a text, files, or both."""
     model_config = ConfigDict(str_strip_whitespace=True)
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field("", max_length=4000)
     thread_id: int | None = None  # null = start a new conversation with this question
+    attachments: list[ChatFileIn] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.text and not self.attachments:
+            raise ValueError("errors.chat_empty_question")
+        return self
 
 
 class EsGenerateIn(BaseModel):
@@ -254,6 +268,7 @@ class QuestionIn(BaseModel):
     note: str = Field("", max_length=5000)
     offer_id: int | None = None  # None = for any company
     starred: bool = False
+    asked: bool = False
 
 
 class QuestionPatch(BaseModel):
@@ -264,6 +279,7 @@ class QuestionPatch(BaseModel):
     note: str | None = Field(None, max_length=5000)
     offer_id: int | None = None
     starred: bool | None = None
+    asked: bool | None = None
 
 
 class MailPatch(BaseModel):

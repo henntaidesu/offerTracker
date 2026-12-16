@@ -7,13 +7,22 @@ import { toast } from '../toast'
 import { confirmDialog } from '../confirm'
 import { formatFullTime } from '../constants'
 import { renderGuide } from '../guideMarkdown'
+import { askItems } from '../askItems'
+import { DOC_ACCEPT, docMime } from '../docTypes'
+import { base64, fileSize } from '../mailFiles'
+import AskToQuestions from './AskToQuestions.vue'
+import AttachButton from './AttachButton.vue'
+import OfferFilePicker from './OfferFilePicker.vue'
 
-// 问问 AI of the offer detail page (offer_chat.py), laid out like a chat app: the conversations about this company on the
+// 询问 AI of the offer detail page (offer_chat.py), laid out like a chat app: the conversations about this company on the
 // left, the open one on the right; 新对话 starts an empty one, which is saved with its first question. The AI reads
 // everything the app knows of the company with each question; its answer comes in the response of the question, which
 // can take a while. Each conversation answers one question at a time, several can wait at once. The open conversation
-// is in the address (?c=id), so a reload keeps it; one still being answered when it is opened is waited for.
+// is in the address (?c=id), so a reload keeps it; without one the latest opens. One still being answered when it is
+// opened is waited for. A question can carry images and documents: picked (📎, also from the company's 文档), pasted
+// (a screenshot) or dropped on the conversation.
 const props = defineProps({ offer: { type: Object, required: true } })
+const emit = defineEmits(['update:offer'])
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +34,7 @@ const activeId = ref(null) // the open conversation; null = a new one
 const messages = ref([])
 const serverRunning = ref(false) // the open conversation has a question being answered (asked elsewhere or before a reload)
 const pending = reactive({}) // conversation id (or 'new') -> the question this page sent and waits for
+const pendingFiles = reactive({}) // the same key -> the files sent with it
 const loading = ref(false)
 const draft = ref('')
 const list = ref(null)
@@ -34,6 +44,65 @@ const key = (id) => id ?? 'new'
 const waiting = computed(() => pending[key(activeId.value)] ?? null)
 const busy = computed(() => waiting.value !== null || serverRunning.value)
 const running = (th) => th.running || th.id in pending
+// a question sent with files only is named by them, as the server titles its conversation
+const pendingTitle = (k) => pending[k] || (pendingFiles[k] ?? []).map((f) => f.name).join('、')
+
+// the files of the next question: images and documents (IMAGE_TYPES / DOC_TYPES on the server), 25 MB together
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
+const FILES_MB = 25
+const ACCEPT = `${IMAGE_TYPES.join(',')},${DOC_ACCEPT}`
+const attached = ref([]) // {file, name, type, size, url: an image's preview}
+const choosing = ref(false) // picking from the company's 文档
+const fileUrl = (f) => `/api/offers/${props.offer.id}/chats/files/${f.id}`
+const isImage = (f) => (f.mime ?? f.type).startsWith('image/')
+
+function attach(list) {
+  let total = attached.value.reduce((n, f) => n + f.size, 0)
+  for (const file of list) {
+    const type = IMAGE_TYPES.includes(file.type) ? file.type : docMime(file)
+    const name = file.name || 'image.png'
+    if (!type) {
+      toast(t('backend.errors.chat_file_type', { name }), 'err')
+      continue
+    }
+    if (attached.value.some((f) => f.name === name && f.size === file.size)) continue
+    if (total + file.size > FILES_MB * 1024 * 1024) {
+      toast(t('backend.errors.chat_files_too_large', { mb: FILES_MB }), 'err')
+      break
+    }
+    total += file.size
+    attached.value.push({ file, name, type, size: file.size, url: type.startsWith('image/') ? URL.createObjectURL(file) : '' })
+  }
+  nextTick(() => input.value?.focus())
+}
+
+const forget = (files) => files.forEach((f) => f.url && URL.revokeObjectURL(f.url))
+function detach(i) {
+  forget(attached.value.splice(i, 1))
+}
+
+// a screenshot pasted into the box is attached; a copied text (even one that comes with a picture, as from Excel) is pasted
+function onPaste(e) {
+  const files = [...(e.clipboardData?.files ?? [])]
+  if (!files.length || e.clipboardData.getData('text/plain')) return
+  e.preventDefault()
+  attach(files)
+}
+
+// files dropped anywhere on the conversation; dragleave fires on every child, leaving is when the pointer is outside
+const dragging = ref(false)
+const hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files')
+const drop = {
+  dragenter: (e) => { if (hasFiles(e)) { e.preventDefault(); dragging.value = true } },
+  dragover: (e) => { if (hasFiles(e)) e.preventDefault() },
+  dragleave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) dragging.value = false },
+  drop: (e) => {
+    if (!hasFiles(e)) return
+    e.preventDefault()
+    dragging.value = false
+    attach(e.dataTransfer.files)
+  },
+}
 
 // the AI writes Markdown; renderGuide escapes every piece of text, links open in a new tab
 const html = (text) => renderGuide(text, { link: (href) => ({ href, external: true }), image: () => null, alert: (type) => type }).html
@@ -100,25 +169,32 @@ async function refresh(id) {
 
 watch(() => props.offer.id, async () => {
   await loadThreads()
+  // the conversation in the address, else the latest one (threads come latest first); none yet: a new one
   const wanted = Number(route.query.c)
-  open(threads.value.some((th) => th.id === wanted) ? wanted : null)
+  open(threads.value.some((th) => th.id === wanted) ? wanted : (threads.value[0]?.id ?? null))
 }, { immediate: true })
 
 async function ask(text = draft.value) {
   const question = text.trim()
-  if (!question || busy.value) return
+  const files = attached.value
+  if ((!question && !files.length) || busy.value) return
   const from = activeId.value
   pending[key(from)] = question
+  pendingFiles[key(from)] = files
   draft.value = ''
+  attached.value = []
   fit()
   scrollDown()
   try {
-    const view = await api.askOfferChat(props.offer.id, question, from)
+    const attachments = await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, data: await base64(f.file) })))
+    const view = await api.askOfferChat(props.offer.id, question, from, attachments)
+    forget(files) // the stored ones show from now on
     if (!alive) return
     threads.value = view.threads
     // still looking at the conversation the question was asked in: show the answer (a new one now has its id)
     if (activeId.value === from) {
       delete pending[key(from)]
+      delete pendingFiles[key(from)]
       activeId.value = view.thread_id
       messages.value = view.messages
       if (from == null) router.replace({ query: { ...route.query, c: view.thread_id } })
@@ -127,9 +203,16 @@ async function ask(text = draft.value) {
   } catch (e) {
     if (!alive) return
     toast(e.message, 'err')
-    if (activeId.value === from && !draft.value) draft.value = question // the question was not kept: it is back in the box
+    // the question was not kept: it is back in the box with its files
+    if (activeId.value === from && !draft.value && !attached.value.length) {
+      draft.value = question
+      attached.value = files
+    } else {
+      forget(files)
+    }
   } finally {
     delete pending[key(from)]
+    delete pendingFiles[key(from)]
     nextTick(() => {
       fit()
       input.value?.focus()
@@ -162,6 +245,21 @@ async function remove(th) {
   }
 }
 
+// 加入要问的事: the items of an answer, or of the part of it selected on the page
+const picking = ref(null) // { items, fromSelection }; null = dialog closed
+function addToAsk(m, e) {
+  const md = e.currentTarget.closest('.answer').querySelector('.md')
+  const sel = window.getSelection()
+  const selected = sel && !sel.isCollapsed && md.contains(sel.anchorNode) && md.contains(sel.focusNode) ? sel.toString() : ''
+  const items = askItems(selected || m.content)
+  if (!items.length) return toast(t('offerDetail.ask.noItems'))
+  picking.value = { items, fromSelection: !!selected }
+}
+function added(created) {
+  const questions = [...(props.offer.questions ?? []), ...created]
+  emit('update:offer', { ...props.offer, questions, question_count: questions.length })
+}
+
 async function copy(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -184,10 +282,10 @@ async function copy(text) {
         <!-- a new conversation is saved with its answer; till then its question stands here -->
         <div
           v-if="pending.new !== undefined" class="item" :class="{ on: activeId == null }" role="button" tabindex="0"
-          :title="pending.new" @click="open(null)" @keydown.enter="open(null)"
+          :title="pendingTitle('new')" @click="open(null)" @keydown.enter="open(null)"
         >
           <span class="spin sm" :title="$t('offerDetail.ask.thinking')" />
-          <span class="item-title">{{ pending.new }}</span>
+          <span class="item-title">{{ pendingTitle('new') }}</span>
         </div>
         <div
           v-for="th in threads" :key="th.id" class="item" :class="{ on: th.id === activeId }" role="button" tabindex="0"
@@ -201,7 +299,8 @@ async function copy(text) {
       </nav>
     </aside>
 
-    <section class="main">
+    <section class="main" v-on="drop">
+      <div v-if="dragging" class="dropzone">{{ $t('offerDetail.ask.dropHint') }}</div>
       <div ref="list" class="thread">
         <div v-if="activeId == null && waiting === null" class="welcome">
           <span class="avatar big" aria-hidden="true">✦</span>
@@ -217,7 +316,21 @@ async function copy(text) {
         <div v-else class="column">
           <div v-if="loading" class="muted small">…</div>
           <template v-for="m in messages" :key="m.id">
-            <div v-if="m.role === 'user'" class="msg me"><div class="bubble">{{ m.content }}</div></div>
+            <div v-if="m.role === 'user'" class="msg me">
+              <div class="mine">
+                <div v-if="m.files?.length" class="sent-files">
+                  <template v-for="f in m.files" :key="f.id">
+                    <a v-if="isImage(f)" class="thumb" :href="fileUrl(f)" target="_blank" rel="noopener" :title="f.name">
+                      <img :src="fileUrl(f)" :alt="f.name" loading="lazy" />
+                    </a>
+                    <a v-else class="doc" :href="fileUrl(f)" target="_blank" rel="noopener" :title="f.name">
+                      <span aria-hidden="true">📄</span><span class="doc-name">{{ f.name }}</span><span class="muted num">{{ fileSize(f.size) }}</span>
+                    </a>
+                  </template>
+                </div>
+                <div v-if="m.content" class="bubble">{{ m.content }}</div>
+              </div>
+            </div>
             <div v-else class="msg ai">
               <span class="avatar" aria-hidden="true">✦</span>
               <div class="answer">
@@ -226,11 +339,24 @@ async function copy(text) {
                 <div class="meta muted">
                   <span>{{ m.model }} · {{ formatFullTime(m.created_at) }}</span>
                   <button class="link" type="button" @click="copy(m.content)">{{ $t('offerDetail.ask.copy') }}</button>
+                  <button class="link" type="button" :title="$t('offerDetail.ask.addToAskTip')" @click="addToAsk(m, $event)">
+                    + {{ $t('offerDetail.ask.addToAsk') }}
+                  </button>
                 </div>
               </div>
             </div>
           </template>
-          <div v-if="waiting !== null" class="msg me"><div class="bubble">{{ waiting }}</div></div>
+          <div v-if="waiting !== null" class="msg me">
+            <div class="mine">
+              <div v-if="pendingFiles[key(activeId)]?.length" class="sent-files">
+                <template v-for="f in pendingFiles[key(activeId)]" :key="f.name + f.size">
+                  <span v-if="f.url" class="thumb"><img :src="f.url" :alt="f.name" /></span>
+                  <span v-else class="doc"><span aria-hidden="true">📄</span><span class="doc-name">{{ f.name }}</span><span class="muted num">{{ fileSize(f.size) }}</span></span>
+                </template>
+              </div>
+              <div v-if="waiting" class="bubble">{{ waiting }}</div>
+            </div>
+          </div>
           <div v-if="busy" class="msg ai">
             <span class="avatar" aria-hidden="true">✦</span>
             <div class="answer thinking"><span class="spin" aria-hidden="true" />{{ $t('offerDetail.ask.thinking') }}</div>
@@ -240,18 +366,39 @@ async function copy(text) {
 
       <form class="composer" @submit.prevent="ask()">
         <div class="box">
-          <textarea
-            ref="input" v-model="draft" rows="1" maxlength="4000" :placeholder="$t('offerDetail.ask.placeholder')"
-            @keydown="onKey" @input="fit"
-          />
-          <button class="send" :disabled="busy || !draft.trim()" :title="$t('offerDetail.ask.send')" :aria-label="$t('offerDetail.ask.send')">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 19V5" /><path d="M5 12l7-7 7 7" />
-            </svg>
-          </button>
+          <div v-if="attached.length" class="atts">
+            <div v-for="(f, i) in attached" :key="f.name + f.size" class="att" :title="f.name">
+              <img v-if="f.url" :src="f.url" alt="" />
+              <span v-else class="att-icon" aria-hidden="true">📄</span>
+              <span class="att-name">{{ f.name }}</span>
+              <button type="button" class="att-x" :title="$t('offerDetail.ask.removeFile')" :aria-label="$t('offerDetail.ask.removeFile')" @click="detach(i)">✕</button>
+            </div>
+          </div>
+          <div class="row">
+            <AttachButton compact :accept="ACCEPT" @files="attach" @company="choosing = true" />
+            <textarea
+              ref="input" v-model="draft" rows="1" maxlength="4000" :placeholder="$t('offerDetail.ask.placeholder')"
+              @keydown="onKey" @input="fit" @paste="onPaste"
+            />
+            <button
+              class="send" :disabled="busy || (!draft.trim() && !attached.length)" :title="$t('offerDetail.ask.send')"
+              :aria-label="$t('offerDetail.ask.send')"
+            >
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 19V5" /><path d="M5 12l7-7 7 7" />
+              </svg>
+            </button>
+          </div>
         </div>
       </form>
     </section>
+
+    <OfferFilePicker v-if="choosing" :offer-id="offer.id" :files="attached" @pick="attach" @close="choosing = false" />
+
+    <AskToQuestions
+      v-if="picking" :offer="offer" :items="picking.items" :from-selection="picking.fromSelection"
+      @added="added" @close="picking = null"
+    />
   </div>
 </template>
 
@@ -280,7 +427,7 @@ async function copy(text) {
 .item:hover .del { display: block; }
 
 /* the open conversation */
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .thread { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 24px 8px; }
 .column { display: flex; flex-direction: column; gap: 20px; max-width: 820px; margin: 0 auto; }
 .welcome { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 100%; text-align: center; padding: 0 16px; }
@@ -328,13 +475,43 @@ async function copy(text) {
 /* the question box, under the conversation */
 .composer { padding: 8px 24px 18px; }
 .box {
-  display: flex; align-items: flex-end; gap: 8px; max-width: 820px; margin: 0 auto; padding: 8px 8px 8px 14px;
+  display: flex; flex-direction: column; gap: 8px; max-width: 820px; margin: 0 auto; padding: 8px;
   border: 1px solid var(--border-strong); border-radius: 14px; background: var(--bg);
 }
 .box:focus-within { border-color: var(--accent); }
+.row { display: flex; align-items: flex-end; gap: 8px; }
 .box textarea {
-  flex: 1; min-height: 24px; max-height: 200px; padding: 4px 0; border: 0; outline: 0; resize: none; background: none;
+  flex: 1; min-height: 24px; max-height: 200px; padding: 5px 0; border: 0; outline: 0; resize: none; background: none;
   color: var(--text); font: 14px/1.6 var(--font);
+}
+
+/* files: waiting in the box, and sent with a question */
+.atts { display: flex; flex-wrap: wrap; gap: 6px; }
+.att {
+  display: flex; align-items: center; gap: 6px; max-width: 220px; height: 40px; padding: 4px 6px 4px 4px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: 12px;
+}
+.att img { width: 32px; height: 32px; object-fit: cover; border-radius: 4px; }
+.att-icon { width: 32px; text-align: center; font-size: 18px; }
+.att-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-x { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
+.att-x:hover { color: var(--danger); background: var(--danger-soft); }
+.mine { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 80%; }
+.mine .bubble { max-width: 100%; }
+.sent-files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.thumb { display: block; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+.thumb img { display: block; max-width: 220px; max-height: 160px; object-fit: cover; }
+.doc {
+  display: flex; align-items: center; gap: 6px; max-width: 280px; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: 10px; background: var(--surface-2); color: var(--text); font-size: 13px;
+}
+a.doc:hover { border-color: var(--border-strong); }
+.doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc .num { flex: none; font-size: 11px; }
+.dropzone {
+  position: absolute; inset: 8px; z-index: 5; display: grid; place-items: center; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--bg) 85%, transparent);
+  color: var(--text); font-size: 14px;
 }
 .send {
   flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%;

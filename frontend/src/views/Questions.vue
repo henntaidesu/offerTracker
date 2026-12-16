@@ -276,7 +276,7 @@ async function addSuggested() {
                 {{ x.starred ? '★' : '☆' }}
               </button>
               <div class="q-main" @dblclick="openEdit(x)">
-                <div class="q-text">{{ x.question }}</div>
+                <div class="q-text"><span v-if="x.asked" class="tag asked">{{ $t('questions.asked') }}</span>{{ x.question }}</div>
                 <div v-if="x.note" class="q-note">{{ x.note }}</div>
               </div>
               <RouterLink v-if="x.offer_id" :to="`/offers/${x.offer_id}`" class="tag co">{{ x.company }}</RouterLink>
@@ -326,6 +326,7 @@ async function addSuggested() {
 .q-main { flex: 1; min-width: 0; }
 .q-text { font-size: 14px; line-height: 22px; white-space: pre-wrap; }
 .q.starred .q-text { font-weight: 500; }
+.asked { margin-right: 6px; color: var(--ok); }
 .q-note { margin-top: 3px; font-size: 12.5px; color: var(--text-2); white-space: pre-wrap; }
 .co { flex: none; margin-top: 2px; }
 .co:hover { color: var(--text); }

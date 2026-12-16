@@ -22,7 +22,7 @@ export async function offerFile(img) {
   return new File([await api.imageBlob(img.id)], img.name || `file-${img.id}`, { type: img.mime })
 }
 
-const base64 = (file) => new Promise((resolve, reject) => {
+export const base64 = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader()
   reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
   reader.onerror = () => reject(reader.error)

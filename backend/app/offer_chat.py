@@ -1,29 +1,40 @@
-"""问问 AI of the offer detail page: a chat with the AI chosen on the settings page about one company — what to do next,
+"""询问 AI of the offer detail page: a chat with the AI chosen on the settings page about one company — what to do next,
 how to prepare, what to watch out for. Each question goes with everything the app knows of the company (offer_brief):
 the offer itself, its status and timeline, its 日程, the AI 分析 of its messages and mails (to-dos, what the user waits for),
 the 公司背调 report, the 募集要項, the company's own messages and mails, its analyzed videos, the ES versions and the
 逆質問 prepared for it. An offer has any number of conversations (offer_chat_threads, the list on the left of the page,
 like a chat app's history); the latest turns of the conversation go along with each question.
 
+A question can carry images and documents (offer_chat_files, stored in IMAGES_DIR): an image goes to the AI as a picture
+(a model that reads none, such as DeepSeek, refuses the question), a document as its text. The pictures of earlier
+questions go along again while they fit in HISTORY_PIECES, so a follow-up can still be about them.
+
 One question per conversation is answered at a time; the question is saved before the AI is asked, so a page opened
 meanwhile shows it as waiting (running). When the AI fails the question is taken back out (and the conversation it
 would have begun) and the error goes to the page.
 """
+import base64
+import binascii
 import json
 import re
 import sqlite3
 import threading
+import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from .analyze import get_analysis
-from .database import get_db, now_iso
+from .database import IMAGES_DIR, get_db, now_iso
+from .doctext import DOC_TYPES, DocTextError, extract
 from .i18n import get_lang, output_rule
+from .llm import active_provider
+from .media import IMAGE_TYPES, MediaError, _jpegs
 from .research import (SALARY_MARK, ResearchError, _chat, _first_hand, _offer_context, _postings, load_report,
                        model_name)
 from .schedules import NOTE_LANG, WEEKDAYS, offer_schedules
 from .schemas import STATUS_LABELS, ChatIn
+from .uploads import serve
 
 router = APIRouter(prefix="/api/offers")
 
@@ -34,8 +45,14 @@ EVENTS = 20  # latest timeline entries
 REPORT_KEYS = ("official_name", "summary", "business", "financials", "reputation", "dispatch", "employment",
                "positives", "risks", "verify_at", "questions_to_ask")
 CITATION = re.compile(r"\s*\[\d+\]")
+FILES_MAX_MB = 25  # all the files of one question together
+DOC_CHARS = 30000  # of each document of the question asked
+HISTORY_DOC_CHARS = 6000  # of each document of an earlier question
+QUESTION_PIECES = 20  # pictures sent with the question asked (a long screenshot is cut into several, media._jpegs)
+HISTORY_PIECES = 6  # pictures of earlier questions sent again, the latest first
 
 PROMPT = """你是一名熟悉日本求职（新卒・中途）的求职顾问，在帮一名在日本求职的求职者推进公司「{company}」的选考。今天是 {today}（{weekday}）。
+求职者可能附上图片（截图、照片）或文件（文件内容以文字附在问题后面），回答时结合它们。
 系统消息的最后是这个应用里关于这家公司的全部资料：基本信息、当前状态和时间线、日程、往来消息和邮件的 AI 分析（待办、在等对方的事）、公司背调、募集要项、企业的消息和邮件原文、说明会视频的内容、ES 和准备好的逆質問。
 回答求职者的问题：
 - 先根据资料里的具体事实回答（日期、截止、对方的要求、待办、联系方式），给出明确、能马上照着做的建议，按轻重缓急排列。需要回复或联系对方时，说清楚联系谁、用什么方式、什么时候之前、说什么。
@@ -118,9 +135,14 @@ def offer_brief(db: sqlite3.Connection, offer: dict) -> str:
         parts.append("【这家公司的 ES】\n" + "\n".join(
             f"- {v['name']}：{v['status']}" + (f"，提出期限 {v['deadline']}" if v["deadline"] else "") for v in versions))
 
-    questions = db.execute("SELECT question, note FROM interview_questions WHERE offer_id = ? ORDER BY starred DESC, id LIMIT 20", (oid,)).fetchall()
-    if questions:
-        parts.append("【准备好的逆質問】\n" + "\n".join(f"- {q['question']}" for q in questions))
+    questions = db.execute(
+        "SELECT question, note, asked FROM interview_questions WHERE offer_id = ? ORDER BY asked, starred DESC, id LIMIT 30", (oid,)
+    ).fetchall()
+    if questions:  # 要问的事: an asked one goes with its note, where its answer is written down
+        parts.append("【要问这家公司的事（逆質問 / 待确认事项）】\n" + "\n".join(
+            f"- [已问] {q['question']}" + (f"（备注/回答：{q['note'][:300]}）" if q["note"] else "")
+            if q["asked"] else f"- [还没问] {q['question']}"
+            for q in questions))
     return "\n\n".join(parts)
 
 
@@ -141,10 +163,108 @@ def fetch_thread(db: sqlite3.Connection, offer_id: int, thread_id: int) -> dict:
     return dict(row)
 
 
+def files_of(db: sqlite3.Connection, chat_ids: list[int]) -> dict[int, list[dict]]:
+    """The files of these messages: chat id -> its files in the order they were sent."""
+    out: dict[int, list[dict]] = {}
+    if chat_ids:
+        for r in db.execute(f"SELECT * FROM offer_chat_files WHERE chat_id IN ({','.join('?' * len(chat_ids))}) ORDER BY id", chat_ids):
+            out.setdefault(r["chat_id"], []).append(dict(r))
+    return out
+
+
+def remove_files(names) -> None:
+    for name in names:
+        (IMAGES_DIR / name).unlink(missing_ok=True)
+
+
+def save_files(attachments) -> list[dict]:
+    """Writes the files of a question to IMAGES_DIR and reads a document's text: [{name, mime, size, filename, text}].
+    Only images and documents are taken; when one is refused none is kept."""
+    out, total = [], 0
+    try:
+        for a in attachments:
+            mime = a.type.split(";")[0].strip().lower()
+            ext = IMAGE_TYPES.get(mime) or DOC_TYPES.get(mime)
+            if not ext:
+                raise HTTPException(415, detail={"code": "errors.chat_file_type", "params": {"name": a.name}})
+            try:
+                raw = base64.b64decode(a.data, validate=True)
+            except (binascii.Error, ValueError):
+                raw = b""
+            if not raw:
+                raise HTTPException(422, detail={"code": "errors.chat_file_bad", "params": {"name": a.name}})
+            total += len(raw)
+            if total > FILES_MAX_MB * 1024 * 1024:
+                raise HTTPException(413, detail={"code": "errors.chat_files_too_large", "params": {"mb": FILES_MAX_MB}})
+            IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+            f = {"name": a.name.strip()[:255], "mime": mime, "size": len(raw), "filename": uuid.uuid4().hex + ext, "text": ""}
+            out.append(f)
+            (IMAGES_DIR / f["filename"]).write_bytes(raw)
+            if mime in DOC_TYPES:
+                try:
+                    f["text"] = extract(IMAGES_DIR / f["filename"], mime)
+                except DocTextError as e:
+                    raise HTTPException(422, detail={"code": e.code, "params": e.params}) from e
+    except BaseException:
+        remove_files(f["filename"] for f in out)
+        raise
+    return out
+
+
+def _file_parts(f: dict, asked: bool, pieces: int, can_see: bool) -> tuple[str, list[str]]:
+    """What the AI gets of one file: (a line for the text of the message, its pictures as base64 JPEGs)."""
+    name = f["name"] or "-"
+    if f["mime"] in DOC_TYPES:
+        text = f["text"].strip()
+        if not text:
+            return f"【附件「{name}」：没有读到文字（可能是扫描版 PDF 或图片做的文件）】", []
+        limit = DOC_CHARS if asked else HISTORY_DOC_CHARS
+        cut = "\n……（后面省略）" if len(text) > limit else ""
+        return f"【附件「{name}」的内容】\n{text[:limit]}{cut}", []
+    if not can_see:  # an earlier picture, for an AI that reads none: the conversation goes on without it
+        return f"【附件图片「{name}」：当前的 AI 看不了图片】", []
+    try:
+        pics = _jpegs(IMAGES_DIR / f["filename"])
+    except MediaError:
+        return f"【附件图片「{name}」：读取失败】", []
+    if len(pics) > pieces:
+        if not asked:
+            return f"【附件图片「{name}」：之前的问题里发过，这次没有再发送】", []
+        pics = pics[:pieces]
+    return f"【附件图片「{name}」，见图】", pics
+
+
+def ai_messages(db: sqlite3.Connection, thread_id: int, can_see: bool) -> list[dict]:
+    """The latest turns of the conversation, its last message the question asked, with their files: documents as text,
+    images as pictures (message["images"], see llm.py): all of the question's, those of earlier ones while they fit."""
+    rows = [dict(r) for r in db.execute(
+        "SELECT id, role, content FROM (SELECT id, role, content FROM offer_chats WHERE thread_id = ? ORDER BY id DESC LIMIT ?)"
+        " ORDER BY id", (thread_id, HISTORY_MESSAGES + 1))]
+    files = files_of(db, [r["id"] for r in rows])
+    out, budget = [], HISTORY_PIECES
+    for i in range(len(rows) - 1, -1, -1):  # the latest first: the pictures of the latest questions go along
+        r, asked = rows[i], i == len(rows) - 1
+        lines, images = [r["content"]], []
+        for f in files.get(r["id"], []):
+            line, pics = _file_parts(f, asked, QUESTION_PIECES - len(images) if asked else budget, can_see or asked)
+            lines.append(line)
+            images += [("image/jpeg", p) for p in pics]
+            if not asked:
+                budget -= len(pics)
+        msg = {"role": r["role"], "content": "\n\n".join(x for x in lines if x)}
+        if images:
+            msg["images"] = images
+        out.append(msg)
+    return out[::-1]
+
+
 def thread_view(db: sqlite3.Connection, offer_id: int, thread_id: int) -> dict:
-    """{thread_id, messages, running, threads}: one conversation, and the list on the left."""
+    """{thread_id, messages, running, threads}: one conversation (each message with its files), and the list on the left."""
     messages = [dict(r) for r in db.execute(
         "SELECT id, role, content, model, created_at FROM offer_chats WHERE thread_id = ? ORDER BY id", (thread_id,))]
+    files = files_of(db, [m["id"] for m in messages])
+    for m in messages:
+        m["files"] = [{k: f[k] for k in ("id", "name", "mime", "size")} for f in files.get(m["id"], [])]
     with _lock:
         running = thread_id in _running
     return {"thread_id": thread_id, "messages": messages, "running": running, "threads": thread_list(db, offer_id)}
@@ -167,24 +287,27 @@ def ask(offer_id: int, payload: ChatIn, db: sqlite3.Connection = Depends(get_db)
     """Asks the AI in a conversation (thread_id null: a new one, titled by this question). It takes a while: the answer
     comes in this response -> thread_view."""
     offer = fetch_offer(db, offer_id)
+    if payload.thread_id is not None:
+        thread_id = fetch_thread(db, offer_id, payload.thread_id)["id"]
+    saved = save_files(payload.attachments)  # a file refused: nothing else happens
     if payload.thread_id is None:
         now = now_iso()
+        title = payload.text or "、".join(f["name"] for f in saved)
         thread_id = db.execute("INSERT INTO offer_chat_threads (offer_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                               (offer_id, payload.text.replace("\n", " ")[:80], now, now)).lastrowid
+                               (offer_id, title.replace("\n", " ")[:80], now, now)).lastrowid
         db.commit()
-    else:
-        thread_id = fetch_thread(db, offer_id, payload.thread_id)["id"]
     with _lock:
         if thread_id in _running:
+            remove_files(f["filename"] for f in saved)
             raise HTTPException(409, detail={"code": "errors.chat_running"})
         _running.add(thread_id)
     try:
-        history = [{"role": r["role"], "content": r["content"]} for r in db.execute(
-            "SELECT role, content FROM (SELECT id, role, content FROM offer_chats WHERE thread_id = ? ORDER BY id DESC LIMIT ?)"
-            " ORDER BY id", (thread_id, HISTORY_MESSAGES))]
         question_id = db.execute(
             "INSERT INTO offer_chats (offer_id, thread_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
             (offer_id, thread_id, payload.text, now_iso())).lastrowid
+        for f in saved:
+            db.execute("INSERT INTO offer_chat_files (chat_id, name, mime, size, filename, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (question_id, f["name"], f["mime"], f["size"], f["filename"], f["text"], now_iso()))
         db.execute("UPDATE offer_chat_threads SET updated_at = ? WHERE id = ?", (now_iso(), thread_id))
         db.commit()
         today = datetime.now()
@@ -193,16 +316,19 @@ def ask(offer_id: int, payload: ChatIn, db: sqlite3.Connection = Depends(get_db)
         system += "\n\n===== 资料 =====\n" + offer_brief(db, offer)
         model = model_name()
         try:
-            out = _chat([{"role": "system", "content": system}, *history, {"role": "user", "content": payload.text}], model, temperature=0.4)
+            messages = ai_messages(db, thread_id, can_see=active_provider() != "deepseek")
+            out = _chat([{"role": "system", "content": system}, *messages], model, temperature=0.4)
             text = str(out.get("text") or "").strip()
             if not text:
                 raise HTTPException(502, detail={"code": "errors.chat_empty"})
         except (ResearchError, HTTPException) as e:
-            # the question is taken back (the page puts it in the box again); a new conversation it began goes with it
+            # the question is taken back with its files (the page puts them in the box again); a new conversation it
+            # began goes with it
             db.execute("DELETE FROM offer_chats WHERE id = ?", (question_id,))
             if payload.thread_id is None:
                 db.execute("DELETE FROM offer_chat_threads WHERE id = ?", (thread_id,))
             db.commit()
+            remove_files(f["filename"] for f in saved)
             if isinstance(e, HTTPException):
                 raise
             raise HTTPException(502, detail={"code": e.code, "params": e.params}) from e
@@ -215,12 +341,30 @@ def ask(offer_id: int, payload: ChatIn, db: sqlite3.Connection = Depends(get_db)
     return thread_view(db, offer_id, thread_id)
 
 
+@router.get("/{offer_id}/chats/files/{file_id}")
+def chat_file(offer_id: int, file_id: int, download: bool = False, db: sqlite3.Connection = Depends(get_db)):
+    row = db.execute("SELECT f.* FROM offer_chat_files f JOIN offer_chats c ON c.id = f.chat_id WHERE f.id = ? AND c.offer_id = ?",
+                     (file_id, offer_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, detail={"code": "errors.image_not_found"})
+    return serve(dict(row), download)
+
+
+def chat_filenames(db: sqlite3.Connection, column: str, value: int) -> list[str]:
+    """The stored files of an offer's conversations (column "offer_id") or of one (column "thread_id"): their rows go
+    with the conversation (cascade), the files have to be removed by hand."""
+    return [r["filename"] for r in db.execute(
+        f"SELECT f.filename FROM offer_chat_files f JOIN offer_chats c ON c.id = f.chat_id WHERE c.{column} = ?", (value,))]
+
+
 @router.delete("/{offer_id}/chats/{thread_id}")
 def delete_thread(offer_id: int, thread_id: int, db: sqlite3.Connection = Depends(get_db)):
     fetch_thread(db, offer_id, thread_id)
     with _lock:
         if thread_id in _running:
             raise HTTPException(409, detail={"code": "errors.chat_running"})
+    files = chat_filenames(db, "thread_id", thread_id)
     db.execute("DELETE FROM offer_chat_threads WHERE id = ?", (thread_id,))
     db.commit()
+    remove_files(files)
     return thread_list(db, offer_id)

@@ -12,6 +12,7 @@ import ImagesCard from '../components/ImagesCard.vue'
 import MailCard from '../components/MailCard.vue'
 import MessagesCard from '../components/MessagesCard.vue'
 import MessageAnalysis from '../components/MessageAnalysis.vue'
+import OfferQuestionsCard from '../components/OfferQuestionsCard.vue'
 import OfferEsCard from '../components/OfferEsCard.vue'
 import PasswordInput from '../components/PasswordInput.vue'
 import { analyses, loadAnalysis } from '../analysis'
@@ -72,6 +73,7 @@ const tabs = computed(() => [
   { key: 'es', label: t('offerDetail.tabs.es'), count: offer.value.entry_versions?.length ?? 0 },
   { key: 'analysis', label: t('offerDetail.tabs.analysis'), unread: analysisPending.value, unreadTip: t('offerDetail.analysisPendingTip') },
   { key: 'ask', label: t('offerDetail.tabs.ask') },
+  { key: 'questions', label: t('offerDetail.tabs.questions'), count: offer.value.questions?.filter((q) => !q.asked).length ?? 0 },
   { key: 'messages', label: t('offerDetail.tabs.messages'), count: offer.value.messages?.length ?? 0,
     unread: offer.value.messages?.filter((m) => m.unread).length ?? 0, unreadTip: t('offerCards.messages.unreadTip') },
   { key: 'mail', label: t('offerDetail.tabs.mail'), count: offer.value.emails?.length ?? 0,
@@ -354,7 +356,9 @@ async function removeEvent(e) {
 
     <MessageAnalysis v-else-if="tab === 'analysis'" tab="analysis" :offer="offer" @update:offer="(o) => (offer = o)" />
 
-    <AskAiCard v-else-if="tab === 'ask'" :offer="offer" />
+    <AskAiCard v-else-if="tab === 'ask'" v-model:offer="offer" />
+
+    <OfferQuestionsCard v-else-if="tab === 'questions'" v-model:offer="offer" />
 
     <template v-else-if="tab === 'messages'">
       <MessagesCard v-if="offer.messages?.length" v-model:offer="offer" />

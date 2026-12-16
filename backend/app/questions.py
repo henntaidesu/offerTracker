@@ -244,6 +244,7 @@ def generate_for_offer(offer: dict, report: dict, existing: list[str], lang: str
 def question_dict(row) -> dict:
     out = dict(row)
     out["starred"] = bool(out["starred"])
+    out["asked"] = bool(out["asked"])
     return out
 
 

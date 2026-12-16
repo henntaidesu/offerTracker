@@ -28,7 +28,7 @@ from .auto_ai import settings_saved
 from .calsync import router as calendar_router
 from .entry_sheets import router as entry_sheets_router
 from .es_files import router as es_files_router
-from .offer_chat import router as offer_chat_router
+from .offer_chat import chat_filenames, router as offer_chat_router
 from .mail import apply_exclusions, offer_mails
 from .mail import router as mail_router
 from .mail_match import auto_assign
@@ -41,7 +41,7 @@ from .media import router as media_router
 from .persona import router as persona_router
 from .outbox import router as outbox_router
 from .outbox import start_outbox, stop_outbox
-from .questions import router as questions_router
+from .questions import question_dict, router as questions_router
 from .schedules import LIVE_OFFER, REPLIED, SCHEDULE_SELECT, offer_schedules, schedule_dict, schedules_changed
 from .site_action import router as site_action_router
 from .slack import router as slack_router
@@ -149,8 +149,13 @@ def offer_detail(db: sqlite3.Connection, offer_id: int) -> dict:
             (offer_id,),
         )
     ]
-    # 逆質問 written for this company only (the 准备提问 button shows the count)
-    offer["question_count"] = db.execute("SELECT COUNT(*) FROM interview_questions WHERE offer_id = ?", (offer_id,)).fetchone()[0]
+    # 逆質問 written for this company only: the 要问的事 card lists them (not asked yet first), the 准备提问 button shows the count
+    offer["questions"] = [
+        question_dict(r) for r in db.execute(
+            "SELECT * FROM interview_questions WHERE offer_id = ? ORDER BY asked, id", (offer_id,)
+        )
+    ]
+    offer["question_count"] = len(offer["questions"])
     offer.update(offer_files(db, offer_id))
     return offer
 
@@ -330,6 +335,7 @@ def update_offer(offer_id: int, payload: OfferPatch, db: sqlite3.Connection = De
 def delete_offer(offer_id: int, db: sqlite3.Connection = Depends(get_db)):
     fetch_offer(db, offer_id)
     files = [r["filename"] for r in db.execute("SELECT filename FROM offer_images WHERE offer_id = ?", (offer_id,))]
+    files += chat_filenames(db, "offer_id", offer_id)  # the files sent to 询问 AI
     # its ES 公司专用版 go too (answers, its own modules and snapshots cascade): left behind they could not be opened
     # anywhere, and a draft's deadline would stay on the calendar. A sheet's base version (its first) is never one of
     # them, even if linked: it only loses the link (ON DELETE SET NULL)

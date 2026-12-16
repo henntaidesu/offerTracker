@@ -223,7 +223,7 @@ CREATE TABLE IF NOT EXISTS es_file_analyses (
     created_at    TEXT    NOT NULL
 );
 
--- 问问 AI of the offer detail page (offer_chat.py): the conversations of an offer (the list on the left), titled by their
+-- 询问 AI of the offer detail page (offer_chat.py): the conversations of an offer (the list on the left), titled by their
 -- first question; updated_at = the last question, which orders the list
 CREATE TABLE IF NOT EXISTS offer_chat_threads (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -241,6 +241,18 @@ CREATE TABLE IF NOT EXISTS offer_chats (
     role       TEXT    NOT NULL,
     content    TEXT    NOT NULL,
     model      TEXT    NOT NULL DEFAULT '',  -- the model that answered
+    created_at TEXT    NOT NULL
+);
+
+-- the images and documents sent with a question of 询问 AI; the files are in IMAGES_DIR like the offer's own
+CREATE TABLE IF NOT EXISTS offer_chat_files (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id    INTEGER NOT NULL REFERENCES offer_chats(id) ON DELETE CASCADE,
+    name       TEXT    NOT NULL DEFAULT '',
+    mime       TEXT    NOT NULL,
+    size       INTEGER NOT NULL,
+    filename   TEXT    NOT NULL,
+    text       TEXT    NOT NULL DEFAULT '',  -- a document's text, read once when it is sent
     created_at TEXT    NOT NULL
 );
 
@@ -364,6 +376,7 @@ CREATE TABLE IF NOT EXISTS interview_questions (
     question   TEXT    NOT NULL,
     note       TEXT    NOT NULL DEFAULT '',  -- why ask it / what to listen for / their answer
     starred    INTEGER NOT NULL DEFAULT 0,
+    asked      INTEGER NOT NULL DEFAULT 0,  -- already asked (ticked off in the offer's 要问的事 card)
     created_at TEXT    NOT NULL,
     updated_at TEXT    NOT NULL
 );
@@ -455,6 +468,7 @@ CREATE INDEX IF NOT EXISTS idx_emails_offer ON emails(offer_id, sent_at);
 CREATE INDEX IF NOT EXISTS idx_emails_sent ON emails(sent_at);
 CREATE INDEX IF NOT EXISTS idx_offer_images ON offer_images(offer_id, id);
 CREATE INDEX IF NOT EXISTS idx_offer_chat_threads ON offer_chat_threads(offer_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_offer_chat_files ON offer_chat_files(chat_id);
 CREATE INDEX IF NOT EXISTS idx_offers_status ON offers(status);
 CREATE INDEX IF NOT EXISTS idx_schedules_start ON schedules(start_at);
 CREATE INDEX IF NOT EXISTS idx_schedules_offer ON schedules(offer_id, start_at);
@@ -647,7 +661,7 @@ def rebuild_outbox(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_outbox_offer ON outbox(offer_id, id)")
 
 def migrate_chats(conn: sqlite3.Connection) -> None:
-    """问问 AI kept one chat per offer before it had conversations: each offer's messages become one conversation."""
+    """询问 AI kept one chat per offer before it had conversations: each offer's messages become one conversation."""
     if "thread_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_chats)")}:
         conn.execute("ALTER TABLE offer_chats ADD COLUMN thread_id INTEGER REFERENCES offer_chat_threads(id) ON DELETE CASCADE")
     for r in conn.execute("SELECT DISTINCT offer_id FROM offer_chats WHERE thread_id IS NULL").fetchall():
@@ -737,6 +751,8 @@ def init_db() -> None:
         if "unread" not in {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}:
             conn.execute("ALTER TABLE messages ADD COLUMN unread INTEGER NOT NULL DEFAULT 0")  # the messages stored so far count as read
         migrate_chats(conn)
+        if "asked" not in {r["name"] for r in conn.execute("PRAGMA table_info(interview_questions)")}:
+            conn.execute("ALTER TABLE interview_questions ADD COLUMN asked INTEGER NOT NULL DEFAULT 0")
         if "group_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(offer_images)")}:
             conn.execute("ALTER TABLE offer_images ADD COLUMN group_id INTEGER REFERENCES offer_image_groups(id) ON DELETE SET NULL")
         # 新收到 was merged into 考虑中

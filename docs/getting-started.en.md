@@ -4479,7 +4479,7 @@ When you reply, forward, or link a mail while composing, there is a small **··
 
 - Adding: click **📎 Attach files ▾** in the lower left of the window and choose where the files come from in the menu, or drag files straight into the window; while dragging over the window, it shows "Drop files to attach them".
   - **💻 From this computer**: choose files on your computer (you can choose several).
-  - **🗂 From company files**: lists the "Images / Videos / Files" tab of the company chosen under "Company" (grouped as on the tab). Tick the files you want and click **Attach**. A file already attached shows "Attached"; one that would take the total over 25 MB shows "Too large" and cannot be ticked. This item is greyed out while no company is chosen.
+  - **🗂 From company files**: lists the "Files" tab of the company chosen under "Company" (grouped as on the tab). Tick the files you want and click **Attach**. A file already attached shows "Attached"; one that would take the total over 25 MB shows "Too large" and cannot be ticked. This item is greyed out while no company is chosen.
 - Added attachments are listed below the body (📎 file name size); click **✕** to remove one. Below them it shows "… attachment(s), … in total".
 - A file with the same name and the same size is not added twice.
 - All attachments together must not exceed **25 MB**. When they do, red text shows "The attachments add up to …, more than Gmail’s 25 MB limit. Remove some", and neither the "Send" button nor the "▾" next to it can be clicked.
@@ -4599,7 +4599,7 @@ Once the draft is ready, the window widens into two columns: **the mail itself o
 | "Subject" | When replying (or when a mail is linked), it is "Re: original subject"; for a new unlinked mail, AI drafts it |
 | "Reply" ("Mail text" for a new mail) | The draft written by AI. It is a plain text box (no formatting buttons), and you can edit it directly |
 | **···** quoted original mail | Appears when replying or when a mail is linked; it is sent together with the mail |
-| Attachment list | Click **📎 Attach files ▾** in the lower left and choose "💻 From this computer" or "🗂 From company files" (ticked from this company's "Images / Videos / Files"), or drag files in; the total size again must not exceed 25 MB |
+| Attachment list | Click **📎 Attach files ▾** in the lower left and choose "💻 From this computer" or "🗂 From company files" (ticked from this company's "Files"), or drag files in; the total size again must not exceed 25 MB |
 | "✦ Let AI fine-tune the draft" | See "Letting AI fine-tune" below |
 | "Points of the reply (change them and regenerate)" ("Points of the mail (change them and regenerate)" for a new mail) | See "Regenerating" below |
 | "Send" | "Now" or "At a set time"; see "Confirming and sending" below |
